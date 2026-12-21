@@ -10,7 +10,7 @@ ApplicationWindow {
     minimumWidth: 640
     minimumHeight: 460
     visible: true
-    title: "Gazette"
+    title: "Paper"
     color: theme.background
     font.pixelSize: win.ui
 

@@ -1,8 +1,8 @@
-// Checks Gazette against a real Miniflux, which bin/test can't assume exists:
+// Checks Paper against a real Miniflux, which bin/test can't assume exists:
 //
-//   MINIFLUX_URL=… MINIFLUX_API_KEY=… build/gazette_live_tests
+//   MINIFLUX_URL=… MINIFLUX_API_KEY=… build/paper_live_tests
 //
-// Without GAZETTE_LIVE_WRITES=1 it only reads (lists feeds and entries, and
+// Without PAPER_LIVE_WRITES=1 it only reads (lists feeds and entries, and
 // fetches one entry), so it is safe against a server with real data. With it,
 // it also marks, stars and subscribes: point it only at a throwaway server.
 
@@ -21,7 +21,7 @@ class LiveTests : public QObject {
 
     QString m_url = qEnvironmentVariable("MINIFLUX_URL");
     QString m_key = qEnvironmentVariable("MINIFLUX_API_KEY");
-    bool m_writes = qEnvironmentVariable("GAZETTE_LIVE_WRITES") == "1";
+    bool m_writes = qEnvironmentVariable("PAPER_LIVE_WRITES") == "1";
 
     std::unique_ptr<Backend> connected(QTemporaryDir &dir) {
         const QString config = dir.filePath("config.json");
@@ -77,7 +77,7 @@ private slots:
 
     void backendWritesToAThrowawayServer() {
         if (!m_writes)
-            QSKIP("writes need GAZETTE_LIVE_WRITES=1 and a throwaway server");
+            QSKIP("writes need PAPER_LIVE_WRITES=1 and a throwaway server");
         QTemporaryDir dir;
         auto backend = connected(dir);
         QVERIFY(backend);

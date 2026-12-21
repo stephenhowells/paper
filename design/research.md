@@ -1,6 +1,6 @@
 # Design research
 
-References come from Refero (refero.design). The palette is not ours to choose, since Gazette takes the Omarchy theme, so this brief covers type, structure, density and the few controls.
+References come from Refero (refero.design). The palette is not ours to choose, since Paper takes the Omarchy theme, so this brief covers type, structure, density and the few controls.
 
 ## Summary
 
@@ -35,7 +35,7 @@ These patterns recur: a centred measure of about 60 to 65 characters, a source l
 ## Shortcut sheet and subscribe
 
 - Tidal, shortcuts `2982ff2b-2e64-4b83-9b80-ad22dc5af644`: two columns, with each key drawn as a keycap.
-- Reeder, add feed `c420f743-39a1-4266-bfde-da043ea18da8`: discovered feeds are listed to choose from before adding. Gazette adds the first one Miniflux finds, so a list to choose from is a candidate for later.
+- Reeder, add feed `c420f743-39a1-4266-bfde-da043ea18da8`: discovered feeds are listed to choose from before adding. Paper adds the first one Miniflux finds, so a list to choose from is a candidate for later.
 
 ## Avoid
 

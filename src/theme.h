@@ -21,7 +21,7 @@ class Theme : public QObject {
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
     // The desktop's text size in px, as `omarchy display text size` sets it
-    // (12 by default). Gazette is mostly text, so all of its type scales from it.
+    // (12 by default). Paper is mostly text, so all of its type scales from it.
     Q_PROPERTY(int textSize READ textSize NOTIFY changed)
 
 public:

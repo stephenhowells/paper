@@ -40,7 +40,7 @@ Rectangle {
 
         Label {
             Layout.fillWidth: true
-            text: "Gazette"
+            text: "Paper"
             font.family: "Serif"
             font.pixelSize: Math.round(setup.ui * 2.6)
             font.weight: Font.DemiBold
@@ -110,23 +110,12 @@ Rectangle {
 
             Item { Layout.fillWidth: true }
 
-            Button {
+            PrimaryButton {
                 id: connectButton
                 objectName: "connectButton"
                 text: backend.connecting ? qsTr("Connecting…") : qsTr("Connect")
-                highlighted: true
                 enabled: !backend.connecting
-                Material.roundedScale: theme.radius
                 onClicked: setup.submit()
-                // A highlighted button colors its caption by Material's own
-                // rule, not Material.foreground, so it can't read on every accent.
-                contentItem: Label {
-                    text: connectButton.text
-                    font: connectButton.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
             }
         }
     }

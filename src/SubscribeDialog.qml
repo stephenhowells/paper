@@ -98,21 +98,12 @@ Dialog {
                 Material.roundedScale: theme.radius
                 onClicked: dialog.close()
             }
-            Button {
+            PrimaryButton {
                 id: subscribeButton
                 objectName: "subscribeButton"
                 text: qsTr("Subscribe")
-                highlighted: true
                 enabled: !dialog.busy && address.text.trim() !== ""
-                Material.roundedScale: theme.radius
                 onClicked: dialog.submit()
-                contentItem: Label {
-                    text: subscribeButton.text
-                    font: subscribeButton.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
             }
         }
     }

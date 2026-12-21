@@ -1,4 +1,4 @@
-// Gazette, a reader for a Miniflux server.
+// Paper, a reader for a Miniflux server.
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -17,14 +17,14 @@
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
-    app.setApplicationName("gazette");
+    app.setApplicationName("paper");
     app.setApplicationVersion("0.1.0");
 
-    // Matches the window to gazette.desktop, so the compositor (Wayland app_id)
+    // Matches the window to paper.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
-    app.setDesktopFileName("gazette");
-    app.setWindowIcon(QIcon::fromTheme("gazette", QIcon(":/gazette.svg")));
+    app.setDesktopFileName("paper");
+    app.setWindowIcon(QIcon::fromTheme("paper", QIcon(":/paper.svg")));
 
     QQuickStyle::setStyle("Material");
 

@@ -61,21 +61,12 @@ Dialog {
                 Material.roundedScale: theme.radius
                 onClicked: dialog.reject()
             }
-            Button {
+            PrimaryButton {
                 id: confirmButton
                 objectName: "confirmButton"
                 text: dialog.confirmText
-                highlighted: true
                 focus: true
-                Material.roundedScale: theme.radius
                 onClicked: dialog.accept()
-                contentItem: Label {
-                    text: confirmButton.text
-                    font: confirmButton.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
             }
         }
     }

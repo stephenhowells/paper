@@ -1,7 +1,7 @@
 #pragma once
 
 // An in-process stand-in for a Miniflux server, so bin/test needs neither a
-// network nor Docker. It answers the calls Gazette makes the way Miniflux
+// network nor Docker. It answers the calls Paper makes the way Miniflux
 // 2.3.6 does (checked against a real one), keeps its state in memory, and
 // records every request so tests can see what the app asked for.
 

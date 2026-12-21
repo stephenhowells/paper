@@ -71,7 +71,7 @@ void registerPortalFilterTypes() {
 }
 
 QString portalToken() {
-    return QStringLiteral("gazette_%1").arg(QRandomGenerator::global()->generate());
+    return QStringLiteral("paper_%1").arg(QRandomGenerator::global()->generate());
 }
 
 QByteArray portalPathBytes(const QString &path) {

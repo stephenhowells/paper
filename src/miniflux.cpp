@@ -108,7 +108,7 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
     QNetworkRequest request(url);
     request.setTransferTimeout(TransferTimeout);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "Gazette/0.1 (+Miniflux client)");
+    request.setHeader(QNetworkRequest::UserAgentHeader, "Paper/0.1 (+Miniflux client)");
     if (authenticated) {
         if (!hasServer()) {
             Reply reply;

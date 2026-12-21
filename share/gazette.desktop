@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Gazette
-Comment=One line on what it does
-Exec=gazette %f
-Icon=gazette
-Terminal=false
-Categories=Utility;
-StartupWMClass=gazette

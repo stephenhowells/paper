@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Paper
+Comment=Read your Miniflux feeds
+Exec=paper %f
+Icon=paper
+Terminal=false
+Categories=Utility;
+StartupWMClass=paper
