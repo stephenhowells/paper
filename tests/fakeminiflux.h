@@ -1,0 +1,288 @@
+#pragma once
+
+// An in-process stand-in for a Miniflux server, so bin/test needs neither a
+// network nor Docker. It answers the calls Gazette makes the way Miniflux
+// 2.3.6 does (checked against a real one), keeps its state in memory, and
+// records every request so tests can see what the app asked for.
+
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QUrl>
+#include <QUrlQuery>
+
+class FakeMiniflux : public QObject {
+public:
+    struct Feed {
+        qint64 id;
+        QString title;
+        qint64 category;
+        QString url;
+    };
+
+    QString apiKey = "test-key";
+    QList<QPair<qint64, QString>> categories;
+    QList<Feed> feeds;
+    QList<QJsonObject> entries;
+    QStringList requests;
+    QByteArray imported;
+    // A page from /v1/entries/{id}/fetch-content.
+    QString fullContent = "<p>The whole article, fetched from its site.</p>";
+    // Answers nothing and drops the connection, as an unreachable server.
+    bool down = false;
+    // Refuses writes with a server error, to test that actions are undone.
+    bool failWrites = false;
+    QHash<QString, QByteArray> files;
+
+    explicit FakeMiniflux(QObject *parent = nullptr) : QObject(parent) {
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket] { read(socket); });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+        m_server.listen(QHostAddress::LocalHost);
+    }
+
+    QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
+
+    // Made-up content, recent enough that some of it is Today's.
+    void seed() {
+        categories = {{1, "Design"}, {2, "Science"}, {3, "Empty"}};
+        feeds = {{10, "The Margin", 1, "https://margin.example/feed"},
+                 {20, "Low Orbit", 2, "https://orbit.example/feed"},
+                 {30, "Field Notes", 1, "https://notes.example/feed"}};
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        int id = 100;
+        for (const Feed &feed : feeds) {
+            for (int i = 0; i < 4; ++i) {
+                ++id;
+                entries.append(entry(id, feed, QStringLiteral("%1 article %2").arg(feed.title).arg(i + 1),
+                                     now.addSecs(-3600 * (id % 7) - 86400 * i), i < 3, i == 1));
+            }
+        }
+    }
+
+    QJsonObject entry(qint64 id, const Feed &feed, const QString &title, const QDateTime &published, bool unread,
+                      bool starred) const {
+        return QJsonObject{
+            {"id", id},
+            {"feed_id", feed.id},
+            {"title", title},
+            {"url", QStringLiteral("https://example.org/%1").arg(id)},
+            {"author", "A. Writer"},
+            {"content", QStringLiteral("<p>First paragraph of %1.</p><script>alert(1)</script>"
+                                       "<p><img src=\"%2/img/%3.png\" alt=\"\"></p><p>Second paragraph.</p>")
+                            .arg(title, url())
+                            .arg(id)},
+            {"published_at", published.toString(Qt::ISODate)},
+            {"status", unread ? "unread" : "read"},
+            {"starred", starred},
+            {"reading_time", 2},
+            {"enclosures", QJsonValue::Null},
+            {"feed", QJsonObject{{"id", feed.id},
+                                 {"title", feed.title},
+                                 {"category", QJsonObject{{"id", feed.category}}}}},
+        };
+    }
+
+    QJsonObject *find(qint64 id) {
+        for (QJsonObject &entry : entries)
+            if (entry.value("id").toInteger() == id)
+                return &entry;
+        return nullptr;
+    }
+
+private:
+    void read(QTcpSocket *socket) {
+        QByteArray &buffer = m_buffers[socket];
+        buffer += socket->readAll();
+        const qsizetype headerEnd = buffer.indexOf("\r\n\r\n");
+        if (headerEnd < 0)
+            return;
+        const QList<QByteArray> lines = buffer.left(headerEnd).split('\n');
+        qsizetype length = 0;
+        QByteArray token;
+        for (const QByteArray &line : lines.mid(1)) {
+            const qsizetype colon = line.indexOf(':');
+            const QByteArray name = line.left(colon).trimmed().toLower();
+            const QByteArray value = line.mid(colon + 1).trimmed();
+            if (name == "content-length")
+                length = value.toLongLong();
+            else if (name == "x-auth-token")
+                token = value;
+        }
+        if (buffer.size() < headerEnd + 4 + length)
+            return;
+        const QList<QByteArray> requestLine = lines.first().trimmed().split(' ');
+        const QByteArray body = buffer.mid(headerEnd + 4, length);
+        m_buffers.remove(socket);
+        if (down) {
+            socket->abort();
+            return;
+        }
+        const QUrl url(QString::fromUtf8(requestLine.value(1)));
+        const QString method = QString::fromUtf8(requestLine.value(0));
+        requests << method + " " + url.toString();
+        int status = 200;
+        QByteArray response;
+        QByteArray type = "application/json";
+        if (url.path().startsWith("/img/")) {
+            response = files.value(url.path());
+            type = "image/png";
+            status = response.isEmpty() ? 404 : 200;
+        } else if (token != apiKey.toUtf8()) {
+            status = 401;
+            response = R"({"error_message":"Access Unauthorized"})";
+        } else {
+            answer(method, url, body, &status, &response, &type);
+        }
+        socket->write("HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: " + type
+                      + "\r\nContent-Length: " + QByteArray::number(response.size())
+                      + "\r\nConnection: close\r\n\r\n" + response);
+        socket->disconnectFromHost();
+    }
+
+    static QByteArray json(const QJsonValue &value) {
+        return value.isArray() ? QJsonDocument(value.toArray()).toJson(QJsonDocument::Compact)
+                               : QJsonDocument(value.toObject()).toJson(QJsonDocument::Compact);
+    }
+
+    QList<QJsonObject> filtered(const QUrlQuery &query, qint64 feed, qint64 category) const {
+        QList<QJsonObject> found;
+        const QString search = query.queryItemValue("search");
+        const qint64 after = query.queryItemValue(query.hasQueryItem("after") ? "after" : "published_after").toLongLong();
+        if (query.hasQueryItem("feed_id"))
+            feed = query.queryItemValue("feed_id").toLongLong();
+        if (query.hasQueryItem("category_id"))
+            category = query.queryItemValue("category_id").toLongLong();
+        for (const QJsonObject &entry : entries) {
+            if (query.hasQueryItem("status") && entry.value("status").toString() != query.queryItemValue("status"))
+                continue;
+            if (query.queryItemValue("starred") == "true" && !entry.value("starred").toBool())
+                continue;
+            if (feed && entry.value("feed_id").toInteger() != feed)
+                continue;
+            if (category && entry.value("feed").toObject().value("category").toObject().value("id").toInteger() != category)
+                continue;
+            if (!search.isEmpty() && !entry.value("title").toString().contains(search, Qt::CaseInsensitive)
+                && !entry.value("content").toString().contains(search, Qt::CaseInsensitive))
+                continue;
+            if (after && QDateTime::fromString(entry.value("published_at").toString(), Qt::ISODate).toSecsSinceEpoch() <= after)
+                continue;
+            found.append(entry);
+        }
+        std::sort(found.begin(), found.end(), [](const QJsonObject &a, const QJsonObject &b) {
+            return a.value("published_at").toString() > b.value("published_at").toString();
+        });
+        return found;
+    }
+
+    void answer(const QString &method, const QUrl &url, const QByteArray &body, int *status, QByteArray *response,
+                QByteArray *type) {
+        const QString path = url.path();
+        const QUrlQuery query(url);
+        const QJsonObject request = QJsonDocument::fromJson(body).object();
+        static const QRegularExpression number("/([0-9]+)");
+        const qint64 id = number.match(path).captured(1).toLongLong();
+        if (failWrites && method != "GET") {
+            *status = 500;
+            *response = R"({"error_message":"store: unable to update"})";
+            return;
+        }
+        if (method == "GET" && path == "/v1/me") {
+            *response = R"({"id":7,"username":"reader"})";
+        } else if (method == "GET" && path == "/v1/categories") {
+            QJsonArray array;
+            for (const auto &[categoryId, title] : categories)
+                array.append(QJsonObject{{"id", categoryId}, {"title", title}});
+            *response = json(array);
+        } else if (method == "GET" && path == "/v1/feeds") {
+            QJsonArray array;
+            for (const Feed &feed : feeds)
+                array.append(QJsonObject{{"id", feed.id},
+                                         {"title", feed.title},
+                                         {"feed_url", feed.url},
+                                         {"category", QJsonObject{{"id", feed.category}}}});
+            *response = json(array);
+        } else if (method == "GET" && path == "/v1/feeds/counters") {
+            QJsonObject unreads, reads;
+            for (const QJsonObject &entry : entries) {
+                const QString key = QString::number(entry.value("feed_id").toInteger());
+                QJsonObject &counts = entry.value("status").toString() == "unread" ? unreads : reads;
+                counts.insert(key, counts.value(key).toInt() + 1);
+            }
+            *response = json(QJsonObject{{"unreads", unreads}, {"reads", reads}});
+        } else if (method == "GET" && (path == "/v1/entries" || path == "/v1/entries/ids")) {
+            const QList<QJsonObject> found = filtered(query, 0, 0);
+            const int offset = query.queryItemValue("offset").toInt();
+            const int limit = query.hasQueryItem("limit") ? query.queryItemValue("limit").toInt() : 100;
+            QJsonArray page, ids;
+            for (int i = offset; i < std::min<int>(found.size(), offset + limit); ++i) {
+                page.append(found[i]);
+                ids.append(found[i].value("id"));
+            }
+            *response = json(path.endsWith("/ids") ? QJsonObject{{"total", found.size()}, {"entry_ids", ids}}
+                                                   : QJsonObject{{"total", found.size()}, {"entries", page}});
+        } else if (method == "PUT" && path == "/v1/entries") {
+            for (const QJsonValue &value : request.value("entry_ids").toArray()) {
+                if (QJsonObject *entry = find(value.toInteger())) {
+                    if (request.contains("status"))
+                        entry->insert("status", request.value("status"));
+                    if (request.contains("starred"))
+                        entry->insert("starred", request.value("starred"));
+                }
+            }
+            *status = 204;
+        } else if (method == "GET" && path.endsWith("/fetch-content")) {
+            *response = json(QJsonObject{{"content", fullContent}});
+        } else if (method == "PUT" && path.endsWith("/mark-all-as-read")) {
+            for (QJsonObject &entry : entries) {
+                const bool matches = path.startsWith("/v1/users/")
+                    || (path.startsWith("/v1/feeds/") && entry.value("feed_id").toInteger() == id)
+                    || (path.startsWith("/v1/categories/")
+                        && entry.value("feed").toObject().value("category").toObject().value("id").toInteger() == id);
+                if (matches)
+                    entry.insert("status", "read");
+            }
+            *status = 204;
+        } else if (method == "PUT" && path.endsWith("/refresh")) {
+            *status = 204;
+        } else if (method == "POST" && path == "/v1/feeds") {
+            const QString feedUrl = request.value("feed_url").toString();
+            if (!feedUrl.endsWith("/feed")) {
+                *status = 500;
+                *response = R"({"error_message":"parser: unable to detect feed format"})";
+                return;
+            }
+            const qint64 newId = 100 + feeds.size();
+            feeds.append({newId, "New Feed", request.value("category_id").toInteger(1), feedUrl});
+            *status = 201;
+            *response = json(QJsonObject{{"feed_id", newId}});
+        } else if (method == "POST" && path == "/v1/discover") {
+            const QString site = request.value("url").toString();
+            *response = site.contains("nothing") ? "[]" : json(QJsonArray{QJsonObject{{"url", site + "/feed"}}});
+        } else if (method == "DELETE" && path.startsWith("/v1/feeds/")) {
+            feeds.removeIf([id](const Feed &feed) { return feed.id == id; });
+            entries.removeIf([id](const QJsonObject &entry) { return entry.value("feed_id").toInteger() == id; });
+            *status = 204;
+        } else if (method == "GET" && path == "/v1/export") {
+            *type = "text/xml";
+            *response = "<?xml version=\"1.0\"?><opml version=\"2.0\"><body/></opml>";
+        } else if (method == "POST" && path == "/v1/import") {
+            imported = body;
+            *status = 201;
+            *response = R"({"message":"Feeds imported successfully"})";
+        } else {
+            *status = 404;
+            *response = R"({"error_message":"Not found"})";
+        }
+    }
+
+    QTcpServer m_server;
+    QHash<QTcpSocket *, QByteArray> m_buffers;
+};

@@ -1,0 +1,129 @@
+#include "models.h"
+
+QVariant SourceModel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() >= m_rows.size())
+        return {};
+    const Source &source = m_rows.at(index.row());
+    switch (role) {
+    case KindRole: return source.kind;
+    case IdRole: return source.id;
+    case TitleRole: return source.title;
+    case UnreadRole: return source.unread;
+    case IsFeedRole: return source.kind == Source::Feed;
+    case IsCategoryRole: return source.kind == Source::Category;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> SourceModel::roleNames() const {
+    return {{KindRole, "kind"},     {IdRole, "sourceId"},     {TitleRole, "title"},
+            {UnreadRole, "unread"}, {IsFeedRole, "isFeed"}, {IsCategoryRole, "isCategory"}};
+}
+
+int SourceModel::find(Source::Kind kind, qint64 id) const {
+    for (int i = 0; i < m_rows.size(); ++i)
+        if (m_rows[i].kind == kind && m_rows[i].id == id)
+            return i;
+    return -1;
+}
+
+void SourceModel::setRows(const QList<Source> &rows) {
+    const bool sameShape = rows.size() == m_rows.size()
+        && std::equal(rows.begin(), rows.end(), m_rows.begin(), [](const Source &a, const Source &b) {
+               return a.kind == b.kind && a.id == b.id && a.title == b.title;
+           });
+    if (sameShape) {
+        setCounts(rows);
+        return;
+    }
+    const bool countChanges = rows.size() != m_rows.size();
+    beginResetModel();
+    m_rows = rows;
+    endResetModel();
+    if (countChanges)
+        emit countChanged();
+}
+
+void SourceModel::setCounts(const QList<Source> &rows) {
+    for (int i = 0; i < m_rows.size(); ++i) {
+        for (const Source &updated : rows) {
+            if (updated.kind == m_rows[i].kind && updated.id == m_rows[i].id && updated.unread != m_rows[i].unread) {
+                m_rows[i].unread = updated.unread;
+                emit dataChanged(index(i), index(i), {UnreadRole});
+            }
+        }
+    }
+}
+
+QVariant EntryModel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() >= m_entries.size())
+        return {};
+    const Entry &entry = m_entries.at(index.row());
+    switch (role) {
+    case IdRole: return entry.id;
+    case TitleRole: return entry.title;
+    case FeedRole: return entry.feedTitle;
+    case PublishedRole: return entry.published;
+    case ExcerptRole: return entry.excerpt;
+    case ThumbnailRole: return entry.thumbnail;
+    case UnreadRole: return entry.unread;
+    case StarredRole: return entry.starred;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> EntryModel::roleNames() const {
+    return {{IdRole, "entryId"},       {TitleRole, "title"},         {FeedRole, "feed"},
+            {PublishedRole, "published"}, {ExcerptRole, "excerpt"}, {ThumbnailRole, "thumbnail"},
+            {UnreadRole, "unread"},    {StarredRole, "starred"}};
+}
+
+int EntryModel::find(qint64 id) const {
+    for (int i = 0; i < m_entries.size(); ++i)
+        if (m_entries[i].id == id)
+            return i;
+    return -1;
+}
+
+void EntryModel::reset(const QList<Entry> &entries) {
+    const bool countChanges = entries.size() != m_entries.size();
+    beginResetModel();
+    m_entries = entries;
+    endResetModel();
+    if (countChanges)
+        emit countChanged();
+}
+
+void EntryModel::append(const QList<Entry> &entries) {
+    // A page can overlap the last one when entries arrived in between.
+    QList<Entry> fresh;
+    for (const Entry &entry : entries)
+        if (find(entry.id) < 0)
+            fresh.append(entry);
+    if (fresh.isEmpty())
+        return;
+    beginInsertRows({}, m_entries.size(), m_entries.size() + fresh.size() - 1);
+    m_entries.append(fresh);
+    endInsertRows();
+    emit countChanged();
+}
+
+void EntryModel::setUnread(int row, bool unread) {
+    if (row < 0 || row >= m_entries.size() || m_entries[row].unread == unread)
+        return;
+    m_entries[row].unread = unread;
+    emit dataChanged(index(row), index(row), {UnreadRole});
+}
+
+void EntryModel::setStarred(int row, bool starred) {
+    if (row < 0 || row >= m_entries.size() || m_entries[row].starred == starred)
+        return;
+    m_entries[row].starred = starred;
+    emit dataChanged(index(row), index(row), {StarredRole});
+}
+
+void EntryModel::setContent(int row, const QString &content) {
+    if (row < 0 || row >= m_entries.size())
+        return;
+    m_entries[row].content = content;
+}

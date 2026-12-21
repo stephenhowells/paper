@@ -22,7 +22,7 @@ ApplicationWindow {
 
     Shortcut { sequence: "?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "Space"; onActivated: backend.primaryAction() }
+    Shortcut { sequence: "Space"; onActivated: backend.reload() }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -39,7 +39,7 @@ ApplicationWindow {
             Label {
                 objectName: "count"
                 Layout.alignment: Qt.AlignHCenter
-                text: qsTr("%Ln presses", "", backend.count)
+                text: backend.listTitle
                 font.pixelSize: 32
             }
 
@@ -53,7 +53,7 @@ ApplicationWindow {
                 // not a literal number.
                 Material.roundedScale: theme.radius
                 focusPolicy: Qt.NoFocus
-                onClicked: backend.primaryAction()
+                onClicked: backend.reload()
                 // A highlighted button colors its caption by Material's own
                 // rule, not Material.foreground, so it can't read on every accent.
                 contentItem: Label {

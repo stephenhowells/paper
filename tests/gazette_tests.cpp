@@ -1,3 +1,4 @@
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -13,7 +14,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "articlehtml.h"
 #include "backend.h"
+#include "fakeminiflux.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -161,6 +164,24 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
     return found;
 }
 
+class FakePicker : public FilePicker {
+public:
+    QUrl next;
+    void openOpml() override { emit openSelected(next); }
+    void saveOpml(const QUrl &) override { emit saveSelected(next); }
+};
+
+// A Backend set up for the fake server, once its first lists have loaded.
+std::unique_ptr<Backend> connected(FakeMiniflux &server, QTemporaryDir &dir, FilePicker *picker = nullptr) {
+    const QString config = dir.filePath("config.json");
+    write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey}}).toJson());
+    auto backend = std::make_unique<Backend>(config, picker);
+    const bool loaded = QTest::qWaitFor([&] {
+        return backend->sources()->rowCount() > 0 && !backend->loading() && backend->entries()->rowCount() > 0;
+    });
+    return loaded ? std::move(backend) : nullptr;
+}
+
 } // namespace
 
 class GazetteTests : public QObject {
@@ -169,10 +190,383 @@ class GazetteTests : public QObject {
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
 
-    void primaryActionCounts() {
-        Backend backend;
-        backend.primaryAction();
-        QCOMPARE(backend.count(), 1);
+    // The sanitizer is the line between a feed and the window: nothing that
+    // runs, styles, frames or phones home gets through, and the text does.
+    void articleHtmlKeepsTheTextAndDropsTheRest() {
+        const auto article = ArticleHtml::sanitize(
+            "<h1 class=\"x\" style=\"color:red\">Title &amp; more</h1>"
+            "<p onclick=\"steal()\">Hello <a href=\"javascript:alert(1)\">bad</a> "
+            "<a href=\"/about\" target=_blank>good</a> <a href='mailto:a@b.example'>mail</a></p>"
+            "<script>document.write('<p>injected</p>')</script><style>p{color:red}</style>"
+            "<!-- <p>comment</p> --><iframe src=\"https://evil.example/\"><p>inside</p></iframe>"
+            "<iframe src=\"https://www.youtube.com/embed/abcDEF12345\"></iframe>"
+            "<form><input value=x><button>Go</button></form>"
+            "<figure><img src=\"pic.jpg\" onerror=\"x()\"><figcaption>Caption</figcaption></figure>"
+            "<img data-src=\"https://cdn.example/lazy.png\" src=\"data:image/gif;base64,R0lGOD\">"
+            "<p>1 < 2 and <unknown>kept</unknown> <svg><text>gone</text></svg></p>",
+            QUrl("https://site.example/posts/1"));
+        const QString &html = article.html;
+        for (const char *banned : {"script", "style", "onclick", "onerror", "javascript", "injected", "comment",
+                                   "inside", "evil", "button", "input", "svg", "gone", "class=\"x\"", "target", "data:"})
+            QVERIFY2(!html.contains(banned, Qt::CaseInsensitive), banned);
+        QVERIFY(html.contains("<h2>Title &amp; more</h2>"));
+        QVERIFY(html.contains("<a href=\"https://site.example/about\">good</a>"));
+        QVERIFY(html.contains("<a href=\"mailto:a@b.example\">mail</a>"));
+        QVERIFY(html.contains("<a>bad</a>"));
+        QVERIFY(html.contains("https://www.youtube.com/watch?v=abcDEF12345"));
+        QVERIFY(html.contains("<p class=\"caption\">Caption</p>"));
+        QVERIFY(html.contains("1 &lt; 2 and kept"));
+        QCOMPARE(article.images, (QList<QUrl>{QUrl("https://site.example/posts/pic.jpg"),
+                                              QUrl("https://cdn.example/lazy.png")}));
+    }
+
+    void articleImagesFitTheColumn() {
+        const auto article = ArticleHtml::sanitize("<p><img src=\"https://a.example/wide.jpg\">"
+                                                   "<img src=\"https://a.example/small.png\">"
+                                                   "<img src=\"https://a.example/pending.png\"></p>");
+        const QHash<QUrl, QSize> sizes{{QUrl("https://a.example/wide.jpg"), QSize(1600, 900)},
+                                       {QUrl("https://a.example/small.png"), QSize(120, 40)}};
+        const QString html = ArticleHtml::render(article, sizes, 600, [](const QUrl &url) {
+            return "image://article/" + url.fileName();
+        });
+        QCOMPARE(html, QString("<p><img src=\"image://article/wide.jpg\" width=\"600\" height=\"337\">"
+                               "<img src=\"image://article/small.png\" width=\"120\" height=\"40\"></p>"));
+    }
+
+    void excerptAndThumbnailComeFromTheContent() {
+        const QString content = "<figure><img src=\"https://t.example/p.gif\" width=\"1\" height=\"1\">"
+                                "<img src=\"/hero.jpg\"><figcaption>Not this</figcaption></figure>"
+                                "<p>First&nbsp;line &mdash; with   space.</p><p>Second line.</p>";
+        QCOMPARE(ArticleHtml::excerpt(content), QString("First line — with space. Second line."));
+        QCOMPARE(ArticleHtml::excerpt("<p>" + QString("word ").repeated(100) + "</p>", 22),
+                 QString("word word word word…"));
+        QCOMPARE(ArticleHtml::firstImage(content, QUrl("https://site.example/a/")),
+                 QString("https://site.example/hero.jpg"));
+    }
+
+    void serverAddressesAreNormalized() {
+        QCOMPARE(Miniflux::normalizeServer("rss.example.org"), QUrl("https://rss.example.org"));
+        QCOMPARE(Miniflux::normalizeServer(" https://rss.example.org/v1/ "), QUrl("https://rss.example.org"));
+        QCOMPARE(Miniflux::normalizeServer("http://host:8080/miniflux/"), QUrl("http://host:8080/miniflux"));
+        QVERIFY(!Miniflux::normalizeServer("ftp://host").isValid());
+        QVERIFY(!Miniflux::normalizeServer("").isValid());
+    }
+
+    void setupChecksTheKeyAndKeepsItPrivate() {
+        FakeMiniflux server;
+        QTemporaryDir dir;
+        const QString config = dir.filePath("gazette/config.json");
+        Backend backend(config);
+        QVERIFY(!backend.configured());
+
+        backend.connectToServer(server.url(), "wrong-key");
+        QVERIFY(backend.connecting());
+        QTRY_VERIFY(!backend.connecting());
+        QCOMPARE(backend.setupError(), QString("The server didn't accept the API key."));
+        QVERIFY(!backend.configured());
+        QVERIFY(!QFile::exists(config));
+
+        backend.connectToServer("not a url", "key");
+        QCOMPARE(backend.setupError(), QString("That doesn't look like a server address."));
+
+        backend.connectToServer(server.url() + "/v1/", "test-key");
+        QTRY_VERIFY(backend.configured());
+        QVERIFY(backend.setupError().isEmpty());
+        // Owner bits only: nothing for the group or anyone else.
+        QCOMPARE(QFileInfo(config).permissions() & 0x0fff, QFile::ReadUser | QFile::WriteUser);
+        QCOMPARE(QFileInfo(dir.filePath("gazette")).permissions() & 0x0fff,
+                 QFile::ReadUser | QFile::WriteUser | QFile::ExeUser);
+        QFile file(config);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+        QCOMPARE(saved.value("server").toString(), server.url());
+        QCOMPARE(saved.value("api_key").toString(), QString("test-key"));
+
+        // A second Backend starts from the saved file.
+        Backend again(config);
+        QVERIFY(again.configured());
+        QCOMPARE(again.serverUrl(), server.url());
+    }
+
+    void sourcesListSmartListsThenCategoriesWithCounts() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        const QList<Source> &rows = backend->sources()->rows();
+        QStringList titles;
+        QList<int> counts;
+        for (const Source &source : rows) {
+            titles << source.title;
+            counts << source.unread;
+        }
+        // The empty category is left out; feeds sort within their category.
+        QCOMPARE(titles, (QStringList{"Unread", "Starred", "Today", "Design", "Field Notes", "The Margin",
+                                      "Science", "Low Orbit"}));
+        QCOMPARE(counts[0], 9);
+        QCOMPARE(counts[1], 3); // starred and unread
+        QCOMPARE(counts[3], 6);
+        QCOMPARE(counts[4], 3);
+        QCOMPARE(backend->categories().size(), 3);
+        QCOMPARE(backend->listTitle(), QString("Unread"));
+        QCOMPARE(backend->entries()->rowCount(), 9);
+    }
+
+    void eachSourceAsksForItsOwnArticles() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        const auto load = [&](int row) {
+            backend->selectSource(row);
+            return QTest::qWaitFor([&] { return !backend->loading(); });
+        };
+        QVERIFY(load(1));
+        QCOMPARE(backend->entries()->rowCount(), 3);
+        QVERIFY(server.requests.last().contains("starred=true"));
+        QVERIFY(load(3));
+        QCOMPARE(backend->listTitle(), QString("Design"));
+        QCOMPARE(backend->entries()->rowCount(), 8);
+        QVERIFY(server.requests.last().contains("category_id=1"));
+        QVERIFY(load(7));
+        QCOMPARE(backend->entries()->rowCount(), 4);
+        QVERIFY(server.requests.last().contains("feed_id=20"));
+        QVERIFY(backend->listIsFeed());
+        // Newest first.
+        const auto &entries = backend->entries()->entries();
+        QVERIFY(std::is_sorted(entries.begin(), entries.end(),
+                               [](const Entry &a, const Entry &b) { return a.published > b.published; }));
+    }
+
+    void longListsLoadAPageAtATime() {
+        FakeMiniflux server;
+        server.seed();
+        for (int i = 0; i < 70; ++i)
+            server.entries.append(server.entry(1000 + i, server.feeds[0], QStringLiteral("Old %1").arg(i),
+                                               QDateTime::currentDateTimeUtc().addDays(-30 - i), true, false));
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QCOMPARE(backend->entries()->rowCount(), 50);
+        QVERIFY(backend->canLoadMore());
+        // Reading near the end of the page fetches the next one.
+        backend->selectEntry(47);
+        QTRY_COMPARE(backend->entries()->rowCount(), 79);
+        QVERIFY(server.requests.filter("offset=50").size() == 1);
+        QTRY_VERIFY(!backend->canLoadMore());
+    }
+
+    void readingAnArticleMarksItReadAndCountsFollow() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        const Entry first = backend->entries()->at(0);
+        const int feedRow = backend->sources()->find(Source::Feed, first.feedId);
+        const int feedUnread = backend->sources()->at(feedRow).unread;
+
+        backend->selectEntry(0);
+        QCOMPARE(backend->entryIndex(), 0);
+        QCOMPARE(backend->article().value("title").toString(), first.title);
+        QVERIFY(!backend->entries()->at(0).unread);
+        QCOMPARE(backend->sources()->at(0).unread, 8);
+        QCOMPARE(backend->sources()->at(feedRow).unread, feedUnread - 1);
+        QTRY_COMPARE(server.find(first.id)->value("status").toString(), QString("read"));
+
+        backend->toggleRead();
+        QVERIFY(backend->article().value("unread").toBool());
+        QCOMPARE(backend->sources()->at(0).unread, 9);
+        QTRY_COMPARE(server.find(first.id)->value("status").toString(), QString("unread"));
+
+        const bool starred = first.starred;
+        backend->toggleStar();
+        QCOMPARE(backend->article().value("starred").toBool(), !starred);
+        QTRY_COMPARE(server.find(first.id)->value("starred").toBool(), !starred);
+    }
+
+    void aFailedActionIsUndoneAndReported() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        server.failWrites = true;
+        backend->selectEntry(0);
+        QVERIFY(!backend->entries()->at(0).unread);
+        QTRY_VERIFY(backend->entries()->at(0).unread);
+        QCOMPARE(backend->sources()->at(0).unread, 9);
+        QCOMPARE(notices.size(), 1);
+        QCOMPARE(notices[0][0].toString(), QString("Couldn't mark as read: store: unable to update"));
+        QVERIFY(notices[0][1].toBool());
+
+        const bool starred = backend->entries()->at(0).starred;
+        backend->toggleStar();
+        QTRY_COMPARE(notices.size(), 2);
+        QCOMPARE(backend->entries()->at(0).starred, starred);
+    }
+
+    void anUnreachableServerKeepsWhatWasLoaded() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectEntry(1);
+        const QString html = backend->articleHtml();
+        QVERIFY(html.contains("First paragraph"));
+
+        server.down = true;
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        backend->selectEntry(2);
+        QTRY_VERIFY(backend->offline());
+        QTRY_VERIFY(!notices.isEmpty());
+        QVERIFY2(notices[0][0].toString().startsWith("Couldn't mark as read: "), qPrintable(notices[0][0].toString()));
+        // Everything loaded is still there to read.
+        QCOMPARE(backend->entries()->rowCount(), 9);
+        backend->selectEntry(1);
+        QCOMPARE(backend->articleHtml(), html);
+
+        backend->refresh();
+        QTRY_VERIFY(!backend->refreshing());
+        QVERIFY(backend->offline());
+
+        server.down = false;
+        backend->refresh();
+        QTRY_VERIFY(!backend->refreshing());
+        QTRY_VERIFY(!backend->offline());
+    }
+
+    void markAllReadUsesTheRightCall() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+
+        // A feed in one call.
+        backend->selectSource(backend->sources()->find(Source::Feed, 20));
+        QTRY_VERIFY(!backend->loading());
+        backend->markAllRead();
+        QTRY_VERIFY(server.requests.contains("PUT /v1/feeds/20/mark-all-as-read"));
+        QTRY_COMPARE(backend->sources()->at(backend->sources()->find(Source::Feed, 20)).unread, 0);
+        QCOMPARE(backend->sources()->at(0).unread, 6);
+
+        // Starred by the ids of its unread articles: the others stay unread.
+        backend->selectSource(1);
+        QTRY_VERIFY(!backend->loading());
+        backend->markAllRead();
+        QTRY_COMPARE(backend->sources()->at(1).unread, 0);
+        QVERIFY(server.requests.filter("/v1/entries/ids?").value(0).contains("starred=true&status=unread"));
+        QTRY_COMPARE(backend->sources()->at(0).unread, 4);
+    }
+
+    void searchLooksThroughEverything() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectSource(backend->sources()->find(Source::Feed, 20));
+        QTRY_VERIFY(!backend->loading());
+        backend->search("  margin   article ");
+        QCOMPARE(backend->listTitle(), QString("“margin article”"));
+        QTRY_VERIFY(!backend->loading());
+        QCOMPARE(backend->entries()->rowCount(), 4);
+        QVERIFY(server.requests.last().contains("search=margin article"));
+        QVERIFY(!server.requests.last().contains("feed_id"));
+        backend->clearSearch();
+        QTRY_VERIFY(!backend->loading());
+        QCOMPARE(backend->listTitle(), QString("Low Orbit"));
+        QCOMPARE(backend->entries()->rowCount(), 4);
+    }
+
+    void subscribingFindsTheFeedAndUnsubscribingRemovesIt() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QSignalSpy finished(backend.get(), &Backend::subscribeFinished);
+
+        // A website: its feed is found through Miniflux's discovery.
+        backend->subscribe("blog.example", 2);
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished[0][0].toString(), QString());
+        QCOMPARE(server.feeds.last().url, QString("https://blog.example/feed"));
+        QCOMPARE(server.feeds.last().category, qint64(2));
+        QTRY_COMPARE(backend->listTitle(), QString("New Feed"));
+
+        backend->subscribe("https://nothing.example", 1);
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(finished[1][0].toString(), QString("parser: unable to detect feed format"));
+
+        const int row = backend->sources()->find(Source::Feed, 10);
+        backend->unsubscribe(row);
+        QTRY_COMPARE(backend->sources()->find(Source::Feed, 10), -1);
+        QVERIFY(server.requests.contains("DELETE /v1/feeds/10"));
+    }
+
+    void fullContentReplacesTheArticle() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectEntry(0);
+        backend->fetchFullContent();
+        QVERIFY(backend->fetchingContent());
+        QTRY_VERIFY(!backend->fetchingContent());
+        QCOMPARE(backend->articleHtml(), QString("<p>The whole article, fetched from its site.</p>"));
+    }
+
+    void articleImagesLoadAndFitTheColumn() {
+        FakeMiniflux server;
+        server.seed();
+        QImage picture(1200, 600, QImage::Format_RGB32);
+        picture.fill(Qt::darkCyan);
+        QBuffer png;
+        png.open(QIODevice::WriteOnly);
+        picture.save(&png, "PNG");
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        server.files.insert(QStringLiteral("/img/%1.png").arg(backend->entries()->at(0).id), png.data());
+        backend->setImageWidth(400);
+        backend->selectEntry(0);
+        QVERIFY(!backend->articleHtml().contains("<img"));
+        QTRY_VERIFY(backend->articleHtml().contains("width=\"400\" height=\"200\""));
+        QVERIFY(backend->articleHtml().contains("src=\"image://article/"));
+        backend->setImageWidth(1600);
+        QVERIFY(backend->articleHtml().contains("width=\"1200\" height=\"600\""));
+    }
+
+    void opmlGoesThroughTheFilePicker() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        FakePicker picker;
+        auto backend = connected(server, dir, &picker);
+        QVERIFY(backend);
+        QSignalSpy notices(backend.get(), &Backend::notice);
+
+        QVERIFY(write(dir.filePath("in.opml"), "<opml version=\"2.0\"><body><outline xmlUrl=\"x\"/></body></opml>"));
+        picker.next = QUrl::fromLocalFile(dir.filePath("in.opml"));
+        backend->importOpml();
+        QTRY_COMPARE(server.imported, QByteArray("<opml version=\"2.0\"><body><outline xmlUrl=\"x\"/></body></opml>"));
+        QTRY_COMPARE(notices.size(), 1);
+        QCOMPARE(notices[0][0].toString(), QString("Subscriptions imported."));
+
+        picker.next = QUrl::fromLocalFile(dir.filePath("out.opml"));
+        backend->exportOpml();
+        QTRY_COMPARE(notices.size(), 2);
+        QCOMPARE(notices[1][0].toString(), QString("Subscriptions exported to out.opml."));
+        QFile out(dir.filePath("out.opml"));
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QVERIFY(out.readAll().contains("<opml"));
     }
 
     void themeFallsBack() {
@@ -368,7 +762,7 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend;
+        Backend backend(dir.filePath("config.json"));
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -386,20 +780,6 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
-
-        auto *count = item(window->contentItem(), "count");
-        QVERIFY(count);
-        QTest::keyClick(window, Qt::Key_Space);
-        QCOMPARE(count->property("text").toString(), QString("1 press"));
-        QTest::keyClick(window, Qt::Key_Space);
-        QCOMPARE(count->property("text").toString(), QString("2 presses"));
-        QCOMPARE(backend.count(), 2);
-
-        // The caption reads on the accent: black on the fallback yellow.
-        auto *button = item(window->contentItem(), "countButton");
-        QVERIFY(button);
-        QCOMPARE(button->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
-                 theme.accentForeground());
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');

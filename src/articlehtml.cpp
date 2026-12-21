@@ -1,0 +1,431 @@
+#include "articlehtml.h"
+
+#include <QRegularExpression>
+#include <QSet>
+
+namespace {
+
+struct Token {
+    enum Type { Text, Open, Close } type = Text;
+    QString name;
+    QList<QPair<QString, QString>> attributes;
+    QString text;
+
+    QString attribute(const QString &key) const {
+        for (const auto &attribute : attributes)
+            if (attribute.first == key)
+                return attribute.second;
+        return {};
+    }
+};
+
+bool isNameChar(QChar c) {
+    return c.isLetterOrNumber() || c == '-' || c == '_' || c == ':';
+}
+
+// A forgiving HTML tokenizer: tags, attributes and text, with comments,
+// doctypes and processing instructions dropped. It never fails; anything it
+// can't read as a tag is text. Malformed markup only changes which text shows,
+// never lets markup through, because everything is re-emitted from tokens.
+template <typename Visit>
+void tokenize(const QString &html, Visit visit) {
+    static const QSet<QString> rawText{"script", "style", "textarea", "title", "xmp", "noscript"};
+    const qsizetype size = html.size();
+    qsizetype i = 0;
+    while (i < size) {
+        if (html[i] != '<') {
+            const qsizetype next = html.indexOf('<', i);
+            const qsizetype end = next < 0 ? size : next;
+            visit(Token{Token::Text, {}, {}, html.mid(i, end - i)});
+            i = end;
+            continue;
+        }
+        if (html.mid(i, 4) == "<!--") {
+            const qsizetype end = html.indexOf("-->", i + 4);
+            i = end < 0 ? size : end + 3;
+            continue;
+        }
+        if (i + 1 < size && (html[i + 1] == '!' || html[i + 1] == '?')) {
+            const qsizetype end = html.indexOf('>', i);
+            i = end < 0 ? size : end + 1;
+            continue;
+        }
+        const bool closing = i + 1 < size && html[i + 1] == '/';
+        qsizetype j = i + (closing ? 2 : 1);
+        if (j >= size || !html[j].isLetter()) {
+            visit(Token{Token::Text, {}, {}, QStringLiteral("<")});
+            ++i;
+            continue;
+        }
+        const qsizetype nameStart = j;
+        while (j < size && isNameChar(html[j]))
+            ++j;
+        Token token{closing ? Token::Close : Token::Open, html.mid(nameStart, j - nameStart).toLower(), {}, {}};
+        // Attributes, to the closing >.
+        while (j < size && html[j] != '>') {
+            if (html[j].isSpace() || html[j] == '/') {
+                ++j;
+                continue;
+            }
+            const qsizetype keyStart = j;
+            while (j < size && !html[j].isSpace() && html[j] != '=' && html[j] != '>' && html[j] != '/')
+                ++j;
+            const QString key = html.mid(keyStart, j - keyStart).toLower();
+            while (j < size && html[j].isSpace())
+                ++j;
+            QString value;
+            if (j < size && html[j] == '=') {
+                ++j;
+                while (j < size && html[j].isSpace())
+                    ++j;
+                if (j < size && (html[j] == '"' || html[j] == '\'')) {
+                    const QChar quote = html[j];
+                    const qsizetype end = html.indexOf(quote, j + 1);
+                    value = html.mid(j + 1, (end < 0 ? size : end) - j - 1);
+                    j = end < 0 ? size : end + 1;
+                } else {
+                    const qsizetype valueStart = j;
+                    while (j < size && !html[j].isSpace() && html[j] != '>')
+                        ++j;
+                    value = html.mid(valueStart, j - valueStart);
+                }
+            }
+            if (!key.isEmpty())
+                token.attributes.append({key, ArticleHtml::decodeEntities(value)});
+        }
+        i = j < size ? j + 1 : size;
+        visit(token);
+        // The content of script, style and the like is never markup.
+        if (!closing && rawText.contains(token.name)) {
+            static const QString endTag = QStringLiteral("</");
+            qsizetype end = i;
+            while ((end = html.indexOf(endTag, end, Qt::CaseInsensitive)) >= 0
+                   && html.mid(end + 2, token.name.size()).toLower() != token.name)
+                end += 2;
+            const qsizetype stop = end < 0 ? size : end;
+            visit(Token{Token::Text, {}, {}, html.mid(i, stop - i)});
+            i = stop;
+        }
+    }
+}
+
+const QSet<QString> &voidElements() {
+    static const QSet<QString> names{"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                                     "meta", "param", "source", "track", "wbr"};
+    return names;
+}
+
+// Dropped together with everything inside them.
+const QSet<QString> &droppedElements() {
+    static const QSet<QString> names{"script", "style", "template", "svg", "math", "object", "embed", "form",
+                                     "button", "select", "textarea", "head", "title", "canvas", "noscript",
+                                     "iframe", "video", "audio", "frameset", "frame", "dialog", "nav", "xmp"};
+    return names;
+}
+
+// Kept as they are, with only their allowed attributes.
+const QSet<QString> &keptElements() {
+    static const QSet<QString> names{"p", "br", "hr", "h2", "h3", "h4", "h5", "h6", "a", "em", "i", "strong",
+                                     "b", "u", "s", "del", "ins", "small", "sub", "sup", "code", "pre", "kbd",
+                                     "samp", "blockquote", "q", "cite", "ul", "ol", "li", "dl", "dt", "dd",
+                                     "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "abbr"};
+    return names;
+}
+
+// Blocks Qt's rich text doesn't know, drawn as plain blocks.
+const QSet<QString> &blockElements() {
+    static const QSet<QString> names{"div", "figure", "section", "article", "header", "footer", "main",
+                                     "aside", "center", "address", "details", "summary", "hgroup"};
+    return names;
+}
+
+QUrl resolve(const QString &reference, const QUrl &base) {
+    const QUrl url = base.isValid() ? base.resolved(QUrl(reference.trimmed())) : QUrl(reference.trimmed());
+    return url;
+}
+
+bool isWebUrl(const QUrl &url) {
+    return url.isValid() && (url.scheme() == "http" || url.scheme() == "https") && !url.host().isEmpty();
+}
+
+QString escapeText(const QString &text) {
+    QString out;
+    out.reserve(text.size());
+    for (const QChar c : text) {
+        if (c == '<')
+            out += QStringLiteral("&lt;");
+        else if (c == '>')
+            out += QStringLiteral("&gt;");
+        else if (c.unicode() < 0x20 && c != '\n' && c != '\t' && c != '\r')
+            continue; // control characters, including render()'s marker
+        else
+            out += c;
+    }
+    return out;
+}
+
+QString escapeAttribute(const QString &value) {
+    return value.toHtmlEscaped();
+}
+
+// The image a tag shows: src, or for lazy-loading markup data-src or the
+// first srcset candidate.
+QUrl imageSource(const Token &token, const QUrl &base) {
+    for (const QString &key : {QStringLiteral("src"), QStringLiteral("data-src"), QStringLiteral("data-original")}) {
+        const QUrl url = resolve(token.attribute(key), base);
+        if (isWebUrl(url))
+            return url;
+    }
+    const QString srcset = token.attribute("srcset").trimmed();
+    if (!srcset.isEmpty()) {
+        const QUrl url = resolve(srcset.section(',', 0, 0).trimmed().section(' ', 0, 0), base);
+        if (isWebUrl(url))
+            return url;
+    }
+    return {};
+}
+
+// A video embed from a site on the allow-list, as a link to watch it there.
+// Frames themselves are never drawn.
+QPair<QUrl, QString> videoLink(const QUrl &src) {
+    const QString host = src.host().toLower();
+    const QString path = src.path();
+    static const QRegularExpression youtube("^/embed/([A-Za-z0-9_-]{6,})");
+    static const QRegularExpression vimeo("^/video/([0-9]+)");
+    if (host == "youtube.com" || host == "www.youtube.com" || host == "youtube-nocookie.com"
+        || host == "www.youtube-nocookie.com") {
+        if (const auto match = youtube.match(path); match.hasMatch())
+            return {QUrl("https://www.youtube.com/watch?v=" + match.captured(1)), QStringLiteral("YouTube")};
+    } else if (host == "player.vimeo.com") {
+        if (const auto match = vimeo.match(path); match.hasMatch())
+            return {QUrl("https://vimeo.com/" + match.captured(1)), QStringLiteral("Vimeo")};
+    }
+    return {};
+}
+
+const QChar Marker(0x1);
+
+} // namespace
+
+QString ArticleHtml::decodeEntities(const QString &text) {
+    if (!text.contains('&'))
+        return text;
+    static const QHash<QString, QString> named{
+        {"amp", "&"},         {"lt", "<"},           {"gt", ">"},          {"quot", "\""},
+        {"apos", "'"},        {"nbsp", QString(QChar(0xa0))},             {"mdash", QString(QChar(0x2014))},
+        {"ndash", QString(QChar(0x2013))},          {"hellip", QString(QChar(0x2026))},
+        {"lsquo", QString(QChar(0x2018))},          {"rsquo", QString(QChar(0x2019))},
+        {"ldquo", QString(QChar(0x201c))},          {"rdquo", QString(QChar(0x201d))},
+        {"laquo", QString(QChar(0xab))},            {"raquo", QString(QChar(0xbb))},
+        {"copy", QString(QChar(0xa9))},             {"reg", QString(QChar(0xae))},
+        {"trade", QString(QChar(0x2122))},          {"middot", QString(QChar(0xb7))},
+        {"bull", QString(QChar(0x2022))},           {"times", QString(QChar(0xd7))},
+        {"deg", QString(QChar(0xb0))},              {"eacute", QString(QChar(0xe9))},
+        {"euro", QString(QChar(0x20ac))},           {"pound", QString(QChar(0xa3))},
+        {"thinsp", QString(QChar(0x2009))},         {"zwj", QString(QChar(0x200d))},
+    };
+    static const QRegularExpression reference("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});");
+    QString out;
+    qsizetype last = 0;
+    for (auto it = reference.globalMatch(text); it.hasNext();) {
+        const auto match = it.next();
+        const QString name = match.captured(1);
+        QString replacement;
+        if (name.startsWith('#')) {
+            bool ok = false;
+            const uint code = name.size() > 1 && (name[1] == 'x' || name[1] == 'X') ? name.mid(2).toUInt(&ok, 16)
+                                                                                     : name.mid(1).toUInt(&ok, 10);
+            if (ok && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)) {
+                const char32_t point = code;
+                replacement = QString::fromUcs4(&point, 1);
+            }
+        } else {
+            replacement = named.value(name);
+        }
+        if (replacement.isNull())
+            continue;
+        out += text.mid(last, match.capturedStart() - last) + replacement;
+        last = match.capturedEnd();
+    }
+    return out + text.mid(last);
+}
+
+ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &base) {
+    Sanitized result;
+    QString &out = result.html;
+    QString skipping; // a dropped element whose content is being skipped
+    int skipDepth = 0;
+
+    tokenize(html, [&](const Token &token) {
+        if (skipDepth > 0) {
+            if (token.name == skipping)
+                skipDepth += token.type == Token::Open ? 1 : token.type == Token::Close ? -1 : 0;
+            return;
+        }
+        if (token.type == Token::Text) {
+            out += escapeText(token.text);
+            return;
+        }
+        const QString &name = token.name;
+        const bool open = token.type == Token::Open;
+
+        if (droppedElements().contains(name)) {
+            if (!open)
+                return;
+            // A frame or player is shown as a link to it, never embedded.
+            if (name == "iframe") {
+                const auto [link, site] = videoLink(resolve(token.attribute("src"), base));
+                if (link.isValid())
+                    out += QStringLiteral("<p><a href=\"%1\">%2</a></p>")
+                               .arg(escapeAttribute(link.toString(QUrl::FullyEncoded)),
+                                    escapeText(tr("Watch the video on %1").arg(site)));
+            } else if (name == "video" || name == "audio") {
+                const QUrl src = resolve(token.attribute("src"), base);
+                if (isWebUrl(src))
+                    out += QStringLiteral("<p><a href=\"%1\">%2</a></p>")
+                               .arg(escapeAttribute(src.toString(QUrl::FullyEncoded)),
+                                    escapeText(name == "video" ? tr("Play the video") : tr("Play the audio")));
+            }
+            if (!voidElements().contains(name)) {
+                skipping = name;
+                skipDepth = 1;
+            }
+            return;
+        }
+
+        if (name == "img") {
+            if (!open)
+                return;
+            const QUrl src = imageSource(token, base);
+            if (!src.isValid())
+                return;
+            out += Marker + QString::number(result.images.size()) + Marker;
+            result.images.append(src);
+            return;
+        }
+
+        QString tag = name;
+        if (name == "h1")
+            tag = "h2";
+        else if (blockElements().contains(name))
+            tag = "div";
+        else if (name == "figcaption")
+            tag = "p";
+        else if (!keptElements().contains(name))
+            return; // unknown or inline-only: keep the text, drop the tag
+
+        if (!open) {
+            if (!voidElements().contains(tag))
+                out += "</" + tag + ">";
+            return;
+        }
+
+        QString attributes;
+        if (tag == "a") {
+            const QString href = token.attribute("href");
+            const QUrl url = resolve(href, base);
+            if (isWebUrl(url) || (url.scheme() == "mailto" && !url.path().isEmpty()))
+                attributes += QStringLiteral(" href=\"%1\"").arg(escapeAttribute(url.toString(QUrl::FullyEncoded)));
+        } else if (tag == "td" || tag == "th") {
+            for (const QString &key : {QStringLiteral("colspan"), QStringLiteral("rowspan")}) {
+                bool ok = false;
+                const int value = token.attribute(key).toInt(&ok);
+                if (ok && value > 1 && value < 100)
+                    attributes += QStringLiteral(" %1=\"%2\"").arg(key).arg(value);
+            }
+        } else if (tag == "ol") {
+            bool ok = false;
+            const int start = token.attribute("start").toInt(&ok);
+            if (ok)
+                attributes += QStringLiteral(" start=\"%1\"").arg(start);
+        } else if (name == "figcaption") {
+            attributes += QStringLiteral(" class=\"caption\"");
+        }
+        out += "<" + tag + attributes + ">";
+    });
+    return result;
+}
+
+QString ArticleHtml::render(const Sanitized &article, const QHash<QUrl, QSize> &sizes, int maxWidth,
+                            const std::function<QString(const QUrl &)> &source) {
+    QString out;
+    out.reserve(article.html.size() + article.images.size() * 80);
+    const QString &html = article.html;
+    qsizetype i = 0;
+    while (i < html.size()) {
+        const qsizetype start = html.indexOf(Marker, i);
+        if (start < 0) {
+            out += QStringView(html).mid(i);
+            break;
+        }
+        const qsizetype end = html.indexOf(Marker, start + 1);
+        out += QStringView(html).mid(i, start - i);
+        const int index = QStringView(html).mid(start + 1, end - start - 1).toInt();
+        i = end + 1;
+        if (index < 0 || index >= article.images.size())
+            continue;
+        const QUrl &url = article.images[index];
+        const QSize size = sizes.value(url);
+        if (size.isEmpty())
+            continue;
+        // Never wider than the column; small images keep their own size.
+        const int width = std::min(size.width(), std::max(1, maxWidth));
+        const int height = std::max(1, int(qint64(size.height()) * width / size.width()));
+        out += QStringLiteral("<img src=\"%1\" width=\"%2\" height=\"%3\">")
+                   .arg(escapeAttribute(source(url)))
+                   .arg(width)
+                   .arg(height);
+    }
+    return out;
+}
+
+QString ArticleHtml::excerpt(const QString &html, int length) {
+    static const QSet<QString> breaks{"p", "br", "li", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote",
+                                      "tr", "td", "th", "dt", "dd", "pre", "section", "article", "figure"};
+    QString text;
+    QString skipping;
+    int skipDepth = 0;
+    tokenize(html, [&](const Token &token) {
+        if (skipDepth > 0) {
+            if (token.name == skipping)
+                skipDepth += token.type == Token::Open ? 1 : token.type == Token::Close ? -1 : 0;
+            return;
+        }
+        if (token.type == Token::Text) {
+            text += token.text;
+        } else if (token.type == Token::Open
+                   && (droppedElements().contains(token.name) || token.name == "figcaption")
+                   && !voidElements().contains(token.name)) {
+            skipping = token.name;
+            skipDepth = 1;
+        } else if (breaks.contains(token.name)) {
+            text += ' ';
+        }
+    });
+    text = decodeEntities(text).simplified();
+    if (text.size() <= length)
+        return text;
+    qsizetype cut = text.lastIndexOf(' ', length);
+    if (cut < length / 2)
+        cut = length;
+    return text.left(cut).trimmed() + QChar(0x2026);
+}
+
+QString ArticleHtml::firstImage(const QString &html, const QUrl &base) {
+    QString found;
+    tokenize(html, [&](const Token &token) {
+        if (!found.isEmpty() || token.type != Token::Open || token.name != "img")
+            return;
+        bool ok = false;
+        const int width = token.attribute("width").toInt(&ok);
+        if (ok && width <= 2)
+            return;
+        const int height = token.attribute("height").toInt(&ok);
+        if (ok && height <= 2)
+            return;
+        const QUrl url = imageSource(token, base);
+        if (url.isValid())
+            found = url.toString(QUrl::FullyEncoded);
+    });
+    return found;
+}

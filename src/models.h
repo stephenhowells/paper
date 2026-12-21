@@ -1,0 +1,81 @@
+#pragma once
+
+#include <QAbstractListModel>
+
+#include "miniflux.h"
+
+// One row of the sources pane: a smart list, a category, or a feed.
+struct Source {
+    enum Kind { Unread, Starred, Today, Category, Feed };
+    Kind kind = Unread;
+    qint64 id = 0;
+    qint64 categoryId = 0;
+    QString title;
+    int unread = 0;
+};
+
+class SourceModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole };
+
+    using QAbstractListModel::QAbstractListModel;
+
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : m_rows.size(); }
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    const QList<Source> &rows() const { return m_rows; }
+    const Source &at(int row) const { return m_rows.at(row); }
+    // The same source in the new rows, so a reload keeps the selection.
+    int find(Source::Kind kind, qint64 id) const;
+    void setRows(const QList<Source> &rows);
+    // Only the counts changed: rows stay, and so does the view's position.
+    void setCounts(const QList<Source> &rows);
+
+signals:
+    void countChanged();
+
+private:
+    QList<Source> m_rows;
+};
+
+class EntryModel : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+
+public:
+    enum Role {
+        IdRole = Qt::UserRole + 1,
+        TitleRole,
+        FeedRole,
+        PublishedRole,
+        ExcerptRole,
+        ThumbnailRole,
+        UnreadRole,
+        StarredRole,
+    };
+
+    using QAbstractListModel::QAbstractListModel;
+
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : m_entries.size(); }
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    const QList<Entry> &entries() const { return m_entries; }
+    const Entry &at(int row) const { return m_entries.at(row); }
+    int find(qint64 id) const;
+    void reset(const QList<Entry> &entries);
+    void append(const QList<Entry> &entries);
+    void setUnread(int row, bool unread);
+    void setStarred(int row, bool starred);
+    void setContent(int row, const QString &content);
+
+signals:
+    void countChanged();
+
+private:
+    QList<Entry> m_entries;
+};

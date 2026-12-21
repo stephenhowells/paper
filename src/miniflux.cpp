@@ -1,0 +1,151 @@
+#include "miniflux.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+
+#include "articlehtml.h"
+
+namespace {
+
+// Long enough for a slow full-content fetch, short enough that a dead
+// connection is reported rather than left spinning.
+constexpr int TransferTimeout = 30000;
+
+} // namespace
+
+Entry Entry::fromJson(const QJsonObject &object) {
+    Entry entry;
+    entry.id = object.value("id").toInteger();
+    entry.feedId = object.value("feed_id").toInteger();
+    const QJsonObject feed = object.value("feed").toObject();
+    entry.feedTitle = feed.value("title").toString();
+    entry.categoryId = feed.value("category").toObject().value("id").toInteger();
+    entry.title = ArticleHtml::decodeEntities(object.value("title").toString()).simplified();
+    entry.url = object.value("url").toString();
+    entry.author = object.value("author").toString();
+    entry.content = object.value("content").toString();
+    entry.published = QDateTime::fromString(object.value("published_at").toString(), Qt::ISODateWithMs);
+    entry.readingTime = object.value("reading_time").toInt();
+    entry.unread = object.value("status").toString() == "unread";
+    entry.starred = object.value("starred").toBool();
+    entry.excerpt = ArticleHtml::excerpt(entry.content);
+    // An image enclosure is the entry's own picture; failing that, its first.
+    for (const QJsonValue &value : object.value("enclosures").toArray()) {
+        const QJsonObject enclosure = value.toObject();
+        const QUrl url(enclosure.value("url").toString());
+        if (enclosure.value("mime_type").toString().startsWith("image/")
+            && (url.scheme() == "https" || url.scheme() == "http")) {
+            entry.thumbnail = url.toString(QUrl::FullyEncoded);
+            break;
+        }
+    }
+    if (entry.thumbnail.isEmpty())
+        entry.thumbnail = ArticleHtml::firstImage(entry.content, QUrl(entry.url));
+    return entry;
+}
+
+Miniflux::Miniflux(QObject *parent) : QObject(parent) {}
+
+QUrl Miniflux::normalizeServer(const QString &input) {
+    QString text = input.trimmed();
+    if (text.isEmpty())
+        return {};
+    if (!text.contains("://"))
+        text.prepend("https://");
+    QUrl url(text, QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http"))
+        return {};
+    QString path = url.path();
+    while (path.endsWith('/'))
+        path.chop(1);
+    if (path.endsWith("/v1"))
+        path.chop(3);
+    url.setPath(path);
+    url.setQuery(QString());
+    url.setFragment(QString());
+    return url;
+}
+
+void Miniflux::setServer(const QString &url, const QString &apiKey) {
+    m_server = normalizeServer(url);
+    m_apiKey = apiKey.trimmed();
+}
+
+void Miniflux::get(const QString &path, const QUrlQuery &query, QObject *context, Callback done) {
+    QUrl url = m_server;
+    url.setPath(m_server.path() + "/v1" + path);
+    url.setQuery(query);
+    send("GET", url, {}, {}, true, context, std::move(done));
+}
+
+void Miniflux::put(const QString &path, const QByteArray &json, QObject *context, Callback done) {
+    QUrl url = m_server;
+    url.setPath(m_server.path() + "/v1" + path);
+    send("PUT", url, json, "application/json", true, context, std::move(done));
+}
+
+void Miniflux::post(const QString &path, const QByteArray &body, QObject *context, Callback done,
+                    const QByteArray &contentType) {
+    QUrl url = m_server;
+    url.setPath(m_server.path() + "/v1" + path);
+    send("POST", url, body, contentType, true, context, std::move(done));
+}
+
+void Miniflux::remove(const QString &path, QObject *context, Callback done) {
+    QUrl url = m_server;
+    url.setPath(m_server.path() + "/v1" + path);
+    send("DELETE", url, {}, {}, true, context, std::move(done));
+}
+
+void Miniflux::fetch(const QUrl &url, QObject *context, Callback done) {
+    send("GET", url, {}, {}, false, context, std::move(done));
+}
+
+void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &body, const QByteArray &contentType,
+                    bool authenticated, QObject *context, Callback done) {
+    QNetworkRequest request(url);
+    request.setTransferTimeout(TransferTimeout);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setHeader(QNetworkRequest::UserAgentHeader, "Gazette/0.1 (+Miniflux client)");
+    if (authenticated) {
+        if (!hasServer()) {
+            Reply reply;
+            reply.error = tr("No server is set up yet.");
+            QMetaObject::invokeMethod(context, [done, reply] { done(reply); }, Qt::QueuedConnection);
+            return;
+        }
+        request.setRawHeader("X-Auth-Token", m_apiKey.toUtf8());
+        request.setRawHeader("Accept", "application/json");
+    }
+    if (!contentType.isEmpty())
+        request.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
+
+    QNetworkReply *reply = verb == "GET" ? m_network.get(request)
+                         : verb == "DELETE" ? m_network.deleteResource(request)
+                                            : m_network.sendCustomRequest(request, verb, body);
+    // A reply whose context is gone still finishes, and is still freed.
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    connect(reply, &QNetworkReply::finished, context, [reply, done = std::move(done)] {
+        Reply result;
+        result.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        result.body = reply->readAll();
+        result.json = QJsonDocument::fromJson(result.body);
+        if (result.status == 0 || (reply->error() != QNetworkReply::NoError && result.status < 400)) {
+            result.unreachable = true;
+            result.error = reply->error() == QNetworkReply::OperationCanceledError
+                               ? tr("The server took too long to answer.")
+                               : reply->error() == QNetworkReply::HostNotFoundError
+                               ? tr("Couldn't find %1.").arg(reply->url().host())
+                               : reply->errorString();
+        } else if (result.status == 401) {
+            result.error = tr("The server didn't accept the API key.");
+        } else if (result.status >= 400) {
+            // Miniflux explains its refusals in error_message.
+            const QString message = result.json.object().value("error_message").toString();
+            result.error = !message.isEmpty() ? message : tr("The server answered with error %1.").arg(result.status);
+        }
+        done(result);
+    });
+}

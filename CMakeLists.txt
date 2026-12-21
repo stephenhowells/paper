@@ -31,6 +31,11 @@ target_link_libraries(gazette_tests PRIVATE gazette_core Qt6::Test)
 add_test(NAME gazette_tests COMMAND gazette_tests)
 set_tests_properties(gazette_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+# Checks against a real Miniflux (see the file's header). Built, but not run
+# by ctest: CI has no server to point it at.
+add_executable(gazette_live_tests tests/live_tests.cpp)
+target_link_libraries(gazette_live_tests PRIVATE gazette_core Qt6::Test)
+
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)

@@ -1,6 +1,836 @@
 #include "backend.h"
 
-void Backend::primaryAction() {
-    ++m_count;
-    emit countChanged();
+#include <QBuffer>
+#include <QClipboard>
+#include <QCryptographicHash>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTimer>
+
+namespace {
+
+constexpr int PageSize = 50;
+// Feeds refreshed at once: enough to be quick, few enough to be polite.
+constexpr int RefreshParallel = 4;
+
+QString imageKey(const QUrl &url) {
+    return QString::fromLatin1(QCryptographicHash::hash(url.toEncoded(), QCryptographicHash::Sha1).toHex());
+}
+
+QByteArray json(const QJsonObject &object) {
+    return QJsonDocument(object).toJson(QJsonDocument::Compact);
+}
+
+// Waits for several calls and runs `done` once the last has answered.
+struct Join {
+    int pending = 0;
+    std::function<void()> done;
+    void finishOne() {
+        if (--pending == 0 && done)
+            done();
+    }
+};
+
+} // namespace
+
+Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
+    : QObject(parent),
+      m_configFile(configFile.isEmpty() ? defaultConfigFile() : configFile),
+      m_picker(picker),
+      m_ownedImages(new ArticleImages),
+      m_images(m_ownedImages) {
+    if (m_picker) {
+        connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { emit notice(message, true); });
+        connect(m_picker, &FilePicker::openSelected, this, [this](const QUrl &url) {
+            QFile file(url.toLocalFile());
+            if (!file.open(QIODevice::ReadOnly)) {
+                emit notice(tr("Couldn't read %1: %2").arg(url.fileName(), file.errorString()), true);
+                return;
+            }
+            m_client.post("/import", file.readAll(), this, [this](const Miniflux::Reply &reply) {
+                if (!check(reply, tr("Couldn't import the subscriptions")))
+                    return;
+                emit notice(tr("Subscriptions imported."), false);
+                loadSources();
+            }, "application/xml");
+        });
+        connect(m_picker, &FilePicker::saveSelected, this, &Backend::writeExport);
+    }
+
+    QFile file(m_configFile);
+    if (file.open(QIODevice::ReadOnly)) {
+        const QJsonObject config = QJsonDocument::fromJson(file.readAll()).object();
+        m_client.setServer(config.value("server").toString(), config.value("api_key").toString());
+        m_configured = m_client.hasServer();
+    }
+    if (m_configured)
+        QTimer::singleShot(0, this, &Backend::reload);
+}
+
+Backend::~Backend() {
+    delete m_ownedImages;
+}
+
+ArticleImages *Backend::takeImageProvider() {
+    return std::exchange(m_ownedImages, nullptr);
+}
+
+QString Backend::defaultConfigFile() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/gazette/config.json";
+}
+
+// The key is a password: the directory and the file are the user's alone. An
+// empty file made 0600 first means QSaveFile, which keeps the permissions of
+// the file it replaces, never writes the key anywhere more open.
+QString Backend::saveConfig(const QString &url, const QString &apiKey) const {
+    const QFileInfo info(m_configFile);
+    if (!QDir().mkpath(info.absolutePath()))
+        return tr("Couldn't create %1.").arg(info.absolutePath());
+    QFile::setPermissions(info.absolutePath(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    if (!info.exists()) {
+        QFile placeholder(m_configFile);
+        if (!placeholder.open(QIODevice::WriteOnly))
+            return tr("Couldn't save %1: %2").arg(m_configFile, placeholder.errorString());
+    }
+    QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner);
+
+    QSaveFile file(m_configFile);
+    file.setDirectWriteFallback(false);
+    QJsonObject config{{"server", url}, {"api_key", apiKey}};
+    if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(config).toJson()) < 0 || !file.commit())
+        return tr("Couldn't save %1: %2").arg(m_configFile, file.errorString());
+    QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner);
+    return {};
+}
+
+void Backend::connectToServer(const QString &url, const QString &apiKey) {
+    const QUrl server = Miniflux::normalizeServer(url);
+    if (!server.isValid()) {
+        setSetupError(tr("That doesn't look like a server address."));
+        return;
+    }
+    if (apiKey.trimmed().isEmpty()) {
+        setSetupError(tr("Paste an API key from Miniflux."));
+        return;
+    }
+    setSetupError({});
+    setConnecting(true);
+
+    // The key is tried on a client of its own, so a typo never replaces a
+    // server that works.
+    auto *probe = new Miniflux(this);
+    probe->setServer(server.toString(), apiKey);
+    probe->get("/me", {}, this, [this, probe, server, apiKey](const Miniflux::Reply &reply) {
+        probe->deleteLater();
+        setConnecting(false);
+        if (!reply.ok()) {
+            setSetupError(reply.error);
+            return;
+        }
+        if (!reply.json.object().contains("username")) {
+            setSetupError(tr("That address answers, but not like a Miniflux server."));
+            return;
+        }
+        if (const QString error = saveConfig(server.toString(), apiKey.trimmed()); !error.isEmpty()) {
+            setSetupError(error);
+            return;
+        }
+        m_client.setServer(server.toString(), apiKey);
+        m_userId = reply.json.object().value("id").toInteger();
+        m_configured = true;
+        emit configuredChanged();
+        m_kind = Source::Unread;
+        m_kindId = 0;
+        m_search.clear();
+        m_sources.setRows({});
+        reload();
+    });
+}
+
+void Backend::reload() {
+    if (!m_configured)
+        return;
+    if (m_userId == 0) {
+        m_client.get("/me", {}, this, [this](const Miniflux::Reply &reply) {
+            if (check(reply, tr("Couldn't reach the server")))
+                m_userId = reply.json.object().value("id").toInteger();
+        });
+    }
+    loadSources();
+    loadEntries(true);
+}
+
+bool Backend::check(const Miniflux::Reply &reply, const QString &action) {
+    const bool offline = reply.unreachable;
+    if (offline != m_offline) {
+        m_offline = offline;
+        emit offlineChanged();
+    }
+    if (reply.ok())
+        return true;
+    if (!action.isEmpty())
+        emit notice(tr("%1: %2").arg(action, reply.error), true);
+    return false;
+}
+
+void Backend::setConnecting(bool connecting) {
+    if (m_connecting != connecting) {
+        m_connecting = connecting;
+        emit connectingChanged();
+    }
+}
+
+void Backend::setSetupError(const QString &error) {
+    if (m_setupError != error) {
+        m_setupError = error;
+        emit setupErrorChanged();
+    }
+}
+
+void Backend::setLoading(bool loading) {
+    if (m_loading != loading) {
+        m_loading = loading;
+        emit loadingChanged();
+    }
+}
+
+void Backend::setRefreshing(bool refreshing) {
+    if (m_refreshing != refreshing) {
+        m_refreshing = refreshing;
+        emit refreshingChanged();
+    }
+}
+
+qint64 Backend::todayStart() const {
+    return QDate::currentDate().startOfDay().toSecsSinceEpoch();
+}
+
+// Sources: the three smart lists, then each category with its feeds, both in
+// the user's alphabetical order, and every count from the same moment.
+void Backend::loadSources(std::function<void()> then) {
+    const int generation = ++m_sourceGeneration;
+    auto join = std::make_shared<Join>();
+    auto categories = std::make_shared<QJsonArray>();
+    auto feeds = std::make_shared<QJsonArray>();
+    auto counters = std::make_shared<QJsonObject>();
+    auto starred = std::make_shared<int>(0);
+    auto today = std::make_shared<int>(0);
+    auto failed = std::make_shared<bool>(false);
+
+    auto collect = [this, join, failed](auto apply) {
+        return [this, join, failed, apply](const Miniflux::Reply &reply) {
+            if (check(reply, *failed ? QString() : tr("Couldn't load the subscriptions")))
+                apply(reply);
+            else
+                *failed = true;
+            join->finishOne();
+        };
+    };
+    join->pending = 5;
+    join->done = [=, this] {
+        // A caller waiting on the load hears about it either way.
+        if (generation != m_sourceGeneration || *failed) {
+            if (then)
+                then();
+            return;
+        }
+        const QJsonObject unreads = counters->value("unreads").toObject();
+        QList<Source> rows;
+        int total = 0;
+        for (auto it = unreads.begin(); it != unreads.end(); ++it)
+            total += it.value().toInt();
+        rows.append({Source::Unread, 0, 0, tr("Unread"), total});
+        rows.append({Source::Starred, 0, 0, tr("Starred"), *starred});
+        rows.append({Source::Today, 0, 0, tr("Today"), *today});
+
+        QList<QJsonObject> sortedCategories;
+        for (const QJsonValue &value : *categories)
+            sortedCategories.append(value.toObject());
+        QList<QJsonObject> sortedFeeds;
+        for (const QJsonValue &value : *feeds)
+            sortedFeeds.append(value.toObject());
+        const auto byTitle = [](const QJsonObject &a, const QJsonObject &b) {
+            return QString::localeAwareCompare(a.value("title").toString(), b.value("title").toString()) < 0;
+        };
+        std::sort(sortedCategories.begin(), sortedCategories.end(), byTitle);
+        std::sort(sortedFeeds.begin(), sortedFeeds.end(), byTitle);
+
+        m_categories.clear();
+        for (const QJsonObject &category : sortedCategories) {
+            const qint64 id = category.value("id").toInteger();
+            m_categories.append(QVariantMap{{"id", id}, {"title", category.value("title").toString()}});
+            QList<Source> children;
+            int unread = 0;
+            for (const QJsonObject &feed : sortedFeeds) {
+                if (feed.value("category").toObject().value("id").toInteger() != id)
+                    continue;
+                const qint64 feedId = feed.value("id").toInteger();
+                const int count = unreads.value(QString::number(feedId)).toInt();
+                unread += count;
+                children.append({Source::Feed, feedId, id, feed.value("title").toString(), count});
+            }
+            // A category with no feeds has nothing to read.
+            if (children.isEmpty())
+                continue;
+            rows.append({Source::Category, id, id, category.value("title").toString(), unread});
+            rows.append(children);
+        }
+        emit categoriesChanged();
+        m_sources.setRows(rows);
+
+        // The selected source may have gone (unsubscribed elsewhere).
+        int index = m_sources.find(m_kind, m_kindId);
+        if (index < 0) {
+            m_kind = Source::Unread;
+            m_kindId = 0;
+            index = 0;
+            loadEntries(true);
+        }
+        if (index != m_sourceIndex) {
+            m_sourceIndex = index;
+            emit listChanged();
+        }
+        if (then)
+            then();
+    };
+
+    m_client.get("/categories", {}, this, collect([categories](const Miniflux::Reply &reply) {
+        *categories = reply.json.array();
+    }));
+    m_client.get("/feeds", {}, this, collect([feeds](const Miniflux::Reply &reply) { *feeds = reply.json.array(); }));
+    m_client.get("/feeds/counters", {}, this, collect([counters](const Miniflux::Reply &reply) {
+        *counters = reply.json.object();
+    }));
+    m_client.get("/entries", QUrlQuery{{"starred", "true"}, {"status", "unread"}, {"limit", "1"}}, this,
+                 collect([starred](const Miniflux::Reply &reply) {
+                     *starred = reply.json.object().value("total").toInt();
+                 }));
+    m_client.get("/entries",
+                 QUrlQuery{{"status", "unread"}, {"published_after", QString::number(todayStart())}, {"limit", "1"}},
+                 this, collect([today](const Miniflux::Reply &reply) {
+                     *today = reply.json.object().value("total").toInt();
+                 }));
+}
+
+const Source *Backend::currentSource() const {
+    const int index = m_sources.find(m_kind, m_kindId);
+    return index >= 0 ? &m_sources.at(index) : nullptr;
+}
+
+QString Backend::listTitle() const {
+    if (!m_search.isEmpty())
+        return tr("“%1”").arg(m_search);
+    if (const Source *source = currentSource())
+        return source->title;
+    switch (m_kind) {
+    case Source::Starred: return tr("Starred");
+    case Source::Today: return tr("Today");
+    default: return tr("Unread");
+    }
+}
+
+bool Backend::listIsFeed() const {
+    return m_search.isEmpty() && m_kind == Source::Feed;
+}
+
+QVariantList Backend::categories() const {
+    return m_categories;
+}
+
+QUrlQuery Backend::entryQuery() const {
+    QUrlQuery query{{"order", "published_at"}, {"direction", "desc"}};
+    // A search looks through everything, whichever source is selected.
+    if (!m_search.isEmpty()) {
+        query.addQueryItem("search", m_search);
+        return query;
+    }
+    switch (m_kind) {
+    case Source::Unread: query.addQueryItem("status", "unread"); break;
+    case Source::Starred: query.addQueryItem("starred", "true"); break;
+    case Source::Today: query.addQueryItem("published_after", QString::number(todayStart())); break;
+    case Source::Category: query.addQueryItem("category_id", QString::number(m_kindId)); break;
+    case Source::Feed: query.addQueryItem("feed_id", QString::number(m_kindId)); break;
+    }
+    return query;
+}
+
+void Backend::loadEntries(bool reset) {
+    if (!m_configured)
+        return;
+    if (!reset && !canLoadMore())
+        return;
+    const int generation = reset ? ++m_listGeneration : m_listGeneration;
+    QUrlQuery query = entryQuery();
+    query.addQueryItem("limit", QString::number(PageSize));
+    query.addQueryItem("offset", QString::number(reset ? 0 : m_entries.rowCount()));
+    setLoading(true);
+    m_client.get("/entries", query, this, [this, generation, reset](const Miniflux::Reply &reply) {
+        if (generation != m_listGeneration)
+            return;
+        setLoading(false);
+        if (!check(reply, tr("Couldn't load the articles")))
+            return;
+        const QJsonObject object = reply.json.object();
+        QList<Entry> page;
+        for (const QJsonValue &value : object.value("entries").toArray())
+            page.append(Entry::fromJson(value.toObject()));
+        m_total = object.value("total").toInt();
+        if (reset) {
+            // A reload keeps the article that is open, when it is still listed.
+            const qint64 open = m_entryId;
+            m_entries.reset(page);
+            m_entryIndex = m_entries.find(open);
+            if (m_entryIndex < 0)
+                clearArticle();
+            emit articleChanged();
+        } else {
+            m_entries.append(page);
+        }
+        emit loadingChanged();
+    });
+}
+
+void Backend::selectSource(int row) {
+    if (row < 0 || row >= m_sources.rowCount())
+        return;
+    const Source &source = m_sources.at(row);
+    if (source.kind == m_kind && source.id == m_kindId && m_search.isEmpty() && row == m_sourceIndex)
+        return;
+    m_kind = source.kind;
+    m_kindId = source.id;
+    m_sourceIndex = row;
+    m_search.clear();
+    clearArticle();
+    m_entries.reset({});
+    m_total = 0;
+    emit listChanged();
+    emit articleChanged();
+    loadEntries(true);
+}
+
+void Backend::search(const QString &text) {
+    const QString query = text.simplified();
+    if (query.isEmpty()) {
+        clearSearch();
+        return;
+    }
+    m_search = query;
+    clearArticle();
+    m_entries.reset({});
+    m_total = 0;
+    emit listChanged();
+    emit articleChanged();
+    loadEntries(true);
+}
+
+void Backend::clearSearch() {
+    if (m_search.isEmpty())
+        return;
+    m_search.clear();
+    clearArticle();
+    m_entries.reset({});
+    m_total = 0;
+    emit listChanged();
+    emit articleChanged();
+    loadEntries(true);
+}
+
+void Backend::loadMore() {
+    loadEntries(false);
+}
+
+void Backend::selectEntry(int row) {
+    if (row < 0 || row >= m_entries.rowCount() || row == m_entryIndex)
+        return;
+    m_entryIndex = row;
+    m_entryId = m_entries.at(row).id;
+    showArticle();
+    emit articleChanged();
+    // Opening an article reads it.
+    if (m_entries.at(row).unread)
+        setUnread(row, false);
+    // The next page arrives before the reader reaches the end of this one.
+    if (row >= m_entries.rowCount() - 5)
+        loadMore();
+}
+
+bool Backend::nextUnread() {
+    for (int row = m_entryIndex + 1; row < m_entries.rowCount(); ++row) {
+        if (m_entries.at(row).unread) {
+            selectEntry(row);
+            return true;
+        }
+    }
+    loadMore();
+    return false;
+}
+
+QVariantMap Backend::article() const {
+    if (m_entryIndex < 0 || m_entryIndex >= m_entries.rowCount())
+        return {};
+    const Entry &entry = m_entries.at(m_entryIndex);
+    return {{"id", entry.id},           {"title", entry.title},     {"feed", entry.feedTitle},
+            {"author", entry.author},   {"published", entry.published}, {"url", entry.url},
+            {"unread", entry.unread},   {"starred", entry.starred}, {"readingTime", entry.readingTime}};
+}
+
+void Backend::clearArticle() {
+    m_entryIndex = -1;
+    m_entryId = 0;
+    m_sanitized = {};
+    if (!m_articleHtml.isEmpty()) {
+        m_articleHtml.clear();
+        emit articleHtmlChanged();
+    }
+}
+
+// Counts change the moment the user acts, so the sources pane never lags;
+// a failed action puts them back.
+void Backend::adjustCounts(const Entry &entry, int unreadDelta, int starredDelta) {
+    QList<Source> rows = m_sources.rows();
+    const bool today = entry.published.toSecsSinceEpoch() >= todayStart();
+    for (Source &source : rows) {
+        int delta = 0;
+        if (source.kind == Source::Unread || (source.kind == Source::Feed && source.id == entry.feedId)
+            || (source.kind == Source::Category && source.id == entry.categoryId)
+            || (source.kind == Source::Today && today))
+            delta = unreadDelta;
+        else if (source.kind == Source::Starred)
+            // Starred counts the starred articles still unread.
+            delta = (entry.starred ? unreadDelta : 0) + (entry.unread ? starredDelta : 0);
+        source.unread = std::max(0, source.unread + delta);
+    }
+    m_sources.setCounts(rows);
+}
+
+void Backend::setUnread(int row, bool unread) {
+    const Entry entry = m_entries.at(row);
+    if (entry.unread == unread)
+        return;
+    m_entries.setUnread(row, unread);
+    adjustCounts(entry, unread ? 1 : -1, 0);
+    if (row == m_entryIndex)
+        emit articleChanged();
+    const qint64 id = entry.id;
+    m_client.put("/entries", json({{"entry_ids", QJsonArray{id}}, {"status", unread ? "unread" : "read"}}), this,
+                 [this, id, unread](const Miniflux::Reply &reply) {
+                     if (check(reply, unread ? tr("Couldn't mark as unread") : tr("Couldn't mark as read")))
+                         return;
+                     const int at = m_entries.find(id);
+                     if (at < 0)
+                         return;
+                     m_entries.setUnread(at, !unread);
+                     adjustCounts(m_entries.at(at), unread ? -1 : 1, 0);
+                     if (at == m_entryIndex)
+                         emit articleChanged();
+                 });
+}
+
+void Backend::toggleRead() {
+    if (m_entryIndex >= 0)
+        setUnread(m_entryIndex, !m_entries.at(m_entryIndex).unread);
+}
+
+void Backend::toggleStar() {
+    if (m_entryIndex < 0)
+        return;
+    const int row = m_entryIndex;
+    const Entry entry = m_entries.at(row);
+    const bool starred = !entry.starred;
+    m_entries.setStarred(row, starred);
+    adjustCounts(entry, 0, starred ? 1 : -1);
+    emit articleChanged();
+    const qint64 id = entry.id;
+    m_client.put("/entries", json({{"entry_ids", QJsonArray{id}}, {"starred", starred}}), this,
+                 [this, id, starred](const Miniflux::Reply &reply) {
+                     if (check(reply, starred ? tr("Couldn't star the article") : tr("Couldn't unstar the article")))
+                         return;
+                     const int at = m_entries.find(id);
+                     if (at < 0)
+                         return;
+                     m_entries.setStarred(at, !starred);
+                     adjustCounts(m_entries.at(at), 0, starred ? -1 : 1);
+                     if (at == m_entryIndex)
+                         emit articleChanged();
+                 });
+}
+
+// Miniflux marks a feed, a category or everything read in one call; the
+// other lists (Starred, Today, a search) by the ids of their unread entries.
+void Backend::markAllRead() {
+    const auto done = [this](const Miniflux::Reply &reply) {
+        if (!check(reply, tr("Couldn't mark everything as read")))
+            return;
+        for (int row = 0; row < m_entries.rowCount(); ++row)
+            m_entries.setUnread(row, false);
+        emit articleChanged();
+        loadSources();
+    };
+    if (m_search.isEmpty() && m_kind == Source::Feed) {
+        m_client.put(QStringLiteral("/feeds/%1/mark-all-as-read").arg(m_kindId), {}, this, done);
+    } else if (m_search.isEmpty() && m_kind == Source::Category) {
+        m_client.put(QStringLiteral("/categories/%1/mark-all-as-read").arg(m_kindId), {}, this, done);
+    } else if (m_search.isEmpty() && m_kind == Source::Unread && m_userId != 0) {
+        m_client.put(QStringLiteral("/users/%1/mark-all-as-read").arg(m_userId), {}, this, done);
+    } else {
+        QUrlQuery query = entryQuery();
+        query.removeAllQueryItems("status");
+        query.addQueryItem("status", "unread");
+        // The ids endpoint names published_after "after".
+        if (query.hasQueryItem("published_after")) {
+            query.addQueryItem("after", query.queryItemValue("published_after"));
+            query.removeAllQueryItems("published_after");
+        }
+        query.addQueryItem("limit", "10000");
+        m_client.get("/entries/ids", query, this, [this, done](const Miniflux::Reply &reply) {
+            if (!check(reply, tr("Couldn't mark everything as read")))
+                return;
+            const QJsonArray ids = reply.json.object().value("entry_ids").toArray();
+            if (ids.isEmpty()) {
+                done(reply);
+                return;
+            }
+            m_client.put("/entries", json({{"entry_ids", ids}, {"status", "read"}}), this, done);
+        });
+    }
+}
+
+// Each feed is refreshed with its own call, which Miniflux answers once the
+// feed has been fetched, so the reload after them shows what arrived.
+void Backend::refresh() {
+    if (m_refreshing || !m_configured)
+        return;
+    m_refreshQueue.clear();
+    m_refreshFailures.clear();
+    for (const Source &source : m_sources.rows()) {
+        if (source.kind != Source::Feed)
+            continue;
+        if (m_search.isEmpty() && m_kind == Source::Feed && source.id != m_kindId)
+            continue;
+        if (m_search.isEmpty() && m_kind == Source::Category && source.categoryId != m_kindId)
+            continue;
+        m_refreshQueue.append(source.id);
+    }
+    setRefreshing(true);
+    if (m_refreshQueue.isEmpty()) {
+        // Nothing listed yet (offline at start): try loading everything.
+        setRefreshing(false);
+        reload();
+        return;
+    }
+    for (int i = 0; i < RefreshParallel; ++i)
+        refreshNext();
+}
+
+void Backend::refreshNext() {
+    if (m_refreshQueue.isEmpty()) {
+        if (m_refreshRunning > 0)
+            return;
+        if (!m_refreshFailures.isEmpty())
+            emit notice(tr("Couldn't refresh %1.").arg(m_refreshFailures.join(", ")), true);
+        loadSources([this] {
+            setRefreshing(false);
+        });
+        loadEntries(true);
+        return;
+    }
+    const qint64 id = m_refreshQueue.takeFirst();
+    ++m_refreshRunning;
+    m_client.put(QStringLiteral("/feeds/%1/refresh").arg(id), {}, this, [this, id](const Miniflux::Reply &reply) {
+        --m_refreshRunning;
+        if (!check(reply, {})) {
+            const int row = m_sources.find(Source::Feed, id);
+            m_refreshFailures.append(row >= 0 ? m_sources.at(row).title : QString::number(id));
+            // An unreachable server fails every feed the same way.
+            if (reply.unreachable)
+                m_refreshQueue.clear();
+        }
+        refreshNext();
+    });
+}
+
+void Backend::openOriginal() {
+    const QVariantMap entry = article();
+    if (!entry.isEmpty())
+        QDesktopServices::openUrl(QUrl(entry.value("url").toString()));
+}
+
+void Backend::copyLink() {
+    const QVariantMap entry = article();
+    if (entry.isEmpty())
+        return;
+    QGuiApplication::clipboard()->setText(entry.value("url").toString());
+    emit notice(tr("Link copied."), false);
+}
+
+void Backend::fetchFullContent() {
+    if (m_entryIndex < 0 || m_fetchingContent)
+        return;
+    const qint64 id = m_entries.at(m_entryIndex).id;
+    m_fetchingContent = true;
+    emit fetchingContentChanged();
+    m_client.get(QStringLiteral("/entries/%1/fetch-content").arg(id), {}, this, [this, id](const Miniflux::Reply &reply) {
+        m_fetchingContent = false;
+        emit fetchingContentChanged();
+        if (!check(reply, tr("Couldn't fetch the full article")))
+            return;
+        const QString content = reply.json.object().value("content").toString();
+        const int row = m_entries.find(id);
+        if (content.trimmed().isEmpty() || row < 0)
+            return;
+        m_entries.setContent(row, content);
+        if (row == m_entryIndex)
+            showArticle();
+    });
+}
+
+void Backend::subscribe(const QString &url, qint64 categoryId) {
+    const QString address = url.trimmed();
+    if (address.isEmpty()) {
+        emit subscribeFinished(tr("Type the address of a feed or a website."));
+        return;
+    }
+    const QString feedUrl = address.contains("://") ? address : "https://" + address;
+    auto create = [this, categoryId](const QString &feed, std::function<void(const Miniflux::Reply &)> failed) {
+        QJsonObject body{{"feed_url", feed}};
+        if (categoryId > 0)
+            body.insert("category_id", categoryId);
+        m_client.post("/feeds", json(body), this, [this, failed](const Miniflux::Reply &reply) {
+            check(reply, {});
+            if (!reply.ok()) {
+                failed(reply);
+                return;
+            }
+            const qint64 id = reply.json.object().value("feed_id").toInteger();
+            emit subscribeFinished({});
+            emit notice(tr("Subscribed."), false);
+            // Show the new feed once it is listed.
+            loadSources([this, id] {
+                const int row = m_sources.find(Source::Feed, id);
+                if (row >= 0)
+                    selectSource(row);
+            });
+        });
+    };
+    // A website rather than a feed: ask Miniflux to find the feed on it.
+    create(feedUrl, [this, feedUrl, create](const Miniflux::Reply &first) {
+        if (first.unreachable || first.status == 401 || first.status == 409) {
+            emit subscribeFinished(first.error);
+            return;
+        }
+        m_client.post("/discover", json({{"url", feedUrl}}), this, [this, first, create](const Miniflux::Reply &reply) {
+            const QJsonArray found = reply.json.array();
+            if (!reply.ok() || found.isEmpty()) {
+                emit subscribeFinished(first.error);
+                return;
+            }
+            create(found.first().toObject().value("url").toString(),
+                   [this](const Miniflux::Reply &again) { emit subscribeFinished(again.error); });
+        });
+    });
+}
+
+void Backend::unsubscribe(int row) {
+    if (row < 0 || row >= m_sources.rowCount() || m_sources.at(row).kind != Source::Feed)
+        return;
+    const Source source = m_sources.at(row);
+    m_client.remove(QStringLiteral("/feeds/%1").arg(source.id), this, [this, source](const Miniflux::Reply &reply) {
+        if (!check(reply, tr("Couldn't unsubscribe from %1").arg(source.title)))
+            return;
+        emit notice(tr("Unsubscribed from %1.").arg(source.title), false);
+        loadSources();
+        // The list may have held its articles.
+        if (m_kind != Source::Feed || m_kindId != source.id)
+            loadEntries(true);
+    });
+}
+
+void Backend::importOpml() {
+    if (m_picker)
+        m_picker->openOpml();
+}
+
+void Backend::exportOpml() {
+    if (!m_picker)
+        return;
+    const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString folder = QDir(documents).exists() ? documents : QDir::homePath();
+    m_picker->saveOpml(QUrl::fromLocalFile(folder + "/subscriptions.opml"));
+}
+
+void Backend::writeExport(const QUrl &target) {
+    m_client.get("/export", {}, this, [this, target](const Miniflux::Reply &reply) {
+        if (!check(reply, tr("Couldn't export the subscriptions")))
+            return;
+        QSaveFile file(target.toLocalFile());
+        file.setDirectWriteFallback(false);
+        if (!file.open(QIODevice::WriteOnly) || file.write(reply.body) < 0 || !file.commit()) {
+            emit notice(tr("Couldn't save %1: %2").arg(target.fileName(), file.errorString()), true);
+            return;
+        }
+        emit notice(tr("Subscriptions exported to %1.").arg(target.fileName()), false);
+    });
+}
+
+void Backend::setImageWidth(int width) {
+    width = std::max(160, width);
+    if (width == m_imageWidth)
+        return;
+    m_imageWidth = width;
+    emit imageWidthChanged();
+    renderArticle();
+}
+
+// Images are fetched here rather than by the rich text, so each is drawn at
+// a size that fits the column, and decoded off the GUI thread.
+void Backend::showArticle() {
+    const Entry &entry = m_entries.at(m_entryIndex);
+    m_sanitized = ArticleHtml::sanitize(entry.content, QUrl(entry.url));
+    for (const QUrl &url : std::as_const(m_sanitized.images)) {
+        if (m_imageSizes.contains(url) && m_images && m_images->contains(imageKey(url)))
+            continue;
+        m_imageSizes.remove(url);
+        if (m_imageRequests.contains(url))
+            continue;
+        m_imageRequests.insert(url);
+        m_client.fetch(url, this, [this, url](const Miniflux::Reply &reply) {
+            m_imageRequests.remove(url);
+            if (!reply.ok())
+                return;
+            QByteArray data = reply.body;
+            QBuffer buffer(&data);
+            QImageReader reader(&buffer);
+            reader.setAutoTransform(true);
+            QSize size = reader.size();
+            if (reader.transformation() & QImageIOHandler::TransformationRotate90)
+                size.transpose();
+            if (size.isEmpty() || !m_images)
+                return;
+            m_images->insert(imageKey(url), reply.body);
+            m_imageSizes.insert(url, size);
+            if (m_sanitized.images.contains(url))
+                renderArticle();
+        });
+    }
+    renderArticle();
+}
+
+void Backend::renderArticle() {
+    if (m_entryIndex < 0)
+        return;
+    const QString html = ArticleHtml::render(m_sanitized, m_imageSizes, m_imageWidth, [](const QUrl &url) {
+        return "image://article/" + imageKey(url);
+    });
+    if (html != m_articleHtml) {
+        m_articleHtml = html;
+        emit articleHtmlChanged();
+    }
 }

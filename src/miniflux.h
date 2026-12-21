@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QObject>
+#include <QUrl>
+#include <QUrlQuery>
+#include <functional>
+
+// One entry as the app shows it, parsed from Miniflux's JSON.
+struct Entry {
+    qint64 id = 0;
+    qint64 feedId = 0;
+    qint64 categoryId = 0;
+    QString title;
+    QString feedTitle;
+    QString url;
+    QString author;
+    QString content;
+    QString excerpt;
+    QString thumbnail;
+    QDateTime published;
+    int readingTime = 0;
+    bool unread = false;
+    bool starred = false;
+
+    static Entry fromJson(const QJsonObject &object);
+};
+
+// Talks to a Miniflux server's REST API (https://miniflux.app/docs/api.html).
+// Every call is asynchronous: QNetworkAccessManager does the transfer off the
+// GUI thread and the callback runs on the caller's thread once it is done, or
+// never, when the context object has gone by then.
+class Miniflux : public QObject {
+    Q_OBJECT
+
+public:
+    struct Reply {
+        int status = 0;
+        QByteArray body;
+        QJsonDocument json;
+        // Empty on success; otherwise what went wrong, ready to show.
+        QString error;
+        // The server couldn't be reached at all, rather than refusing.
+        bool unreachable = false;
+        bool ok() const { return error.isEmpty(); }
+    };
+    using Callback = std::function<void(const Reply &)>;
+
+    explicit Miniflux(QObject *parent = nullptr);
+
+    // The server's address as the user typed it: with or without a scheme,
+    // a trailing slash, or the /v1 of the API.
+    void setServer(const QString &url, const QString &apiKey);
+    QUrl server() const { return m_server; }
+    bool hasServer() const { return m_server.isValid() && !m_apiKey.isEmpty(); }
+    static QUrl normalizeServer(const QString &url);
+
+    void get(const QString &path, const QUrlQuery &query, QObject *context, Callback done);
+    void put(const QString &path, const QByteArray &json, QObject *context, Callback done);
+    void post(const QString &path, const QByteArray &body, QObject *context, Callback done,
+              const QByteArray &contentType = "application/json");
+    void remove(const QString &path, QObject *context, Callback done);
+
+    // A plain GET of any URL, for images: never carries the API key, since
+    // feed images live on other hosts.
+    void fetch(const QUrl &url, QObject *context, Callback done);
+
+private:
+    void send(const QByteArray &verb, const QUrl &url, const QByteArray &body, const QByteArray &contentType,
+              bool authenticated, QObject *context, Callback done);
+
+    QNetworkAccessManager m_network;
+    QUrl m_server;
+    QString m_apiKey;
+};
