@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -250,9 +251,9 @@ void Backend::loadSources(std::function<void()> then) {
         int total = 0;
         for (auto it = unreads.begin(); it != unreads.end(); ++it)
             total += it.value().toInt();
-        rows.append({Source::Unread, 0, 0, tr("Unread"), total});
-        rows.append({Source::Starred, 0, 0, tr("Starred"), *starred});
-        rows.append({Source::Today, 0, 0, tr("Today"), *today});
+        rows.append({Source::Unread, 0, 0, tr("Unread"), total, {}});
+        rows.append({Source::Starred, 0, 0, tr("Starred"), *starred, {}});
+        rows.append({Source::Today, 0, 0, tr("Today"), *today, {}});
 
         QList<QJsonObject> sortedCategories;
         for (const QJsonValue &value : *categories)
@@ -278,16 +279,18 @@ void Backend::loadSources(std::function<void()> then) {
                 const qint64 feedId = feed.value("id").toInteger();
                 const int count = unreads.value(QString::number(feedId)).toInt();
                 unread += count;
-                children.append({Source::Feed, feedId, id, feed.value("title").toString(), count});
+                children.append({Source::Feed, feedId, id, feed.value("title").toString(), count,
+                                 m_icons.value(feedId)});
             }
             // A category with no feeds has nothing to read.
             if (children.isEmpty())
                 continue;
-            rows.append({Source::Category, id, id, category.value("title").toString(), unread});
+            rows.append({Source::Category, id, id, category.value("title").toString(), unread, {}});
             rows.append(children);
         }
         emit categoriesChanged();
         m_sources.setRows(rows);
+        loadIcons(rows);
 
         // The selected source may have gone (unsubscribed elsewhere).
         int index = m_sources.find(m_kind, m_kindId);
@@ -388,8 +391,10 @@ void Backend::loadEntries(bool reset) {
             return;
         const QJsonObject object = reply.json.object();
         QList<Entry> page;
-        for (const QJsonValue &value : object.value("entries").toArray())
+        for (const QJsonValue &value : object.value("entries").toArray()) {
             page.append(Entry::fromJson(value.toObject()));
+            page.last().feedIcon = m_icons.value(page.last().feedId);
+        }
         m_total = object.value("total").toInt();
         if (reset) {
             // A reload keeps the article that is open, when it is still listed.
@@ -486,6 +491,7 @@ QVariantMap Backend::article() const {
         return {};
     const Entry &entry = m_entries.at(m_entryIndex);
     return {{"id", entry.id},           {"title", entry.title},     {"feed", entry.feedTitle},
+            {"feedIcon", entry.feedIcon},
             {"author", entry.author},   {"published", entry.published}, {"url", entry.url},
             {"unread", entry.unread},   {"starred", entry.starred}, {"readingTime", entry.readingTime}};
 }
@@ -786,6 +792,39 @@ void Backend::writeExport(const QUrl &target) {
         }
         emit notice(tr("Subscriptions exported to %1.").arg(target.fileName()), false);
     });
+}
+
+// Each feed's icon is asked for once a session; one that has none (404) is
+// drawn as its initial instead, and an icon is never worth an error.
+void Backend::loadIcons(const QList<Source> &rows) {
+    for (const Source &source : rows) {
+        if (source.kind != Source::Feed || m_iconRequests.contains(source.id))
+            continue;
+        const qint64 id = source.id;
+        m_iconRequests.insert(id);
+        m_client.get(QStringLiteral("/feeds/%1/icon").arg(id), {}, this, [this, id](const Miniflux::Reply &reply) {
+            if (!reply.ok()) {
+                // Unreachable: try again with the next load.
+                if (reply.unreachable)
+                    m_iconRequests.remove(id);
+                return;
+            }
+            // "data": "image/png;base64,iVBOR…"
+            const QString data = reply.json.object().value("data").toString();
+            const qsizetype comma = data.indexOf(QLatin1String("base64,"));
+            const QByteArray bytes = comma < 0 ? QByteArray() : QByteArray::fromBase64(data.mid(comma + 7).toLatin1());
+            if (bytes.isEmpty() || QImage::fromData(bytes).isNull() || !m_images)
+                return;
+            const QString key = QStringLiteral("icon-%1").arg(id);
+            m_images->insertIcon(key, bytes);
+            const QString url = "image://article/" + key;
+            m_icons.insert(id, url);
+            m_sources.setIcon(id, url);
+            m_entries.setFeedIcon(id, url);
+            if (m_entryIndex >= 0 && m_entries.at(m_entryIndex).feedId == id)
+                emit articleChanged();
+        });
+    }
 }
 
 void Backend::setImageWidth(int width) {

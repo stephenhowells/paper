@@ -22,6 +22,11 @@ void ArticleImages::insert(const QString &key, const QByteArray &data) {
         m_data.remove(m_order.takeFirst());
 }
 
+void ArticleImages::insertIcon(const QString &key, const QByteArray &data) {
+    QMutexLocker locker(&m_mutex);
+    m_icons.insert(key, data);
+}
+
 bool ArticleImages::contains(const QString &key) const {
     QMutexLocker locker(&m_mutex);
     return m_data.contains(key);
@@ -31,7 +36,7 @@ QImage ArticleImages::requestImage(const QString &id, QSize *size, const QSize &
     QByteArray data;
     {
         QMutexLocker locker(&m_mutex);
-        data = m_data.value(id);
+        data = m_icons.value(id, m_data.value(id));
     }
     QBuffer buffer(&data);
     QImageReader reader(&buffer);

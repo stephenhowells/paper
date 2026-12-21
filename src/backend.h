@@ -146,6 +146,7 @@ private:
     void clearArticle();
     void refreshNext();
     void writeExport(const QUrl &target);
+    void loadIcons(const QList<Source> &rows);
 
     Miniflux m_client;
     QString m_configFile;
@@ -186,4 +187,7 @@ private:
     int m_imageWidth = 680;
     QHash<QUrl, QSize> m_imageSizes;
     QSet<QUrl> m_imageRequests;
+    // Feed id to image://article/icon-<id>, and the feeds already asked for.
+    QHash<qint64, QString> m_icons;
+    QSet<qint64> m_iconRequests;
 };

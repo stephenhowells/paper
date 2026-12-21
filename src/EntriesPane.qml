@@ -84,8 +84,8 @@ Item {
             verticalAlignment: Text.AlignBottom
             text: backend.listTitle
             elide: Text.ElideRight
-            font.pixelSize: Math.round(pane.ui * 1.45)
-            font.weight: Font.DemiBold
+            font.pixelSize: Math.round(pane.ui * 1.7)
+            font.weight: Font.Bold
         }
 
         TextField {
@@ -134,11 +134,14 @@ Item {
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         onAtYEndChanged: if (list.atYEnd && backend.canLoadMore) backend.loadMore()
 
+        // Reeder's shape: the feed's icon in its own column, the source line
+        // and time, the title, then the excerpt with its picture beside it.
         delegate: Item {
             id: row
             required property int index
             required property string title
             required property string feed
+            required property string feedIcon
             required property date published
             required property string excerpt
             required property string thumbnail
@@ -146,16 +149,18 @@ Item {
             required property bool starred
 
             readonly property bool current: row.index === backend.entryIndex
-            readonly property real pad: Math.round(pane.ui * 1.0)
+            readonly property real pad: Math.round(pane.ui * 0.95)
+            readonly property int iconSize: Math.round(pane.ui * 1.35)
+            readonly property bool hasThumb: row.thumbnail !== "" && thumb.status !== Image.Error
 
             width: ListView.view.width - 20
-            height: Math.max(texts.implicitHeight, thumb.visible ? thumb.height : 0) + row.pad * 2
+            height: texts.implicitHeight + row.pad * 2
 
             Rectangle {
                 anchors.fill: parent
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
-                radius: Math.min(4, theme.radius)
+                radius: Math.min(6, theme.radius)
                 color: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
                                    : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.045) : "transparent"
                 Behavior on color { ColorAnimation { duration: 90 } }
@@ -163,40 +168,56 @@ Item {
 
             // A hairline between articles, hidden around the selected one.
             Rectangle {
-                anchors.left: parent.left
+                anchors.left: texts.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
+                anchors.rightMargin: 14
                 height: 1
                 visible: !row.current && row.index + 1 !== backend.entryIndex
-                color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.06)
+                color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.07)
+            }
+
+            FeedIcon {
+                id: icon
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.leftMargin: 14
+                anchors.topMargin: row.pad + 1
+                width: row.iconSize
+                height: row.iconSize
+                source: row.feedIcon
+                title: row.feed
+                dim: row.unread ? 1 : 0.55
             }
 
             ColumnLayout {
                 id: texts
-                anchors.left: parent.left
-                anchors.right: thumb.visible ? thumb.left : parent.right
+                anchors.left: icon.right
+                anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
+                anchors.leftMargin: Math.round(pane.ui * 0.75)
+                anchors.rightMargin: 14
                 anchors.topMargin: row.pad
-                spacing: 3
+                spacing: Math.round(pane.ui * 0.25)
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
+                    Layout.preferredHeight: row.iconSize
+                    spacing: 6
                     Label {
                         Layout.fillWidth: true
                         text: row.feed
                         elide: Text.ElideRight
-                        font.pixelSize: Math.round(pane.ui * 0.8)
-                        color: pane.muted
+                        font.pixelSize: Math.round(pane.ui * 0.82)
+                        font.weight: Font.DemiBold
+                        color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, row.unread ? 0.62 : 0.42)
                     }
-                    Label {
+                    LineIcon {
                         visible: row.starred
-                        text: "★"
-                        font.pixelSize: Math.round(pane.ui * 0.8)
+                        name: "star"
+                        filled: true
+                        Layout.preferredWidth: Math.round(pane.ui * 0.8)
+                        Layout.preferredHeight: Math.round(pane.ui * 0.8)
                         color: theme.accent
                     }
                     Label {
@@ -215,44 +236,48 @@ Item {
                     elide: Text.ElideRight
                     lineHeight: 1.08
                     font.pixelSize: Math.round(pane.ui * 1.05)
-                    font.weight: row.unread ? Font.DemiBold : Font.Normal
-                    color: row.unread ? pane.fg : Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.6)
+                    font.weight: row.unread ? Font.Bold : Font.Normal
+                    color: row.unread || row.current ? pane.fg : Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.58)
                 }
 
-                Label {
+                RowLayout {
                     Layout.fillWidth: true
-                    visible: row.excerpt !== ""
-                    text: row.excerpt
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
-                    lineHeight: 1.1
-                    font.pixelSize: Math.round(pane.ui * 0.9)
-                    color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, row.unread ? 0.55 : 0.4)
-                }
-            }
+                    Layout.topMargin: 1
+                    spacing: Math.round(pane.ui * 0.8)
+                    visible: row.excerpt !== "" || row.hasThumb
 
-            Image {
-                id: thumb
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.rightMargin: 16
-                anchors.topMargin: row.pad + Math.round(pane.ui * 1.2)
-                width: Math.round(pane.ui * 4.4)
-                height: width
-                visible: row.thumbnail !== "" && thumb.status !== Image.Error
-                source: row.thumbnail
-                sourceSize: Qt.size(thumb.width * 2, thumb.height * 2)
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                opacity: thumb.status === Image.Ready ? (row.unread ? 1 : 0.7) : 0
-                Behavior on opacity { NumberAnimation { duration: 140 } }
-                // A quiet square until the picture arrives.
-                Rectangle {
-                    anchors.fill: parent
-                    z: -1
-                    visible: thumb.status !== Image.Ready
-                    color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05)
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignTop
+                        text: row.excerpt
+                        wrapMode: Text.Wrap
+                        maximumLineCount: row.hasThumb ? 3 : 2
+                        elide: Text.ElideRight
+                        lineHeight: 1.1
+                        font.pixelSize: Math.round(pane.ui * 0.9)
+                        color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, row.unread ? 0.58 : 0.4)
+                    }
+
+                    Image {
+                        id: thumb
+                        Layout.alignment: Qt.AlignTop
+                        Layout.preferredWidth: row.hasThumb ? Math.round(pane.ui * 4.6) : 0
+                        Layout.preferredHeight: row.hasThumb ? Math.round(pane.ui * 3.6) : 0
+                        visible: row.hasThumb
+                        source: row.thumbnail
+                        sourceSize: Qt.size(Math.round(pane.ui * 9.2), Math.round(pane.ui * 7.2))
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                        opacity: thumb.status === Image.Ready ? (row.unread ? 1 : 0.6) : 0
+                        Behavior on opacity { NumberAnimation { duration: 140 } }
+                        // A quiet square until the picture arrives.
+                        Rectangle {
+                            anchors.fill: parent
+                            z: -1
+                            visible: thumb.status !== Image.Ready
+                            color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05)
+                        }
+                    }
                 }
             }
 

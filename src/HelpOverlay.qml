@@ -12,6 +12,8 @@ Popup {
     readonly property color fg: theme.foreground
 
     anchors.centerIn: Overlay.overlay
+    // A dim over the window rather than Material's grey wash.
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.light ? 0.25 : 0.55) }
     modal: true
     focus: true
     padding: Math.round(ui * 2)
@@ -36,8 +38,8 @@ Popup {
 
         GridLayout {
             columns: 2
-            columnSpacing: Math.round(help.ui * 3)
             rowSpacing: 0
+            columnSpacing: Math.round(help.ui * 3.5)
 
             Repeater {
                 model: [
@@ -69,7 +71,7 @@ Popup {
                     id: helpColumn
                     required property var modelData
                     Layout.alignment: Qt.AlignTop
-                    spacing: Math.round(help.ui * 0.45)
+                    spacing: Math.round(help.ui * 0.5)
 
                     Repeater {
                         model: helpColumn.modelData
@@ -77,13 +79,28 @@ Popup {
                             required property var modelData
                             spacing: Math.round(help.ui * 1.2)
 
-                            Label {
-                                Layout.preferredWidth: Math.round(help.ui * 4.2)
-                                text: modelData.keys
-                                font.family: "monospace"
-                                font.pixelSize: Math.round(help.ui * 0.9)
-                                font.weight: Font.DemiBold
-                                color: theme.accent
+                            // Each key as a keycap.
+                            Row {
+                                Layout.preferredWidth: Math.round(help.ui * 5.6)
+                                spacing: 4
+                                Repeater {
+                                    model: modelData.keys.split("  ")
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        width: Math.max(height, cap.implicitWidth + Math.round(help.ui * 0.8))
+                                        height: Math.round(help.ui * 1.7)
+                                        radius: Math.min(4, theme.radius)
+                                        color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.06)
+                                        border.color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.14)
+                                        Label {
+                                            id: cap
+                                            anchors.centerIn: parent
+                                            text: parent.modelData
+                                            font.pixelSize: Math.round(help.ui * 0.82)
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+                                }
                             }
                             Label {
                                 text: modelData.action

@@ -56,6 +56,8 @@ Rectangle {
             required property int unread
             required property bool isFeed
             required property bool isCategory
+            required property int kind
+            required property string icon
 
             readonly property bool current: row.index === backend.sourceIndex
             // A category starts a group, with room above it.
@@ -73,11 +75,37 @@ Rectangle {
                 Behavior on color { ColorAnimation { duration: 90 } }
             }
 
+            // Smart lists carry a line icon, feeds their own; categories
+            // are labels with none.
+            LineIcon {
+                id: listIcon
+                visible: row.kind < 3
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.verticalCenter: label.verticalCenter
+                width: Math.round(pane.ui * 1.15)
+                height: width
+                name: ["inbox", "star", "sun"][row.kind] ?? ""
+                color: row.current ? theme.accent : Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.55)
+            }
+            FeedIcon {
+                id: feedIcon
+                visible: row.isFeed
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.verticalCenter: label.verticalCenter
+                width: Math.round(pane.ui * 1.15)
+                height: width
+                source: row.icon
+                title: row.title
+                dim: row.unread > 0 || row.current ? 1 : 0.6
+            }
+
             Label {
                 id: label
                 anchors.left: parent.left
                 anchors.right: count.left
-                anchors.leftMargin: row.isFeed ? 22 : 10
+                anchors.leftMargin: row.isCategory ? 10 : Math.round(10 + pane.ui * 1.15 + pane.ui * 0.65)
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: row.gap / 2

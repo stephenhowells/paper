@@ -16,6 +16,33 @@ Item {
     readonly property string readingFamily: "Serif"
     readonly property var article: backend.article
     readonly property bool hasArticle: backend.entryIndex >= 0
+    // Room at the column's leading side for the action rail.
+    readonly property int railSpace: Math.round(ui * 4.4)
+
+    // An action in the rail: an icon that names itself and its key on hover.
+    component RailButton: ToolButton {
+        id: button
+        property string glyph
+        property bool on: false
+        property string tip
+        implicitWidth: Math.round(pane.ui * 2.6)
+        implicitHeight: implicitWidth
+        focusPolicy: Qt.NoFocus
+        Material.roundedScale: theme.radius
+        ToolTip.visible: hovered
+        ToolTip.delay: 400
+        ToolTip.text: button.tip
+        contentItem: Item {
+            LineIcon {
+                anchors.centerIn: parent
+                width: Math.round(pane.ui * 1.3)
+                height: width
+                name: button.glyph
+                filled: button.on
+                color: button.on ? theme.accent : button.hovered ? pane.fg : pane.muted
+            }
+        }
+    }
 
     // Pages down; false when already at the end, so Space can move on.
     function pageDown() {
@@ -84,7 +111,7 @@ Item {
         Column {
             id: column
             objectName: "articleColumn"
-            width: Math.min(Math.round(metrics.averageCharacterWidth * 66), flick.width - pane.ui * 5)
+            width: Math.min(Math.round(metrics.averageCharacterWidth * 64), flick.width - pane.railSpace * 2)
             x: Math.round((flick.width - width) / 2)
             y: Math.round(pane.ui * 3.2)
             spacing: 0
@@ -99,17 +126,27 @@ Item {
                 easing.type: Easing.OutQuad
             }
 
-            Label {
+            // The feed, by its icon and name.
+            Row {
                 width: parent.width
-                text: pane.article.feed ?? ""
-                elide: Text.ElideRight
-                font.pixelSize: Math.round(pane.ui * 0.8)
-                font.weight: Font.DemiBold
-                font.letterSpacing: 1.2
-                font.capitalization: Font.AllUppercase
-                color: theme.accent
+                spacing: Math.round(pane.ui * 0.55)
+                FeedIcon {
+                    width: Math.round(pane.ui * 1.3)
+                    height: width
+                    anchors.verticalCenter: parent.verticalCenter
+                    source: pane.article.feedIcon ?? ""
+                    title: pane.article.feed ?? ""
+                }
+                Label {
+                    width: parent.width - x
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: pane.article.feed ?? ""
+                    elide: Text.ElideRight
+                    font.pixelSize: Math.round(pane.ui * 0.92)
+                    font.weight: Font.DemiBold
+                    color: pane.muted
+                }
             }
-
             Item { width: 1; height: Math.round(pane.ui * 0.7) }
 
             Label {
@@ -117,10 +154,10 @@ Item {
                 width: parent.width
                 text: pane.article.title ?? ""
                 wrapMode: Text.Wrap
-                font.family: pane.readingFamily
-                font.pixelSize: Math.round(pane.body * 1.65)
-                font.weight: Font.DemiBold
-                lineHeight: 1.12
+                font.pixelSize: Math.round(pane.body * 1.6)
+                font.weight: Font.Bold
+                font.letterSpacing: -0.3
+                lineHeight: 0.96
                 color: pane.fg
             }
 
@@ -134,8 +171,6 @@ Item {
                 text: {
                     void translator.language
                     const parts = []
-                    if (pane.article.starred)
-                        parts.push("★")
                     if (pane.article.author)
                         parts.push(pane.article.author)
                     if (pane.article.published)
@@ -176,7 +211,7 @@ Item {
                 selectedTextColor: pane.fg
                 // Sanitized by the backend; the styles here only set the type.
                 text: "<html><head><style>"
-                      + "p, li, dd { line-height: 135%; }"
+                      + "p, li, dd { line-height: 118%; }"
                       + "p { margin-top: 0; margin-bottom: " + Math.round(pane.body * 0.95) + "px; }"
                       + "h2, h3, h4, h5, h6 { margin-top: " + Math.round(pane.body * 1.4) + "px; margin-bottom: "
                       + Math.round(pane.body * 0.5) + "px; font-weight: 600; }"
@@ -198,6 +233,50 @@ Item {
             }
         }
     }
+
+    // Every action on the article, quiet until the pointer comes near.
+    Column {
+        id: rail
+        objectName: "actionRail"
+        anchors.left: parent.left
+        anchors.leftMargin: Math.round(pane.ui * 0.8)
+        y: Math.round(pane.ui * 3)
+        visible: pane.hasArticle
+        spacing: 2
+        opacity: paneHover.hovered ? 1 : 0.5
+        Behavior on opacity { NumberAnimation { duration: 140 } }
+
+        RailButton {
+            glyph: "star"
+            on: pane.article.starred ?? false
+            tip: (pane.article.starred ? qsTr("Unstar") : qsTr("Star")) + "  S"
+            onClicked: backend.toggleStar()
+        }
+        RailButton {
+            glyph: "circle"
+            on: pane.article.unread ?? false
+            tip: (pane.article.unread ? qsTr("Mark as read") : qsTr("Mark as unread")) + "  M"
+            onClicked: backend.toggleRead()
+        }
+        RailButton {
+            glyph: "document"
+            tip: qsTr("Fetch the full article") + "  F"
+            enabled: !backend.fetchingContent
+            onClicked: backend.fetchFullContent()
+        }
+        RailButton {
+            glyph: "open"
+            tip: qsTr("Open the original") + "  V"
+            onClicked: backend.openOriginal()
+        }
+        RailButton {
+            glyph: "link"
+            tip: qsTr("Copy the link") + "  C"
+            onClicked: backend.copyLink()
+        }
+    }
+
+    HoverHandler { id: paneHover }
 
     Label {
         objectName: "emptyReader"

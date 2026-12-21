@@ -254,6 +254,14 @@ private:
                 }
             }
             *status = 204;
+        } else if (method == "GET" && path.endsWith("/icon")) {
+            if (id != 10) {
+                *status = 404;
+                *response = R"({"error_message":"Not found"})";
+                return;
+            }
+            *response = json(QJsonObject{{"id", 1}, {"mime_type", "image/png"},
+                                         {"data", "image/png;base64," + QString::fromLatin1(placeholder().toBase64())}});
         } else if (method == "GET" && path.endsWith("/fetch-content")) {
             *response = json(QJsonObject{{"content", fullContent}});
         } else if (method == "PUT" && path.endsWith("/mark-all-as-read")) {

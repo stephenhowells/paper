@@ -15,6 +15,8 @@ struct Entry {
     qint64 categoryId = 0;
     QString title;
     QString feedTitle;
+    // The feed's icon as an image URL for QML, once it has loaded.
+    QString feedIcon;
     QString url;
     QString author;
     QString content;

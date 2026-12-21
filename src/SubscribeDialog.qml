@@ -13,6 +13,8 @@ Dialog {
     property string error
 
     anchors.centerIn: Overlay.overlay
+    // A dim over the window rather than Material's grey wash.
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.light ? 0.25 : 0.55) }
     modal: true
     focus: true
     padding: Math.round(ui * 1.6)

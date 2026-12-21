@@ -12,6 +12,7 @@ struct Source {
     qint64 categoryId = 0;
     QString title;
     int unread = 0;
+    QString icon;
 };
 
 class SourceModel : public QAbstractListModel {
@@ -19,7 +20,7 @@ class SourceModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole };
+    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole };
 
     using QAbstractListModel::QAbstractListModel;
 
@@ -34,6 +35,7 @@ public:
     void setRows(const QList<Source> &rows);
     // Only the counts changed: rows stay, and so does the view's position.
     void setCounts(const QList<Source> &rows);
+    void setIcon(qint64 feedId, const QString &icon);
 
 signals:
     void countChanged();
@@ -56,6 +58,7 @@ public:
         ThumbnailRole,
         UnreadRole,
         StarredRole,
+        FeedIconRole,
     };
 
     using QAbstractListModel::QAbstractListModel;
@@ -72,6 +75,7 @@ public:
     void setUnread(int row, bool unread);
     void setStarred(int row, bool starred);
     void setContent(int row, const QString &content);
+    void setFeedIcon(qint64 feedId, const QString &icon);
 
 signals:
     void countChanged();

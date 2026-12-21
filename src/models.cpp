@@ -11,13 +11,15 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
     case UnreadRole: return source.unread;
     case IsFeedRole: return source.kind == Source::Feed;
     case IsCategoryRole: return source.kind == Source::Category;
+    case IconRole: return source.icon;
     }
     return {};
 }
 
 QHash<int, QByteArray> SourceModel::roleNames() const {
     return {{KindRole, "kind"},     {IdRole, "sourceId"},     {TitleRole, "title"},
-            {UnreadRole, "unread"}, {IsFeedRole, "isFeed"}, {IsCategoryRole, "isCategory"}};
+            {UnreadRole, "unread"}, {IsFeedRole, "isFeed"}, {IsCategoryRole, "isCategory"},
+            {IconRole, "icon"}};
 }
 
 int SourceModel::find(Source::Kind kind, qint64 id) const {
@@ -55,6 +57,15 @@ void SourceModel::setCounts(const QList<Source> &rows) {
     }
 }
 
+void SourceModel::setIcon(qint64 feedId, const QString &icon) {
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (m_rows[i].kind == Source::Feed && m_rows[i].id == feedId && m_rows[i].icon != icon) {
+            m_rows[i].icon = icon;
+            emit dataChanged(index(i), index(i), {IconRole});
+        }
+    }
+}
+
 QVariant EntryModel::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() >= m_entries.size())
         return {};
@@ -68,6 +79,7 @@ QVariant EntryModel::data(const QModelIndex &index, int role) const {
     case ThumbnailRole: return entry.thumbnail;
     case UnreadRole: return entry.unread;
     case StarredRole: return entry.starred;
+    case FeedIconRole: return entry.feedIcon;
     }
     return {};
 }
@@ -75,7 +87,7 @@ QVariant EntryModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> EntryModel::roleNames() const {
     return {{IdRole, "entryId"},       {TitleRole, "title"},         {FeedRole, "feed"},
             {PublishedRole, "published"}, {ExcerptRole, "excerpt"}, {ThumbnailRole, "thumbnail"},
-            {UnreadRole, "unread"},    {StarredRole, "starred"}};
+            {UnreadRole, "unread"},    {StarredRole, "starred"},     {FeedIconRole, "feedIcon"}};
 }
 
 int EntryModel::find(qint64 id) const {
@@ -120,6 +132,15 @@ void EntryModel::setStarred(int row, bool starred) {
         return;
     m_entries[row].starred = starred;
     emit dataChanged(index(row), index(row), {StarredRole});
+}
+
+void EntryModel::setFeedIcon(qint64 feedId, const QString &icon) {
+    for (int i = 0; i < m_entries.size(); ++i) {
+        if (m_entries[i].feedId == feedId && m_entries[i].feedIcon != icon) {
+            m_entries[i].feedIcon = icon;
+            emit dataChanged(index(i), index(i), {FeedIconRole});
+        }
+    }
 }
 
 void EntryModel::setContent(int row, const QString &content) {

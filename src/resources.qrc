@@ -9,6 +9,8 @@
         <file alias="ConfirmDialog.qml">ConfirmDialog.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="Toast.qml">Toast.qml</file>
+        <file alias="LineIcon.qml">LineIcon.qml</file>
+        <file alias="FeedIcon.qml">FeedIcon.qml</file>
         <file alias="gazette.svg">../share/gazette.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

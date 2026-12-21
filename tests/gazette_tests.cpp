@@ -354,6 +354,13 @@ private slots:
         QCOMPARE(counts[3], 6);
         QCOMPARE(counts[4], 3);
         QCOMPARE(backend->categories().size(), 3);
+        // Feeds with an icon show it; the others are drawn as their initial.
+        const QModelIndex margin = backend->sources()->index(backend->sources()->find(Source::Feed, 10));
+        QTRY_COMPARE(margin.data(SourceModel::IconRole).toString(), QString("image://article/icon-10"));
+        QCOMPARE(backend->sources()->index(4).data(SourceModel::IconRole).toString(), QString());
+        const int marginEntry = backend->entries()->find(101);
+        QCOMPARE(backend->entries()->index(marginEntry).data(EntryModel::FeedIconRole).toString(),
+                 QString("image://article/icon-10"));
         QCOMPARE(backend->listTitle(), QString("Unread"));
         QCOMPARE(backend->entries()->rowCount(), 9);
     }
