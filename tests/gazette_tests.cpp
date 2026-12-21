@@ -182,6 +182,51 @@ std::unique_ptr<Backend> connected(FakeMiniflux &server, QTemporaryDir &dir, Fil
     return loaded ? std::move(backend) : nullptr;
 }
 
+// QTest::keyClicks takes only widgets; a Quick window gets one key at a time.
+void typeText(QWindow *window, const QString &text) {
+    for (const QChar c : text)
+        QTest::keyClick(window, c.toLatin1());
+}
+
+// The real Main.qml with a real Theme, Translator and Backend, in temp
+// directories so the desktop's own theme, language and config never count,
+// collecting every warning the engine reports.
+struct Window {
+    Translator translator;
+    Theme theme;
+    std::unique_ptr<Backend> backend;
+    QQmlApplicationEngine engine;
+    QStringList warnings;
+    QQuickWindow *window = nullptr;
+
+    Window(QTemporaryDir &dir, FakeMiniflux *server)
+        : translator(dir.filePath("language")), theme(dir.path()) {
+        const QString config = dir.filePath("config.json");
+        if (server)
+            write(config, QJsonDocument(QJsonObject{{"server", server->url()}, {"api_key", server->apiKey}}).toJson());
+        backend = std::make_unique<Backend>(config);
+        QCoreApplication::installTranslator(&translator);
+        QObject::connect(&engine, &QQmlEngine::warnings, [this](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", backend.get());
+        engine.addImageProvider("article", backend->takeImageProvider());
+        engine.load(QUrl("qrc:/Main.qml"));
+        if (engine.rootObjects().isEmpty())
+            return;
+        window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        if (!window || !QTest::qWaitForWindowExposed(window))
+            return;
+        window->requestActivate();
+        if (!QTest::qWaitForWindowActive(window))
+            window = nullptr;
+    }
+    ~Window() { QCoreApplication::removeTranslator(&translator); }
+};
+
 } // namespace
 
 class GazetteTests : public QObject {
@@ -756,40 +801,123 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
-    void windowLoadsAndAnswersTheKeyboard() {
-        // A temp language and theme, so the test never depends on the desktop's.
+    // The real window, against the fake server: the keyboard reads, marks,
+    // stars, collapses panes and searches, and no QML warning is reported.
+    void windowReadsFromTheKeyboard() {
+        FakeMiniflux server;
+        server.seed();
         QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
-        QCoreApplication::installTranslator(&translator);
-        Theme theme(dir.path());
-        Backend backend(dir.filePath("config.json"));
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend &backend = *w.backend;
+        QTRY_VERIFY(backend.entries()->rowCount() == 9 && !backend.loading());
+        QQuickWindow *window = w.window;
 
-        QQmlApplicationEngine engine;
-        QStringList warnings;
-        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
-            for (const auto &error : errors)
-                warnings << error.toString();
-        });
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("backend", &backend);
-        engine.load(QUrl("qrc:/Main.qml"));
-        QVERIFY(!engine.rootObjects().isEmpty());
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        QVERIFY(window);
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        window->requestActivate();
-        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(backend.entryIndex(), 0);
+        auto *title = item(window->contentItem(), "articleTitle");
+        QVERIFY(title);
+        QCOMPARE(title->property("text").toString(), backend.entries()->at(0).title);
+        QTest::keyClick(window, Qt::Key_J);
+        QTest::keyClick(window, Qt::Key_K);
+        QCOMPARE(backend.entryIndex(), 0);
+
+        QVERIFY(!backend.article().value("unread").toBool());
+        QTest::keyClick(window, Qt::Key_M);
+        QVERIFY(backend.article().value("unread").toBool());
+        const bool starred = backend.article().value("starred").toBool();
+        QTest::keyClick(window, Qt::Key_S);
+        QCOMPARE(backend.article().value("starred").toBool(), !starred);
+
+        // H moves to the sources, where J picks the next one.
+        QTest::keyClick(window, Qt::Key_H);
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(backend.sourceIndex(), 1);
+        QTRY_VERIFY(!backend.loading());
+        QCOMPARE(backend.listTitle(), QString("Starred"));
+        QTest::keyClick(window, Qt::Key_L);
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(backend.entryIndex(), 0);
+
+        auto *sources = item(window->contentItem(), "sources");
+        auto *entries = item(window->contentItem(), "entries");
+        auto *reader = item(window->contentItem(), "reader");
+        QTest::keyClick(window, Qt::Key_2);
+        QTRY_VERIFY(!sources->isVisible());
+        QVERIFY(entries->isVisible());
+        QTest::keyClick(window, Qt::Key_1);
+        QTRY_VERIFY(!entries->isVisible());
+        QVERIFY(reader->width() > window->width() - 2);
+        QTest::keyClick(window, Qt::Key_3);
+        QTRY_VERIFY(sources->isVisible() && entries->isVisible());
+
+        // While the search field has the keyboard, letters are text.
+        QTest::keyClick(window, '/');
+        auto *field = item(window->contentItem(), "searchField");
+        QTRY_VERIFY(field->hasActiveFocus());
+        const int index = backend.entryIndex();
+        typeText(window, "jk orbit");
+        QCOMPARE(backend.entryIndex(), index);
+        QCOMPARE(field->property("text").toString(), QString("jk orbit"));
+        field->setProperty("text", "orbit");
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.searchText(), QString("orbit"));
+        QTRY_VERIFY(!backend.loading());
+        QCOMPARE(backend.entries()->rowCount(), 4);
+        QVERIFY(!field->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(backend.searchText(), QString());
+        QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+
+        // Mark all read asks first, and Escape answers no.
+        auto *confirm = window->findChild<QObject *>("confirm");
+        QTest::keyClick(window, Qt::Key_A);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QVERIFY(!server.requests.filter("mark-all-as-read").size());
+
+        auto *subscribe = window->findChild<QObject *>("subscribeDialog");
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(subscribe->property("opened").toBool());
+        typeText(window, "q");
+        QVERIFY(subscribe->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!subscribe->property("visible").toBool());
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
-        // A Material popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
-        QCoreApplication::removeTranslator(&translator);
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void windowAsksForTheServerFirst() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, nullptr);
+        QVERIFY(w.window);
+        QQuickWindow *window = w.window;
+        auto *address = item(window->contentItem(), "serverField");
+        QVERIFY(address && address->isVisible());
+        QTRY_VERIFY(address->hasActiveFocus());
+        typeText(window, server.url());
+        QTest::keyClick(window, Qt::Key_Return);
+        typeText(window, "wrong");
+        QTest::keyClick(window, Qt::Key_Return);
+        auto *error = item(window->contentItem(), "setupError");
+        QTRY_COMPARE(error->property("text").toString(), QString("The server didn't accept the API key."));
+
+        auto *key = item(window->contentItem(), "keyField");
+        key->setProperty("text", "test-key");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(w.backend->configured());
+        QTRY_VERIFY(!address->isVisible());
+        QTRY_COMPARE(w.backend->entries()->rowCount(), 9);
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 };
 

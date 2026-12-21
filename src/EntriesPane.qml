@@ -1,0 +1,301 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// The articles in the selected source, newest first: feed, time, title and
+// a two-line excerpt, with a thumbnail when there is one. Unread titles are
+// set heavier; read ones step back.
+Item {
+    id: pane
+
+    property bool focused: false
+    property bool searching: false
+    signal picked()
+    signal searchFinished()
+
+    readonly property int ui: Math.round(theme.textSize * 1.17)
+    readonly property color fg: theme.foreground
+    readonly property color muted: Qt.rgba(fg.r, fg.g, fg.b, 0.5)
+    readonly property color selection: theme.colors.selection
+    // Moves on when the window comes forward or the list reloads, so "5 min"
+    // stays true without a timer ticking in the background.
+    property date now: new Date()
+
+    function openSearch() {
+        pane.searching = true
+        field.text = backend.searchText
+        field.forceActiveFocus()
+        field.selectAll()
+    }
+
+    function closeSearch() {
+        pane.searching = false
+        field.text = ""
+        backend.clearSearch()
+        pane.searchFinished()
+    }
+
+    // "5 min", "3 h", "Yesterday", a weekday, then a date.
+    function ago(date) {
+        void translator.language
+        const minutes = Math.max(0, Math.floor((pane.now - date) / 60000))
+        if (minutes < 1)
+            return qsTr("now")
+        if (minutes < 60)
+            return qsTr("%Ln min", "", minutes)
+        const today = new Date(pane.now.getFullYear(), pane.now.getMonth(), pane.now.getDate())
+        if (date >= today)
+            return qsTr("%Ln h", "", Math.floor(minutes / 60))
+        const days = Math.ceil((today - date) / 86400000)
+        if (days <= 1)
+            return qsTr("Yesterday")
+        if (days < 7)
+            return date.toLocaleDateString(Qt.locale(), "dddd")
+        return date.toLocaleDateString(Qt.locale(), date.getFullYear() === pane.now.getFullYear() ? "d MMM" : "d MMM yyyy")
+    }
+
+    Connections {
+        target: backend
+        function onArticleChanged() {
+            list.currentIndex = backend.entryIndex
+            if (backend.entryIndex >= 0)
+                list.positionViewAtIndex(backend.entryIndex, ListView.Contain)
+        }
+        function onListChanged() { pane.now = new Date() }
+        function onLoadingChanged() { pane.now = new Date() }
+    }
+
+    ColumnLayout {
+        id: listHeader
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.leftMargin: 26
+        anchors.rightMargin: 26
+        anchors.topMargin: Math.round(pane.ui * 1.3)
+        spacing: 2
+
+        Label {
+            objectName: "listTitle"
+            Layout.fillWidth: true
+            Layout.preferredHeight: field.implicitHeight
+            visible: !pane.searching
+            verticalAlignment: Text.AlignBottom
+            text: backend.listTitle
+            elide: Text.ElideRight
+            font.pixelSize: Math.round(pane.ui * 1.45)
+            font.weight: Font.DemiBold
+        }
+
+        TextField {
+            id: field
+            objectName: "searchField"
+            Layout.fillWidth: true
+            visible: pane.searching
+            placeholderText: qsTr("Search all articles")
+            Material.roundedScale: theme.radius
+            onAccepted: {
+                backend.search(field.text)
+                if (field.text.trim() === "")
+                    pane.searching = false
+                pane.searchFinished()
+            }
+            Keys.onEscapePressed: pane.closeSearch()
+        }
+
+        Label {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+            font.pixelSize: Math.round(pane.ui * 0.86)
+            color: pane.muted
+            text: backend.refreshing ? qsTr("Refreshing…")
+                : backend.searchText !== "" ? qsTr("Esc clears the search")
+                : backend.listUnread > 0 ? qsTr("%Ln unread", "", backend.listUnread)
+                : backend.loading ? "" : qsTr("All read")
+        }
+    }
+
+    ListView {
+        id: list
+        objectName: "entryList"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: listHeader.bottom
+        anchors.bottom: parent.bottom
+        anchors.topMargin: Math.round(pane.ui * 0.8)
+        leftMargin: 10
+        rightMargin: 10
+        clip: true
+        model: backend.entries
+        boundsBehavior: Flickable.StopAtBounds
+        highlightFollowsCurrentItem: false
+        reuseItems: true
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        onAtYEndChanged: if (list.atYEnd && backend.canLoadMore) backend.loadMore()
+
+        delegate: Item {
+            id: row
+            required property int index
+            required property string title
+            required property string feed
+            required property date published
+            required property string excerpt
+            required property string thumbnail
+            required property bool unread
+            required property bool starred
+
+            readonly property bool current: row.index === backend.entryIndex
+            readonly property real pad: Math.round(pane.ui * 1.0)
+
+            width: ListView.view.width - 20
+            height: Math.max(texts.implicitHeight, thumb.visible ? thumb.height : 0) + row.pad * 2
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.topMargin: 1
+                anchors.bottomMargin: 1
+                radius: Math.min(4, theme.radius)
+                color: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
+                                   : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.045) : "transparent"
+                Behavior on color { ColorAnimation { duration: 90 } }
+            }
+
+            // A hairline between articles, hidden around the selected one.
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                height: 1
+                visible: !row.current && row.index + 1 !== backend.entryIndex
+                color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.06)
+            }
+
+            ColumnLayout {
+                id: texts
+                anchors.left: parent.left
+                anchors.right: thumb.visible ? thumb.left : parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: row.pad
+                spacing: 3
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Label {
+                        Layout.fillWidth: true
+                        text: row.feed
+                        elide: Text.ElideRight
+                        font.pixelSize: Math.round(pane.ui * 0.8)
+                        color: pane.muted
+                    }
+                    Label {
+                        visible: row.starred
+                        text: "★"
+                        font.pixelSize: Math.round(pane.ui * 0.8)
+                        color: theme.accent
+                    }
+                    Label {
+                        text: pane.ago(row.published)
+                        font.pixelSize: Math.round(pane.ui * 0.8)
+                        font.features: { "tnum": 1 }
+                        color: pane.muted
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    text: row.title
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    lineHeight: 1.08
+                    font.pixelSize: Math.round(pane.ui * 1.05)
+                    font.weight: row.unread ? Font.DemiBold : Font.Normal
+                    color: row.unread ? pane.fg : Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.6)
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: row.excerpt !== ""
+                    text: row.excerpt
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    lineHeight: 1.1
+                    font.pixelSize: Math.round(pane.ui * 0.9)
+                    color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, row.unread ? 0.55 : 0.4)
+                }
+            }
+
+            Image {
+                id: thumb
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.rightMargin: 16
+                anchors.topMargin: row.pad + Math.round(pane.ui * 1.2)
+                width: Math.round(pane.ui * 4.4)
+                height: width
+                visible: row.thumbnail !== "" && thumb.status !== Image.Error
+                source: row.thumbnail
+                sourceSize: Qt.size(thumb.width * 2, thumb.height * 2)
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                opacity: thumb.status === Image.Ready ? (row.unread ? 1 : 0.7) : 0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+                // A quiet square until the picture arrives.
+                Rectangle {
+                    anchors.fill: parent
+                    z: -1
+                    visible: thumb.status !== Image.Ready
+                    color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05)
+                }
+            }
+
+            HoverHandler { id: hover }
+            TapHandler {
+                onTapped: {
+                    backend.selectEntry(row.index)
+                    pane.picked()
+                }
+            }
+        }
+
+        footer: Item {
+            width: ListView.view.width
+            height: Math.round(pane.ui * 3)
+            Label {
+                anchors.centerIn: parent
+                visible: backend.loading && list.count > 0
+                text: qsTr("Loading…")
+                color: pane.muted
+            }
+        }
+    }
+
+    Label {
+        objectName: "emptyEntries"
+        anchors.centerIn: list
+        width: Math.min(list.width - 48, pane.ui * 20)
+        visible: list.count === 0 && !backend.loading
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        color: pane.muted
+        text: backend.offline ? qsTr("Can't reach the server. Press R to try again.")
+            : backend.searchText !== "" ? qsTr("Nothing matches “%1”.").arg(backend.searchText)
+            : backend.sourceIndex === 0 ? qsTr("All caught up.")
+            : qsTr("Nothing here yet.")
+    }
+
+    Rectangle {
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 1
+        color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.07)
+    }
+}

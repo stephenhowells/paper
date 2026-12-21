@@ -1,4 +1,4 @@
-// gazette — one line on what it does.
+// Gazette, a reader for a Miniflux server.
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -11,6 +11,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -33,13 +34,15 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    Backend backend;
+    PortalFilePicker picker;
+    Backend backend({}, &picker);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.addImageProvider("article", backend.takeImageProvider());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

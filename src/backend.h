@@ -30,6 +30,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString listTitle READ listTitle NOTIFY listChanged)
     Q_PROPERTY(QString searchText READ searchText NOTIFY listChanged)
     Q_PROPERTY(bool listIsFeed READ listIsFeed NOTIFY listChanged)
+    Q_PROPERTY(int listUnread READ listUnread NOTIFY listChanged)
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
 
     Q_PROPERTY(EntryModel *entries READ entries CONSTANT)
@@ -62,6 +63,7 @@ public:
     QString listTitle() const;
     QString searchText() const { return m_search; }
     bool listIsFeed() const;
+    int listUnread() const;
     QVariantList categories() const;
 
     EntryModel *entries() { return &m_entries; }

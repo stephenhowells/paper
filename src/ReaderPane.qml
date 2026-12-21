@@ -1,0 +1,215 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+
+// The article, in a single column of reading type about 66 characters wide.
+Item {
+    id: pane
+
+    property bool focused: false
+    signal picked()
+
+    readonly property int ui: Math.round(theme.textSize * 1.17)
+    readonly property int body: Math.round(theme.textSize * 1.5)
+    readonly property color fg: theme.foreground
+    readonly property color muted: Qt.rgba(fg.r, fg.g, fg.b, 0.55)
+    readonly property string readingFamily: "Serif"
+    readonly property var article: backend.article
+    readonly property bool hasArticle: backend.entryIndex >= 0
+
+    // Pages down; false when already at the end, so Space can move on.
+    function pageDown() {
+        if (!pane.hasArticle)
+            return false
+        const end = Math.max(0, flick.contentHeight - flick.height)
+        if (flick.contentY >= end - 2)
+            return false
+        scroll.to = Math.min(end, flick.contentY + flick.height * 0.88)
+        scroll.restart()
+        return true
+    }
+
+    function pageUp() {
+        scroll.to = Math.max(0, flick.contentY - flick.height * 0.88)
+        scroll.restart()
+    }
+
+    // Blends the text color toward the background: rich text takes no alpha.
+    function shade(amount) {
+        return Qt.tint(theme.foreground, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, amount))
+    }
+
+    FontMetrics {
+        id: metrics
+        font.family: pane.readingFamily
+        font.pixelSize: pane.body
+    }
+
+    NumberAnimation {
+        id: scroll
+        target: flick
+        property: "contentY"
+        duration: 180
+        easing.type: Easing.OutCubic
+    }
+
+    Connections {
+        id: articleWatch
+        target: backend
+        property var shownId
+        // A new article starts at its top, and fades in.
+        function onArticleChanged() {
+            const id = backend.article.id
+            if (id === undefined || id === articleWatch.shownId)
+                return
+            articleWatch.shownId = id
+            scroll.stop()
+            flick.contentY = 0
+            fadeIn.restart()
+        }
+    }
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        visible: pane.hasArticle
+        contentWidth: width
+        contentHeight: column.y + column.height + pane.ui * 6
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        TapHandler { onTapped: pane.picked() }
+
+        Column {
+            id: column
+            objectName: "articleColumn"
+            width: Math.min(Math.round(metrics.averageCharacterWidth * 66), flick.width - pane.ui * 5)
+            x: Math.round((flick.width - width) / 2)
+            y: Math.round(pane.ui * 3.2)
+            spacing: 0
+            onWidthChanged: backend.imageWidth = Math.floor(column.width)
+            Component.onCompleted: backend.imageWidth = Math.floor(column.width)
+
+            NumberAnimation on opacity {
+                id: fadeIn
+                from: 0.2
+                to: 1
+                duration: 140
+                easing.type: Easing.OutQuad
+            }
+
+            Label {
+                width: parent.width
+                text: pane.article.feed ?? ""
+                elide: Text.ElideRight
+                font.pixelSize: Math.round(pane.ui * 0.8)
+                font.weight: Font.DemiBold
+                font.letterSpacing: 1.2
+                font.capitalization: Font.AllUppercase
+                color: theme.accent
+            }
+
+            Item { width: 1; height: Math.round(pane.ui * 0.7) }
+
+            Label {
+                objectName: "articleTitle"
+                width: parent.width
+                text: pane.article.title ?? ""
+                wrapMode: Text.Wrap
+                font.family: pane.readingFamily
+                font.pixelSize: Math.round(pane.body * 1.65)
+                font.weight: Font.DemiBold
+                lineHeight: 1.12
+                color: pane.fg
+            }
+
+            Item { width: 1; height: Math.round(pane.ui * 0.8) }
+
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                font.pixelSize: Math.round(pane.ui * 0.9)
+                color: pane.muted
+                text: {
+                    void translator.language
+                    const parts = []
+                    if (pane.article.starred)
+                        parts.push("★")
+                    if (pane.article.author)
+                        parts.push(pane.article.author)
+                    if (pane.article.published)
+                        parts.push(pane.article.published.toLocaleDateString(Qt.locale(), Locale.LongFormat) + ", "
+                                   + pane.article.published.toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
+                    if (pane.article.readingTime > 0)
+                        parts.push(qsTr("%Ln min read", "", pane.article.readingTime))
+                    if (pane.article.unread)
+                        parts.push(qsTr("Unread"))
+                    return parts.join("  ·  ")
+                }
+            }
+
+            Item { width: 1; height: Math.round(pane.ui * 2) }
+
+            Label {
+                width: parent.width
+                visible: backend.fetchingContent
+                bottomPadding: pane.ui
+                text: qsTr("Fetching the full article…")
+                font.italic: true
+                color: pane.muted
+            }
+
+            TextEdit {
+                id: bodyText
+                objectName: "articleBody"
+                width: parent.width
+                readOnly: true
+                selectByMouse: true
+                activeFocusOnPress: false
+                textFormat: TextEdit.RichText
+                wrapMode: TextEdit.Wrap
+                font.family: pane.readingFamily
+                font.pixelSize: pane.body
+                color: pane.fg
+                selectionColor: theme.colors.selection
+                selectedTextColor: pane.fg
+                // Sanitized by the backend; the styles here only set the type.
+                text: "<html><head><style>"
+                      + "p, li, dd { line-height: 135%; }"
+                      + "p { margin-top: 0; margin-bottom: " + Math.round(pane.body * 0.95) + "px; }"
+                      + "h2, h3, h4, h5, h6 { margin-top: " + Math.round(pane.body * 1.4) + "px; margin-bottom: "
+                      + Math.round(pane.body * 0.5) + "px; font-weight: 600; }"
+                      + "h2 { font-size: " + Math.round(pane.body * 1.3) + "px; }"
+                      + "h3 { font-size: " + Math.round(pane.body * 1.15) + "px; }"
+                      + "a { color: " + theme.accent + "; text-decoration: none; }"
+                      + "blockquote { margin-left: " + Math.round(pane.body * 1.2) + "px; margin-right: 0; font-style: italic; color: "
+                      + pane.shade(0.3) + "; }"
+                      + "pre, code, kbd { font-family: monospace; font-size: " + Math.round(pane.body * 0.82) + "px; }"
+                      + "pre { margin-bottom: " + pane.body + "px; }"
+                      + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + pane.shade(0.45) + "; margin-top: 6px; }"
+                      + "hr { color: " + pane.shade(0.8) + "; }"
+                      + "</style></head><body>" + backend.articleHtml + "</body></html>"
+                onLinkActivated: (link) => Qt.openUrlExternally(link)
+
+                HoverHandler {
+                    cursorShape: bodyText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                }
+            }
+        }
+    }
+
+    Label {
+        objectName: "emptyReader"
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 48, pane.ui * 22)
+        visible: !pane.hasArticle
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        font.family: pane.readingFamily
+        font.pixelSize: Math.round(pane.body * 1.05)
+        font.italic: true
+        color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.35)
+        text: backend.entries.count > 0 ? qsTr("Press J or Space to start reading.") : ""
+    }
+}

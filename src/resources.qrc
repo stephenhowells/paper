@@ -1,6 +1,14 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="SourcesPane.qml">SourcesPane.qml</file>
+        <file alias="EntriesPane.qml">EntriesPane.qml</file>
+        <file alias="ReaderPane.qml">ReaderPane.qml</file>
+        <file alias="SetupView.qml">SetupView.qml</file>
+        <file alias="SubscribeDialog.qml">SubscribeDialog.qml</file>
+        <file alias="ConfirmDialog.qml">ConfirmDialog.qml</file>
+        <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
+        <file alias="Toast.qml">Toast.qml</file>
         <file alias="gazette.svg">../share/gazette.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

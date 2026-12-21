@@ -47,6 +47,9 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
       m_picker(picker),
       m_ownedImages(new ArticleImages),
       m_images(m_ownedImages) {
+    // The list's header shows its source's count.
+    connect(&m_sources, &SourceModel::dataChanged, this, &Backend::listChanged);
+    connect(&m_sources, &SourceModel::modelReset, this, &Backend::listChanged);
     if (m_picker) {
         connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { emit notice(message, true); });
         connect(m_picker, &FilePicker::openSelected, this, [this](const QUrl &url) {
@@ -335,6 +338,11 @@ QString Backend::listTitle() const {
     case Source::Today: return tr("Today");
     default: return tr("Unread");
     }
+}
+
+int Backend::listUnread() const {
+    const Source *source = m_search.isEmpty() ? currentSource() : nullptr;
+    return source ? source->unread : 0;
 }
 
 bool Backend::listIsFeed() const {

@@ -5,7 +5,9 @@
 // 2.3.6 does (checked against a real one), keeps its state in memory, and
 // records every request so tests can see what the app asked for.
 
+#include <QBuffer>
 #include <QDateTime>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -132,7 +134,8 @@ private:
         QByteArray response;
         QByteArray type = "application/json";
         if (url.path().startsWith("/img/")) {
-            response = files.value(url.path());
+            // Any picture not set by the test is a small grey square.
+            response = files.value(url.path(), placeholder());
             type = "image/png";
             status = response.isEmpty() ? 404 : 200;
         } else if (token != apiKey.toUtf8()) {
@@ -145,6 +148,19 @@ private:
                       + "\r\nContent-Length: " + QByteArray::number(response.size())
                       + "\r\nConnection: close\r\n\r\n" + response);
         socket->disconnectFromHost();
+    }
+
+    static QByteArray placeholder() {
+        static const QByteArray png = [] {
+            QImage image(8, 8, QImage::Format_RGB32);
+            image.fill(Qt::gray);
+            QByteArray data;
+            QBuffer buffer(&data);
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            return data;
+        }();
+        return png;
     }
 
     static QByteArray json(const QJsonValue &value) {
