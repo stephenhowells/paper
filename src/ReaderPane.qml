@@ -257,7 +257,7 @@ Item {
             objectName: "backButton"
             visible: pane.canGoBack
             glyph: Qt.application.layoutDirection === Qt.RightToLeft ? "forward" : "back"
-            tip: qsTr("Back to the articles") + "  H"
+            tip: qsTr("Back to the articles") + (Qt.application.layoutDirection === Qt.RightToLeft ? "  L" : "  H")
             onClicked: pane.back()
         }
         RailButton {

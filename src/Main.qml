@@ -49,9 +49,9 @@ ApplicationWindow {
                                    || optionsMenu.visible || feedMenu.visible
 
     // Marks, stars and exports on their way finish before Paper quits.
+    // The window stays meanwhile, so a failure can still be read.
     onClosing: (close) => {
         close.accepted = false
-        win.hide()
         backend.quitWhenIdle()
     }
 
@@ -142,6 +142,9 @@ ApplicationWindow {
         sequence: "Space"
         enabled: !win.typing
         onActivated: {
+            // A narrow window shows the reader for what Space reads.
+            if (!win.paneShown(2))
+                win.focusPane = 2
             if (!reader.pageDown() && !backend.nextUnread())
                 toast.show(qsTr("No more unread articles here."), false)
         }
@@ -154,7 +157,7 @@ ApplicationWindow {
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: backend.fetchFullContent() }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.askMarkAllRead() }
-    Shortcut { sequence: "/"; enabled: !win.typing; onActivated: { win.panes = Math.max(win.panes, 2); entries.openSearch() } }
+    Shortcut { sequence: "/"; enabled: !win.typing; onActivated: { win.panes = Math.max(win.panes, 2); win.focusPane = 1; entries.openSearch() } }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: subscribeDialog.open() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
     Shortcut {

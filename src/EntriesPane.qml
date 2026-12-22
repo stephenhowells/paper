@@ -66,10 +66,11 @@ Item {
         }
         function onListChanged() {
             pane.now = new Date()
-            // Choosing a source ends a search that is no longer typed in.
-            if (backend.searchText === "" && !field.activeFocus) {
-                pane.searching = false
-                field.text = ""
+            // The field follows the search asked for, unless it is being
+            // typed in: a source chosen ends it, a failed one comes back.
+            if (!field.activeFocus) {
+                pane.searching = backend.searchText !== ""
+                field.text = backend.searchText
             }
         }
         function onLoadingChanged() { pane.now = new Date() }

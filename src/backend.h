@@ -64,9 +64,11 @@ public:
     bool offline() const { return m_offline; }
 
     SourceModel *sources() { return &m_sources; }
-    int sourceIndex() const { return m_sourceIndex; }
+    // The source chosen, which shows at once; the list beside it changes
+    // only when that source's articles have arrived.
+    int sourceIndex() const { return m_viewPending ? m_pending.index : m_sourceIndex; }
     QString listTitle() const;
-    QString searchText() const { return m_search; }
+    QString searchText() const { return m_viewPending ? m_pending.search : m_search; }
     bool listIsFeed() const;
     QString listKey() const;
     qint64 listFeedId() const { return listIsFeed() ? m_kindId : 0; }
@@ -144,6 +146,12 @@ signals:
     void subscribeFinished(int request, const QString &error, const QStringList &added);
 
 private:
+    struct View {
+        Source::Kind kind = Source::Unread;
+        qint64 id = 0;
+        int index = 0;
+        QString search;
+    };
     struct Loaded {
         QList<Source> rows;
         QVariantList categories;
@@ -162,7 +170,8 @@ private:
     void markAllByIds(const QUrlQuery &filter, QJsonArray ids, const Miniflux::Callback &done);
     void markBatch(const QJsonArray &ids, int from, const Miniflux::Callback &done);
     void showList(Source::Kind kind, qint64 id, int index, const QString &search);
-    QUrlQuery entryQuery() const;
+    QUrlQuery entryQuery(const View &view) const;
+    View shownView() const { return {m_kind, m_kindId, m_sourceIndex, m_search}; }
     const Source *currentSource() const;
     qint64 todayStart() const;
 
@@ -177,10 +186,9 @@ private:
     };
     void change(int row, Field field, bool value);
     void send(Field field, qint64 id);
-    void show(Field field, const Entry &shown, bool value);
     // Holds quitting until a write or export in flight has finished.
     std::shared_ptr<void> hold();
-    void adjustCounts(const Entry &entry, int unreadDelta, int starredDelta);
+    void adjustCounts(const Entry &entry, QPair<bool, bool> before, QPair<bool, bool> after);
     void showArticle();
     void renderArticle();
     void clearArticle();
@@ -228,14 +236,27 @@ private:
     bool m_quitting = false;
     // The list last loaded: a new one shows once its articles arrive, and
     // if they can't, this one comes back.
-    struct View {
-        Source::Kind kind = Source::Unread;
-        qint64 id = 0;
-        int index = 0;
-        QString search;
-    };
-    View m_shown;
+    // The list asked for, while the one shown (m_kind, m_kindId, m_search,
+    // m_sourceIndex) stays with its rows until it arrives.
+    View m_pending;
     bool m_viewPending = false;
+    // Bumped when a list replaces the rows, so departures from the rows
+    // shown are counted whatever else is loading.
+    int m_shownGeneration = 0;
+    // Bumped by every write sent or answered: a page or counts fetched
+    // across one may predate it, and are fetched again.
+    int m_writeEpoch = 0;
+    bool m_sourcesWanted = false;
+    // Mark All is in flight: single writes wait for it, and it for them.
+    bool m_bulk = false;
+    QList<std::function<void()>> m_afterWrites;
+    void whenWritesSettle(std::function<void()> then);
+    void writesSettled();
+    // The flags the counts reflect for entries with writes in flight.
+    QHash<qint64, QPair<bool, bool>> m_flags;
+    void setFlag(Field field, const Entry &meta, bool value);
+    // The session a file chooser was opened in.
+    int m_pickerSession = 0;
     bool m_loading = false;
     // Bumped by every new list, so a page that arrives late is dropped.
     int m_listGeneration = 0;

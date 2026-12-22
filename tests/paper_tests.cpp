@@ -386,17 +386,26 @@ private slots:
         backend->selectSource(1);
         QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() > 0);
 
-        // Starred is marked by ids: the ids arrive after the switch.
+        // Changes still being saved hold the switch, and say so.
+        QTRY_COMPARE(first.requests.filter("PUT /v1/entries").size(), 1);
         first.delayMs = 300;
         const int marks = first.requests.filter("PUT /v1/entries").size();
         backend->markAllRead(backend->listKey());
+        backend->connectToServer(second.url(), "test-key");
+        QVERIFY(!backend->setupError().isEmpty());
+        QCOMPARE(backend->serverUrl(), first.url());
+        QTRY_COMPARE(first.requests.filter("PUT /v1/entries").size(), marks + 1);
+        QTest::qWait(400);
+
+        // Reads still on their way are dropped by the switch instead.
+        backend->reload();
         backend->connectToServer(second.url(), "test-key");
         QTRY_COMPARE(backend->serverUrl(), second.url());
         QCOMPARE(backend->entries()->rowCount(), 0);
         QCOMPARE(backend->entryIndex(), -1);
         QVERIFY(backend->articleHtml().isEmpty());
         QTest::qWait(600);
-        QCOMPARE(first.requests.filter("PUT /v1/entries").size(), marks);
+        QCOMPARE(first.requests.filter("PUT /v1/entries").size(), marks + 1);
         QVERIFY(second.requests.filter("PUT").isEmpty());
         QCOMPARE(backend->entries()->rowCount(), 0);
     }
@@ -582,6 +591,78 @@ private slots:
         QTRY_COMPARE(backend->sources()->at(0).unread, 9);
     }
 
+    // A list being loaded doesn't take the name of the one still shown.
+    void aListLoadingKeepsTheRowsShown() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        const qint64 first = backend->entries()->at(0).id;
+        server.delayMs = 200;
+        backend->selectSource(backend->sources()->find(Source::Feed, 20));
+        // The source shows as chosen; the list is still Unread's.
+        QCOMPARE(backend->sourceIndex(), backend->sources()->find(Source::Feed, 20));
+        QCOMPARE(backend->listTitle(), QString("Unread"));
+        QCOMPARE(backend->entries()->at(0).id, first);
+        QTRY_COMPARE(backend->listTitle(), QString("Low Orbit"));
+        QVERIFY(backend->entries()->rowCount() > 0);
+        for (const Entry &entry : backend->entries()->entries())
+            QCOMPARE(entry.feedId, qint64(20));
+    }
+
+    // Read and star changes made together, a reload while they're on their
+    // way, and a mark made after Mark All all end as the user left them.
+    void writesAndReloadsAgree() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        int row = -1;
+        for (int i = 0; i < backend->entries()->rowCount() && row < 0; ++i)
+            if (backend->entries()->at(i).unread && !backend->entries()->at(i).starred)
+                row = i;
+        QVERIFY(row >= 0);
+        const qint64 id = backend->entries()->at(row).id;
+        const int starredUnread = backend->sources()->at(1).unread;
+
+        // Open (reads it), star, then mark unread before anything is back.
+        server.delayMs = 150;
+        backend->selectEntry(row);
+        backend->toggleStar();
+        backend->toggleRead();
+        // A reload asked for meanwhile doesn't put back the old flags.
+        backend->reload();
+        QTRY_VERIFY(server.find(id)->value("starred").toBool()
+                    && server.find(id)->value("status").toString() == "unread");
+        QTRY_VERIFY(!backend->loading());
+        QTest::qWait(400);
+        const int at = backend->entries()->find(id);
+        QVERIFY(at >= 0);
+        QVERIFY(backend->entries()->at(at).unread);
+        QVERIFY(backend->entries()->at(at).starred);
+        // Starred counts it: starred and unread.
+        QTRY_COMPARE(backend->sources()->at(1).unread, starredUnread + 1);
+
+        // Mark All in a feed, then M on one of its articles: M wins.
+        server.delayMs = 0;
+        backend->selectSource(backend->sources()->find(Source::Feed, 10));
+        QTRY_VERIFY(!backend->loading() && backend->listTitle() == "The Margin");
+        backend->selectEntry(0);
+        QTRY_VERIFY(!server.requests.filter("PUT /v1/entries").isEmpty());
+        QTest::qWait(100);
+        server.delayMs = 150;
+        backend->markAllRead(backend->listKey());
+        backend->toggleRead();
+        const qint64 kept = backend->entries()->at(0).id;
+        QTRY_VERIFY(!server.requests.filter("mark-all-as-read").isEmpty());
+        QTRY_COMPARE(server.find(kept)->value("status").toString(), QString("unread"));
+        QTest::qWait(400);
+        QCOMPARE(server.find(kept)->value("status").toString(), QString("unread"));
+        QVERIFY(backend->entries()->at(0).unread);
+    }
+
     // Quick changes are sent one at a time, and the last one wins.
     void rapidChangesEndAsTheLastOne() {
         FakeMiniflux server;
@@ -692,8 +773,11 @@ private slots:
         backend->selectSource(backend->sources()->find(Source::Feed, 20));
         QTRY_VERIFY(!backend->loading());
         backend->search("  margin   article ");
-        QCOMPARE(backend->listTitle(), QString("“margin article”"));
+        // The field shows the search at once; the list's name, with its rows.
+        QCOMPARE(backend->searchText(), QString("margin article"));
+        QCOMPARE(backend->listTitle(), QString("Low Orbit"));
         QTRY_VERIFY(!backend->loading());
+        QCOMPARE(backend->listTitle(), QString("“margin article”"));
         QCOMPARE(backend->entries()->rowCount(), 4);
         QVERIFY(server.requests.last().contains("search=margin article"));
         QVERIFY(!server.requests.last().contains("feed_id"));

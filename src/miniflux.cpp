@@ -9,10 +9,6 @@
 
 namespace {
 
-// Long enough for a slow full-content fetch, short enough that a dead
-// connection is reported rather than left spinning.
-constexpr int TransferTimeout = 30000;
-
 } // namespace
 
 Entry Entry::fromJson(const QJsonObject &object) {

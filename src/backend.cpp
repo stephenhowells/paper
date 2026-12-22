@@ -64,6 +64,9 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     if (m_picker) {
         connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { emit notice(message, true); });
         connect(m_picker, &FilePicker::openSelected, this, [this](const QUrl &url) {
+            // Chosen for another server: never send it to this one.
+            if (m_pickerSession != m_sessionNumber)
+                return;
             QFile file(url.toLocalFile());
             if (!file.open(QIODevice::ReadOnly)) {
                 emit notice(tr("Couldn't read %1: %2").arg(url.fileName(), file.errorString()), true);
@@ -76,7 +79,10 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
                 loadSources();
             }, "application/xml");
         });
-        connect(m_picker, &FilePicker::saveSelected, this, &Backend::writeExport);
+        connect(m_picker, &FilePicker::saveSelected, this, [this](const QUrl &target) {
+            if (m_pickerSession == m_sessionNumber)
+                writeExport(target);
+        });
     }
 
     QFile file(m_configFile);
@@ -137,6 +143,11 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
     }
     if (apiKey.trimmed().isEmpty()) {
         setSetupError(tr("Paste an API key from Miniflux."));
+        return;
+    }
+    // Switching would drop changes still on their way to this server.
+    if (m_held > 0) {
+        setSetupError(tr("Paper is still saving changes to the current server. Try again in a moment."));
         return;
     }
     setSetupError({});
@@ -203,7 +214,14 @@ void Backend::resetSession() {
     m_moreWanted = false;
     m_advanceWanted = false;
     m_viewPending = false;
-    m_shown = {};
+    m_pending = {};
+    ++m_shownGeneration;
+    m_flags.clear();
+    m_bulk = false;
+    m_afterWrites.clear();
+    m_sourcesWanted = false;
+    m_imageRequests.clear();
+    m_imageSizes.clear();
     m_icons.clear();
     m_iconRequests.clear();
     m_feedUrls.clear();
@@ -247,6 +265,8 @@ bool Backend::check(const Miniflux::Reply &reply, const QString &action) {
     }
     if (reply.ok())
         return true;
+    // A failure while quitting keeps the window, so it can be read.
+    m_quitting = false;
     if (!action.isEmpty())
         emit notice(tr("%1: %2").arg(action, reply.error), true);
     return false;
@@ -288,6 +308,7 @@ qint64 Backend::todayStart() const {
 // the user's alphabetical order, and every count from the same moment.
 void Backend::loadSources(std::function<void()> then) {
     const int generation = ++m_sourceGeneration;
+    const int epoch = m_writeEpoch;
     auto join = std::make_shared<Join>();
     auto categories = std::make_shared<QJsonArray>();
     auto feeds = std::make_shared<QJsonArray>();
@@ -313,6 +334,16 @@ void Backend::loadSources(std::function<void()> then) {
         if (generation != m_sourceGeneration || *failed) {
             if (then)
                 then();
+            return;
+        }
+        // Counts read across a write may be from before it: read them again
+        // once writes have settled, rather than undo what the user did.
+        if (epoch != m_writeEpoch || m_sending > 0 || m_bulk) {
+            const int session = m_sessionNumber;
+            whenWritesSettle([this, then, session] {
+                if (session == m_sessionNumber)
+                    loadSources(then);
+            });
             return;
         }
         const QJsonObject unreads = counters->value("unreads").toObject();
@@ -430,19 +461,19 @@ QVariantList Backend::categories() const {
     return m_categories;
 }
 
-QUrlQuery Backend::entryQuery() const {
+QUrlQuery Backend::entryQuery(const View &view) const {
     QUrlQuery query{{"order", "published_at"}, {"direction", "desc"}};
     // A search looks through everything, whichever source is selected.
-    if (!m_search.isEmpty()) {
-        query.addQueryItem("search", m_search);
+    if (!view.search.isEmpty()) {
+        query.addQueryItem("search", view.search);
         return query;
     }
-    switch (m_kind) {
+    switch (view.kind) {
     case Source::Unread: query.addQueryItem("status", "unread"); break;
     case Source::Starred: query.addQueryItem("starred", "true"); break;
     case Source::Today: query.addQueryItem("published_after", QString::number(todayStart())); break;
-    case Source::Category: query.addQueryItem("category_id", QString::number(m_kindId)); break;
-    case Source::Feed: query.addQueryItem("feed_id", QString::number(m_kindId)); break;
+    case Source::Category: query.addQueryItem("category_id", QString::number(view.id)); break;
+    case Source::Feed: query.addQueryItem("feed_id", QString::number(view.id)); break;
     }
     return query;
 }
@@ -453,49 +484,66 @@ void Backend::loadEntries(bool reset) {
     if (!reset && !canLoadMore())
         return;
     // A page asked for while marks are on their way would count them wrong.
-    if (!reset && m_sending > 0) {
+    if (!reset && (m_sending > 0 || m_bulk)) {
         m_moreWanted = true;
         return;
     }
+    const View view = reset && m_viewPending ? m_pending : shownView();
     const int generation = reset ? ++m_listGeneration : m_listGeneration;
-    QUrlQuery query = entryQuery();
+    const int epoch = m_writeEpoch;
+    const int departed = m_departed;
+    QUrlQuery query = entryQuery(view);
     query.addQueryItem("limit", QString::number(PageSize));
     query.addQueryItem("offset", QString::number(reset ? 0 : m_entries.rowCount() - m_departed));
     setLoading(true);
-    m_client.get("/entries", query, m_session, [this, generation, reset](const Miniflux::Reply &reply) {
+    m_client.get("/entries", query, m_session, [this, generation, reset, epoch, departed](const Miniflux::Reply &reply) {
         if (generation != m_listGeneration)
             return;
         setLoading(false);
         const QJsonObject object = reply.json.object();
-        if (!check(expect(reply, object.value("total").isDouble()), tr("Couldn't load the articles"))) {
+        const QJsonValue rows = object.value("entries");
+        const bool shaped = object.value("total").isDouble()
+                            && (rows.isArray() || (rows.isNull() && object.value("total").toInt() == 0));
+        if (!check(expect(reply, shaped), tr("Couldn't load the articles"))) {
             // The list asked for couldn't load: the one shown stays.
-            if (reset && m_viewPending) {
-                m_viewPending = false;
-                m_kind = m_shown.kind;
-                m_kindId = m_shown.id;
-                m_search = m_shown.search;
-                m_sourceIndex = std::max(0, m_sources.find(m_kind, m_kindId));
+            if (reset && std::exchange(m_viewPending, false))
                 emit listChanged();
-            }
             m_advanceWanted = false;
             return;
         }
+        // A write went out or came back while this was on its way, so the
+        // page may show the server from before it: ask again.
+        if (epoch != m_writeEpoch || departed != m_departed) {
+            loadEntries(reset);
+            return;
+        }
         QList<Entry> page;
-        for (const QJsonValue &value : object.value("entries").toArray()) {
+        for (const QJsonValue &value : rows.toArray()) {
             Entry entry = Entry::fromJson(value.toObject());
             // Paging by offset can repeat a row when the list moved.
             if (!reset && m_entries.find(entry.id) >= 0)
                 continue;
+            // What the user asked for wins over what the server had.
+            if (auto it = m_writes[Read].constFind(entry.id); it != m_writes[Read].cend())
+                entry.unread = it->wanted;
+            if (auto it = m_writes[Star].constFind(entry.id); it != m_writes[Star].cend())
+                entry.starred = it->wanted;
             entry.feedIcon = m_icons.value(entry.feedId);
             page.append(entry);
         }
         const bool newView = reset && m_viewPending;
+        if (newView) {
+            m_kind = m_pending.kind;
+            m_kindId = m_pending.id;
+            m_sourceIndex = m_pending.index;
+            m_search = m_pending.search;
+            m_viewPending = false;
+        }
         if (reset) {
             m_departed = 0;
             m_moreWanted = false;
             m_advanceWanted = false;
-            m_viewPending = false;
-            m_shown = {m_kind, m_kindId, m_sourceIndex, m_search};
+            ++m_shownGeneration;
         }
         m_total = object.value("total").toInt() + m_departed;
         if (reset) {
@@ -506,7 +554,12 @@ void Backend::loadEntries(bool reset) {
             m_entryIndex = m_entries.find(open);
             if (m_entryIndex < 0)
                 clearArticle();
+            emit listChanged();
             emit articleChanged();
+        } else if (page.isEmpty()) {
+            // Nothing new where more was expected (the list moved under the
+            // offset): stop here rather than ask for the same page again.
+            m_total = m_entries.rowCount();
         } else {
             m_entries.append(page);
         }
@@ -521,7 +574,7 @@ void Backend::selectSource(int row) {
     if (row < 0 || row >= m_sources.rowCount())
         return;
     const Source &source = m_sources.at(row);
-    if (source.kind == m_kind && source.id == m_kindId && m_search.isEmpty() && row == m_sourceIndex)
+    if (source.kind == m_kind && source.id == m_kindId && m_search.isEmpty() && row == m_sourceIndex && !m_viewPending)
         return;
     showList(source.kind, source.id, row, {});
 }
@@ -529,11 +582,9 @@ void Backend::selectSource(int row) {
 // The new list is named at once; its articles replace the old ones when
 // they arrive, and the old list comes back if they can't.
 void Backend::showList(Source::Kind kind, qint64 id, int index, const QString &search) {
-    m_kind = kind;
-    m_kindId = id;
-    m_sourceIndex = index;
-    m_search = search;
+    m_pending = {kind, id, index, search};
     m_viewPending = true;
+    m_advanceWanted = false;
     emit listChanged();
     loadEntries(true);
 }
@@ -544,13 +595,15 @@ void Backend::search(const QString &text) {
         clearSearch();
         return;
     }
-    showList(m_kind, m_kindId, m_sourceIndex, query);
+    const View base = m_viewPending ? m_pending : shownView();
+    showList(base.kind, base.id, base.index, query);
 }
 
 void Backend::clearSearch() {
-    if (m_search.isEmpty())
+    const View base = m_viewPending ? m_pending : shownView();
+    if (base.search.isEmpty())
         return;
-    showList(m_kind, m_kindId, m_sourceIndex, {});
+    showList(base.kind, base.id, base.index, {});
 }
 
 void Backend::loadMore() {
@@ -560,6 +613,8 @@ void Backend::loadMore() {
 void Backend::selectEntry(int row) {
     if (row < 0 || row >= m_entries.rowCount() || row == m_entryIndex)
         return;
+    // Space waiting on a page is for the article it left from.
+    m_advanceWanted = false;
     m_entryIndex = row;
     m_entryId = m_entries.at(row).id;
     showArticle();
@@ -609,8 +664,11 @@ void Backend::clearArticle() {
 }
 
 // Counts change the moment the user acts, so the sources pane never lags;
-// a failed action puts them back.
-void Backend::adjustCounts(const Entry &entry, int unreadDelta, int starredDelta) {
+// a failed action puts them back. Starred counts the starred articles still
+// unread, so it moves with both flags together.
+void Backend::adjustCounts(const Entry &entry, QPair<bool, bool> before, QPair<bool, bool> after) {
+    const int unreadDelta = int(after.first) - int(before.first);
+    const int starredDelta = int(after.first && after.second) - int(before.first && before.second);
     QList<Source> rows = m_sources.rows();
     const bool today = entry.published.toSecsSinceEpoch() >= todayStart();
     for (Source &source : rows) {
@@ -620,11 +678,30 @@ void Backend::adjustCounts(const Entry &entry, int unreadDelta, int starredDelta
             || (source.kind == Source::Today && today))
             delta = unreadDelta;
         else if (source.kind == Source::Starred)
-            // Starred counts the starred articles still unread.
-            delta = (entry.starred ? unreadDelta : 0) + (entry.unread ? starredDelta : 0);
+            delta = starredDelta;
         source.unread = std::max(0, source.unread + delta);
     }
     m_sources.setCounts(rows);
+}
+
+// Puts one flag of one entry on screen and in the counts. The counts follow
+// m_flags while the entry has writes in flight, since its row may have been
+// reloaded or be gone.
+void Backend::setFlag(Field field, const Entry &meta, bool value) {
+    const int row = m_entries.find(meta.id);
+    QPair<bool, bool> before = m_flags.contains(meta.id) ? m_flags.value(meta.id)
+                             : row >= 0 ? qMakePair(m_entries.at(row).unread, m_entries.at(row).starred)
+                                        : qMakePair(meta.unread, meta.starred);
+    QPair<bool, bool> after = before;
+    (field == Read ? after.first : after.second) = value;
+    if (row >= 0 && (field == Read ? m_entries.at(row).unread : m_entries.at(row).starred) != value) {
+        field == Read ? m_entries.setUnread(row, value) : m_entries.setStarred(row, value);
+        if (row == m_entryIndex)
+            emit articleChanged();
+    }
+    if (after != before)
+        adjustCounts(meta, before, after);
+    m_flags.insert(meta.id, after);
 }
 
 void Backend::change(int row, Field field, bool value) {
@@ -634,69 +711,75 @@ void Backend::change(int row, Field field, bool value) {
         const bool now = field == Read ? entry.unread : entry.starred;
         it = m_writes[field].insert(entry.id, {entry, now, now, false});
     }
-    show(field, it->entry, value);
     it->wanted = value;
-    (field == Read ? it->entry.unread : it->entry.starred) = value;
+    setFlag(field, entry, value);
     send(field, entry.id);
 }
 
-// Puts one entry's state on screen and in the counts. `shown` is the entry
-// as the counts have it, which its row may no longer be: a reloaded list
-// brings the server's state.
-void Backend::show(Field field, const Entry &shown, bool value) {
-    const int row = m_entries.find(shown.id);
-    if (row >= 0 && (field == Read ? m_entries.at(row).unread : m_entries.at(row).starred) != value) {
-        field == Read ? m_entries.setUnread(row, value) : m_entries.setStarred(row, value);
-        if (row == m_entryIndex)
-            emit articleChanged();
-    }
-    if ((field == Read ? shown.unread : shown.starred) != value)
-        adjustCounts(shown, field == Read ? (value ? 1 : -1) : 0, field == Star ? (value ? 1 : -1) : 0);
+void Backend::whenWritesSettle(std::function<void()> then) {
+    if (m_sending == 0 && !m_bulk)
+        then();
+    else
+        m_afterWrites.append(std::move(then));
+}
+
+void Backend::writesSettled() {
+    if (m_sending > 0 || m_bulk)
+        return;
+    if (std::exchange(m_moreWanted, false))
+        loadEntries(false);
+    const auto waiting = std::exchange(m_afterWrites, {});
+    for (const auto &then : waiting)
+        then();
 }
 
 void Backend::send(Field field, qint64 id) {
     auto it = m_writes[field].find(id);
-    if (it == m_writes[field].end() || it->sending)
+    // Mark All goes first; this one follows it.
+    if (it == m_writes[field].end() || it->sending || m_bulk)
         return;
     if (it->wanted == it->confirmed) {
         m_writes[field].erase(it);
-        if (m_sending == 0 && m_moreWanted) {
-            m_moreWanted = false;
-            loadEntries(false);
-        }
+        if (!m_writes[Read].contains(id) && !m_writes[Star].contains(id))
+            m_flags.remove(id);
+        writesSettled();
         return;
     }
     it->sending = true;
     ++m_sending;
+    ++m_writeEpoch;
     const bool value = it->wanted;
-    const int generation = m_listGeneration;
+    const int shown = m_shownGeneration;
     const QJsonObject body = field == Read ? QJsonObject{{"entry_ids", QJsonArray{id}}, {"status", value ? "unread" : "read"}}
                                            : QJsonObject{{"entry_ids", QJsonArray{id}}, {"starred", value}};
-    m_client.put("/entries", json(body), m_session, [this, field, id, value, generation, busy = hold()](const Miniflux::Reply &reply) {
+    m_client.put("/entries", json(body), m_session, [this, field, id, value, shown, busy = hold()](const Miniflux::Reply &reply) {
         --m_sending;
+        ++m_writeEpoch;
         auto it = m_writes[field].find(id);
-        if (it == m_writes[field].end())
+        if (it == m_writes[field].end()) {
+            writesSettled();
             return;
+        }
         it->sending = false;
         const QString action = field == Read ? (value ? tr("Couldn't mark as unread") : tr("Couldn't mark as read"))
                                              : (value ? tr("Couldn't star the article") : tr("Couldn't unstar the article"));
-        if (!check(reply, action)) {
-            // Back to what the server has, and the next page waits no more.
+        // Miniflux answers an update with 204 and nothing else.
+        if (!check(expect(reply, reply.status == 204), action)) {
+            // Back to what the server has.
             const Entry entry = it->entry;
             const bool confirmed = it->confirmed;
             m_writes[field].erase(it);
-            show(field, entry, confirmed);
-            if (m_sending == 0 && m_moreWanted) {
-                m_moreWanted = false;
-                loadEntries(false);
-            }
+            setFlag(field, entry, confirmed);
+            if (!m_writes[Read].contains(id) && !m_writes[Star].contains(id))
+                m_flags.remove(id);
+            writesSettled();
             return;
         }
         // An article read in Unread, or unstarred in Starred, has left the
-        // server's list, so the next page starts one sooner.
+        // server's list, so the next page of the rows shown starts sooner.
         const bool filtered = m_search.isEmpty()
                               && ((field == Read && m_kind == Source::Unread) || (field == Star && m_kind == Source::Starred));
-        if (filtered && generation == m_listGeneration && it->confirmed != value)
+        if (filtered && shown == m_shownGeneration && it->confirmed != value)
             m_departed += value ? -1 : 1;
         it->confirmed = value;
         send(field, id);
@@ -721,53 +804,88 @@ std::shared_ptr<void> Backend::hold() {
     });
 }
 
+// The window stays while writes finish, so a failure can still be seen; a
+// failure stops the quit, and asking again quits at once.
 void Backend::quitWhenIdle() {
-    if (m_held == 0) {
+    if (m_held == 0 || m_quitting) {
         QCoreApplication::quit();
         return;
     }
     m_quitting = true;
-    // A server that never answers doesn't keep the app open.
-    QTimer::singleShot(5000, this, [] { QCoreApplication::quit(); });
+    emit notice(tr("Saving your changes… Press Q again to quit now."), false);
+    // As long as a transfer may take, and no longer.
+    QTimer::singleShot(Miniflux::TransferTimeout + 1000, this, [this] {
+        if (m_quitting)
+            QCoreApplication::quit();
+    });
 }
 
 // Miniflux marks a feed, a category or everything read in one call; the
 // other lists (Starred, Today, a search) by the ids of their unread entries.
+// Single marks waiting go before it, and those made since go after it.
 void Backend::markAllRead(const QString &key) {
     if (key != listKey() || m_viewPending) {
         emit notice(tr("The list changed, so nothing was marked."), true);
         return;
     }
-    // Only the list that was confirmed shows the change; any other reloads.
-    const auto done = [this, key, busy = hold()](const Miniflux::Reply &reply) {
-        if (!check(reply, tr("Couldn't mark everything as read")))
+    whenWritesSettle([this, key] {
+        if (key != listKey() || m_viewPending) {
+            emit notice(tr("The list changed, so nothing was marked."), true);
             return;
-        if (key == listKey() && !m_viewPending) {
-            for (int row = 0; row < m_entries.rowCount(); ++row)
-                m_entries.setUnread(row, false);
-            emit articleChanged();
+        }
+        m_bulk = true;
+        ++m_writeEpoch;
+        // Only the list that was confirmed shows the change; any other reloads.
+        const auto done = [this, key, busy = hold()](const Miniflux::Reply &reply) {
+            m_bulk = false;
+            ++m_writeEpoch;
+            if (check(reply, tr("Couldn't mark everything as read"))) {
+                if (key == listKey() && !m_viewPending) {
+                    for (int row = 0; row < m_entries.rowCount(); ++row) {
+                        const qint64 id = m_entries.at(row).id;
+                        // A mark made since Mark All was asked for stays.
+                        if (auto it = m_writes[Read].find(id); it != m_writes[Read].end()) {
+                            it->confirmed = false;
+                            continue;
+                        }
+                        m_entries.setUnread(row, false);
+                    }
+                    // Everything unread has left Unread on the server.
+                    if (m_search.isEmpty() && m_kind == Source::Unread) {
+                        m_departed = m_entries.rowCount();
+                        m_total = m_entries.rowCount();
+                        emit loadingChanged();
+                    }
+                    emit articleChanged();
+                } else {
+                    loadEntries(true);
+                }
+                loadSources();
+            }
+            for (Field field : {Read, Star})
+                for (qint64 id : m_writes[field].keys())
+                    send(field, id);
+            writesSettled();
+        };
+        const auto updated = [done](const Miniflux::Reply &reply) { done(expect(reply, reply.status == 204)); };
+        if (m_search.isEmpty() && m_kind == Source::Feed) {
+            m_client.put(QStringLiteral("/feeds/%1/mark-all-as-read").arg(m_kindId), {}, m_session, updated);
+        } else if (m_search.isEmpty() && m_kind == Source::Category) {
+            m_client.put(QStringLiteral("/categories/%1/mark-all-as-read").arg(m_kindId), {}, m_session, updated);
+        } else if (m_search.isEmpty() && m_kind == Source::Unread && m_userId != 0) {
+            m_client.put(QStringLiteral("/users/%1/mark-all-as-read").arg(m_userId), {}, m_session, updated);
         } else {
-            loadEntries(true);
+            QUrlQuery query = entryQuery(shownView());
+            query.removeAllQueryItems("status");
+            query.addQueryItem("status", "unread");
+            // The ids endpoint names published_after "after".
+            if (query.hasQueryItem("published_after")) {
+                query.addQueryItem("after", query.queryItemValue("published_after"));
+                query.removeAllQueryItems("published_after");
+            }
+            markAllByIds(query, {}, done);
         }
-        loadSources();
-    };
-    if (m_search.isEmpty() && m_kind == Source::Feed) {
-        m_client.put(QStringLiteral("/feeds/%1/mark-all-as-read").arg(m_kindId), {}, m_session, done);
-    } else if (m_search.isEmpty() && m_kind == Source::Category) {
-        m_client.put(QStringLiteral("/categories/%1/mark-all-as-read").arg(m_kindId), {}, m_session, done);
-    } else if (m_search.isEmpty() && m_kind == Source::Unread && m_userId != 0) {
-        m_client.put(QStringLiteral("/users/%1/mark-all-as-read").arg(m_userId), {}, m_session, done);
-    } else {
-        QUrlQuery query = entryQuery();
-        query.removeAllQueryItems("status");
-        query.addQueryItem("status", "unread");
-        // The ids endpoint names published_after "after".
-        if (query.hasQueryItem("published_after")) {
-            query.addQueryItem("after", query.queryItemValue("published_after"));
-            query.removeAllQueryItems("published_after");
-        }
-        markAllByIds(query, {}, done);
-    }
+    });
 }
 
 // Every page of ids first, so marking doesn't move the pages still to come;
@@ -778,12 +896,16 @@ void Backend::markAllByIds(const QUrlQuery &filter, QJsonArray ids, const Minifl
     query.addQueryItem("offset", QString::number(ids.size()));
     m_client.get("/entries/ids", query, m_session, [this, filter, ids, done](const Miniflux::Reply &reply) mutable {
         const QJsonObject object = reply.json.object();
-        if (!check(expect(reply, object.contains("entry_ids")), tr("Couldn't mark everything as read")))
+        const QJsonValue page = object.value("entry_ids");
+        const bool shaped = object.value("total").isDouble()
+                            && (page.isArray() || (page.isNull() && object.value("total").toInt() == 0));
+        if (!shaped || !reply.ok()) {
+            done(expect(reply, shaped));
             return;
-        const QJsonArray page = object.value("entry_ids").toArray();
-        for (const QJsonValue &id : page)
+        }
+        for (const QJsonValue &id : page.toArray())
             ids.append(id);
-        if (!page.isEmpty() && ids.size() < object.value("total").toInt()) {
+        if (!page.toArray().isEmpty() && ids.size() < object.value("total").toInt()) {
             markAllByIds(filter, ids, done);
             return;
         }
@@ -793,7 +915,9 @@ void Backend::markAllByIds(const QUrlQuery &filter, QJsonArray ids, const Minifl
 
 void Backend::markBatch(const QJsonArray &ids, int from, const Miniflux::Callback &done) {
     if (from >= ids.size()) {
-        done({});
+        Miniflux::Reply finished;
+        finished.status = 204;
+        done(finished);
         return;
     }
     QJsonArray batch;
@@ -801,17 +925,19 @@ void Backend::markBatch(const QJsonArray &ids, int from, const Miniflux::Callbac
         batch.append(ids[i]);
     m_client.put("/entries", json({{"entry_ids", batch}, {"status", "read"}}), m_session,
                  [this, ids, from, done](const Miniflux::Reply &reply) {
-                     if (reply.ok()) {
+                     Miniflux::Reply result = expect(reply, reply.status == 204);
+                     if (result.ok()) {
                          markBatch(ids, from + IdsPage, done);
                          return;
                      }
-                     // Some were marked: show what the server has now.
+                     // Some were marked: one message says how many, and the
+                     // lists show what the server has now.
                      if (from > 0) {
-                         emit notice(tr("Only %1 of %2 articles were marked as read.").arg(from).arg(ids.size()), true);
+                         result.error = tr("Only %1 of %2 articles were marked as read.").arg(from).arg(ids.size());
                          loadSources();
                          loadEntries(true);
                      }
-                     done(reply);
+                     done(result);
                  });
 }
 
@@ -858,7 +984,7 @@ void Backend::refreshNext() {
     ++m_refreshRunning;
     m_client.put(QStringLiteral("/feeds/%1/refresh").arg(id), {}, m_session, [this, id](const Miniflux::Reply &reply) {
         --m_refreshRunning;
-        if (!check(reply, {})) {
+        if (!check(expect(reply, reply.status == 204), {})) {
             const int row = m_sources.find(Source::Feed, id);
             m_refreshFailures.append(row >= 0 ? m_sources.at(row).title : QString::number(id));
             // An unreachable server fails every feed the same way.
@@ -963,16 +1089,20 @@ int Backend::subscribe(const QStringList &urls, qint64 categoryId) {
     auto failures = std::make_shared<QStringList>();
     auto lastId = std::make_shared<qint64>(0);
     join->pending = urls.size();
-    join->done = [this, request, added, failures, lastId] {
+    const QString startedOn = listKey();
+    join->done = [this, request, added, failures, lastId, startedOn] {
+        // One outcome per subscription: its failures, if any, or success.
         emit subscribeFinished(request, failures->join('\n'), *added);
         if (added->isEmpty())
             return;
-        emit notice(tr("Subscribed."), false);
-        // Show the newest feed once it is listed.
+        if (failures->isEmpty())
+            emit notice(tr("Subscribed."), false);
+        // Show the newest feed once it is listed, unless another list has
+        // been chosen since.
         const qint64 id = *lastId;
-        loadSources([this, id] {
+        loadSources([this, id, startedOn] {
             const int row = m_sources.find(Source::Feed, id);
-            if (row >= 0)
+            if (row >= 0 && startedOn == listKey() && !m_viewPending)
                 selectSource(row);
         });
     };
@@ -981,13 +1111,14 @@ int Backend::subscribe(const QStringList &urls, qint64 categoryId) {
         if (categoryId > 0)
             body.insert("category_id", categoryId);
         m_client.post("/feeds", json(body), m_session, [this, url, join, added, failures, lastId, busy = hold()](const Miniflux::Reply &reply) {
-            check(reply, {});
-            if (reply.ok()) {
+            const Miniflux::Reply result = expect(reply, reply.json.object().value("feed_id").toInteger() > 0);
+            check(result, {});
+            if (result.ok()) {
                 added->append(url);
                 m_feedUrls.insert(url);
                 *lastId = reply.json.object().value("feed_id").toInteger();
             } else {
-                failures->append(tr("Couldn't subscribe to %1: %2").arg(url, reply.error));
+                failures->append(tr("Couldn't subscribe to %1: %2").arg(url, result.error));
             }
             join->finishOne();
         });
@@ -1003,7 +1134,7 @@ void Backend::unsubscribe(qint64 feedId) {
     }
     const Source source = m_sources.at(row);
     m_client.remove(QStringLiteral("/feeds/%1").arg(source.id), m_session, [this, source, busy = hold()](const Miniflux::Reply &reply) {
-        if (!check(reply, tr("Couldn't unsubscribe from %1").arg(source.title)))
+        if (!check(expect(reply, reply.status == 204), tr("Couldn't unsubscribe from %1").arg(source.title)))
             return;
         emit notice(tr("Unsubscribed from %1.").arg(source.title), false);
         loadSources();
@@ -1014,8 +1145,10 @@ void Backend::unsubscribe(qint64 feedId) {
 }
 
 void Backend::importOpml() {
-    if (m_picker)
-        m_picker->openOpml();
+    if (!m_picker)
+        return;
+    m_pickerSession = m_sessionNumber;
+    m_picker->openOpml();
 }
 
 void Backend::exportOpml() {
@@ -1023,12 +1156,13 @@ void Backend::exportOpml() {
         return;
     const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     const QString folder = QDir(documents).exists() ? documents : QDir::homePath();
+    m_pickerSession = m_sessionNumber;
     m_picker->saveOpml(QUrl::fromLocalFile(folder + "/subscriptions.opml"));
 }
 
 void Backend::writeExport(const QUrl &target) {
     m_client.get("/export", {}, m_session, [this, target, busy = hold()](const Miniflux::Reply &reply) {
-        if (!check(expect(reply, reply.body.contains("<opml")), tr("Couldn't export the subscriptions")))
+        if (!check(expect(reply, reply.body.trimmed().startsWith("<?xml") ? reply.body.contains("<opml") : reply.body.trimmed().startsWith("<opml")), tr("Couldn't export the subscriptions")))
             return;
         QSaveFile file(target.toLocalFile());
         file.setDirectWriteFallback(false);

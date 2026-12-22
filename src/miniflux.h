@@ -49,6 +49,9 @@ public:
         bool ok() const { return error.isEmpty(); }
     };
     using Callback = std::function<void(const Reply &)>;
+    // Long enough for a slow full-content fetch, short enough that a dead
+    // connection is reported rather than left spinning.
+    static constexpr int TransferTimeout = 30000;
 
     explicit Miniflux(QObject *parent = nullptr);
 
