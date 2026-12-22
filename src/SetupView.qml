@@ -57,6 +57,10 @@ Rectangle {
         TextField {
             id: address
             objectName: "serverField"
+            // Material cuts the outline's gap for the floating label on the
+            // field's alignment side, while an Arabic label aligns itself
+            // right; a set alignment (mirrored in Arabic) keeps them together.
+            horizontalAlignment: TextInput.AlignLeft
             Layout.fillWidth: true
             placeholderText: qsTr("Server address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
@@ -69,6 +73,10 @@ Rectangle {
         TextField {
             id: key
             objectName: "keyField"
+            // Material cuts the outline's gap for the floating label on the
+            // field's alignment side, while an Arabic label aligns itself
+            // right; a set alignment (mirrored in Arabic) keeps them together.
+            horizontalAlignment: TextInput.AlignLeft
             Layout.fillWidth: true
             placeholderText: qsTr("API key")
             echoMode: TextInput.Password

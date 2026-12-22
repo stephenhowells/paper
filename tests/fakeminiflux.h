@@ -288,8 +288,17 @@ private:
             *status = 201;
             *response = json(QJsonObject{{"feed_id", newId}});
         } else if (method == "POST" && path == "/v1/discover") {
+            // A site offers its feed and its comments, as Miniflux 2.3.6
+            // reports them; a page without feeds is a 404.
             const QString site = request.value("url").toString();
-            *response = site.contains("nothing") ? "[]" : json(QJsonArray{QJsonObject{{"url", site + "/feed"}}});
+            if (site.contains("nothing")) {
+                *status = 404;
+                *response = R"({"error_message":"resource not found"})";
+                return;
+            }
+            *response = json(QJsonArray{
+                QJsonObject{{"title", "Example Blog"}, {"url", site + "/feed"}, {"type", "rss"}},
+                QJsonObject{{"title", "Example Blog: comments"}, {"url", site + "/comments/feed"}, {"type", "atom"}}});
         } else if (method == "DELETE" && path.startsWith("/v1/feeds/")) {
             feeds.removeIf([id](const Feed &feed) { return feed.id == id; });
             entries.removeIf([id](const QJsonObject &entry) { return entry.value("feed_id").toInteger() == id; });

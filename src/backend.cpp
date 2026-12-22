@@ -259,8 +259,11 @@ void Backend::loadSources(std::function<void()> then) {
         for (const QJsonValue &value : *categories)
             sortedCategories.append(value.toObject());
         QList<QJsonObject> sortedFeeds;
-        for (const QJsonValue &value : *feeds)
+        m_feedUrls.clear();
+        for (const QJsonValue &value : *feeds) {
             sortedFeeds.append(value.toObject());
+            m_feedUrls.insert(sortedFeeds.last().value("feed_url").toString());
+        }
         const auto byTitle = [](const QJsonObject &a, const QJsonObject &b) {
             return QString::localeAwareCompare(a.value("title").toString(), b.value("title").toString()) < 0;
         };
@@ -706,50 +709,81 @@ void Backend::fetchFullContent() {
     });
 }
 
-void Backend::subscribe(const QString &url, qint64 categoryId) {
+void Backend::discover(const QString &url) {
     const QString address = url.trimmed();
+    const int generation = ++m_discoverGeneration;
     if (address.isEmpty()) {
-        emit subscribeFinished(tr("Type the address of a feed or a website."));
+        emit discoverFinished({}, tr("Type the address of a feed or a website."));
         return;
     }
-    const QString feedUrl = address.contains("://") ? address : "https://" + address;
-    auto create = [this, categoryId](const QString &feed, std::function<void(const Miniflux::Reply &)> failed) {
-        QJsonObject body{{"feed_url", feed}};
-        if (categoryId > 0)
-            body.insert("category_id", categoryId);
-        m_client.post("/feeds", json(body), this, [this, failed](const Miniflux::Reply &reply) {
-            check(reply, {});
-            if (!reply.ok()) {
-                failed(reply);
-                return;
-            }
-            const qint64 id = reply.json.object().value("feed_id").toInteger();
-            emit subscribeFinished({});
-            emit notice(tr("Subscribed."), false);
-            // Show the new feed once it is listed.
-            loadSources([this, id] {
-                const int row = m_sources.find(Source::Feed, id);
-                if (row >= 0)
-                    selectSource(row);
-            });
+    const QString target = address.contains("://") ? address : "https://" + address;
+    m_client.post("/discover", json({{"url", target}}), this, [this, generation, target](const Miniflux::Reply &reply) {
+        // A newer search, or the dialog closing, made this one moot.
+        if (generation != m_discoverGeneration)
+            return;
+        check(reply, {});
+        QVariantList feeds;
+        for (const QJsonValue &value : reply.json.array()) {
+            const QJsonObject feed = value.toObject();
+            const QString feedUrl = feed.value("url").toString();
+            if (feedUrl.isEmpty())
+                continue;
+            const QString title = feed.value("title").toString();
+            feeds.append(QVariantMap{{"url", feedUrl},
+                                     {"title", title.isEmpty() || title == feedUrl ? QUrl(feedUrl).host() : title},
+                                     {"type", feed.value("type").toString().toUpper()},
+                                     {"subscribed", m_feedUrls.contains(feedUrl)}});
+        }
+        // Miniflux answers 404 for a page with no feeds; anything else (a
+        // site it can't fetch, a refused key) it explains itself.
+        QString error;
+        if (feeds.isEmpty())
+            error = reply.ok() || reply.status == 404 ? tr("No feeds found at %1.").arg(QUrl(target).host())
+                                                      : reply.error;
+        emit discoverFinished(feeds, error);
+    });
+}
+
+void Backend::subscribe(const QStringList &urls, qint64 categoryId) {
+    if (urls.isEmpty()) {
+        emit subscribeFinished(tr("Choose a feed to subscribe to."), {});
+        return;
+    }
+    // Every feed is asked for at once; the answer comes when the last is in.
+    auto join = std::make_shared<Join>();
+    auto added = std::make_shared<QStringList>();
+    auto failures = std::make_shared<QStringList>();
+    auto lastId = std::make_shared<qint64>(0);
+    join->pending = urls.size();
+    join->done = [this, added, failures, lastId] {
+        emit subscribeFinished(failures->join('\n'), *added);
+        if (added->isEmpty())
+            return;
+        emit notice(tr("Subscribed."), false);
+        // Show the newest feed once it is listed.
+        const qint64 id = *lastId;
+        loadSources([this, id] {
+            const int row = m_sources.find(Source::Feed, id);
+            if (row >= 0)
+                selectSource(row);
         });
     };
-    // A website rather than a feed: ask Miniflux to find the feed on it.
-    create(feedUrl, [this, feedUrl, create](const Miniflux::Reply &first) {
-        if (first.unreachable || first.status == 401 || first.status == 409) {
-            emit subscribeFinished(first.error);
-            return;
-        }
-        m_client.post("/discover", json({{"url", feedUrl}}), this, [this, first, create](const Miniflux::Reply &reply) {
-            const QJsonArray found = reply.json.array();
-            if (!reply.ok() || found.isEmpty()) {
-                emit subscribeFinished(first.error);
-                return;
+    for (const QString &url : urls) {
+        QJsonObject body{{"feed_url", url}};
+        if (categoryId > 0)
+            body.insert("category_id", categoryId);
+        m_client.post("/feeds", json(body), this, [this, url, join, added, failures, lastId](const Miniflux::Reply &reply) {
+            check(reply, {});
+            if (reply.ok()) {
+                added->append(url);
+                m_feedUrls.insert(url);
+                *lastId = reply.json.object().value("feed_id").toInteger();
+            } else {
+                failures->append(tr("Couldn't subscribe to %1: %2").arg(url, reply.error));
             }
-            create(found.first().toObject().value("url").toString(),
-                   [this](const Miniflux::Reply &again) { emit subscribeFinished(again.error); });
+            join->finishOne();
         });
-    });
+    }
 }
 
 void Backend::unsubscribe(int row) {

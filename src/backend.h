@@ -96,7 +96,10 @@ public:
     Q_INVOKABLE void openOriginal();
     Q_INVOKABLE void copyLink();
     Q_INVOKABLE void fetchFullContent();
-    Q_INVOKABLE void subscribe(const QString &url, qint64 categoryId);
+    // Asks Miniflux which feeds an address offers: a feed itself, or the
+    // feeds a website links to. Answers with discoverFinished.
+    Q_INVOKABLE void discover(const QString &url);
+    Q_INVOKABLE void subscribe(const QStringList &urls, qint64 categoryId);
     Q_INVOKABLE void unsubscribe(int row);
     Q_INVOKABLE void importOpml();
     Q_INVOKABLE void exportOpml();
@@ -116,8 +119,11 @@ signals:
     void imageWidthChanged();
     // Something the user should know: an action done, or one that failed.
     void notice(const QString &text, bool error);
-    // Empty when the feed was added; otherwise why not.
-    void subscribeFinished(const QString &error);
+    // Each feed as {title, url, type, subscribed}; or why none were found.
+    void discoverFinished(const QVariantList &feeds, const QString &error);
+    // Empty when every feed was added; otherwise why some weren't. `added`
+    // lists the ones that were.
+    void subscribeFinished(const QString &error, const QStringList &added);
 
 private:
     struct Loaded {
@@ -189,5 +195,8 @@ private:
     QSet<QUrl> m_imageRequests;
     // Feed id to image://article/icon-<id>, and the feeds already asked for.
     QHash<qint64, QString> m_icons;
+    // Feed URLs already subscribed to, so discovery can say so.
+    QSet<QString> m_feedUrls;
+    int m_discoverGeneration = 0;
     QSet<qint64> m_iconRequests;
 };

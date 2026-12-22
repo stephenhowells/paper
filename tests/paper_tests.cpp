@@ -536,7 +536,46 @@ private slots:
         QCOMPARE(backend->entries()->rowCount(), 4);
     }
 
-    void subscribingFindsTheFeedAndUnsubscribingRemovesIt() {
+    void discoveryListsAWebsitesFeeds() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QSignalSpy found(backend.get(), &Backend::discoverFinished);
+
+        // A website: both its feeds, and an address without a scheme gets https.
+        backend->discover("blog.example");
+        QTRY_COMPARE(found.size(), 1);
+        QVariantList feeds = found[0][0].toList();
+        QCOMPARE(feeds.size(), 2);
+        QCOMPARE(feeds[0].toMap().value("url").toString(), QString("https://blog.example/feed"));
+        QCOMPARE(feeds[0].toMap().value("title").toString(), QString("Example Blog"));
+        QCOMPARE(feeds[1].toMap().value("type").toString(), QString("ATOM"));
+        QVERIFY(!feeds[0].toMap().value("subscribed").toBool());
+        QCOMPARE(found[0][1].toString(), QString());
+
+        // A feed already subscribed to says so.
+        backend->discover("https://margin.example");
+        QTRY_COMPARE(found.size(), 2);
+        QVERIFY(found[1][0].toList()[0].toMap().value("subscribed").toBool());
+        QVERIFY(!found[1][0].toList()[1].toMap().value("subscribed").toBool());
+
+        backend->discover("nothing.example");
+        QTRY_COMPARE(found.size(), 3);
+        QVERIFY(found[2][0].toList().isEmpty());
+        QCOMPARE(found[2][1].toString(), QString("No feeds found at nothing.example."));
+
+        // Only the newest search answers.
+        backend->discover("first.example");
+        backend->discover("second.example");
+        QTRY_COMPARE(found.size(), 4);
+        QTest::qWait(200);
+        QCOMPARE(found.size(), 4);
+        QVERIFY(found[3][0].toList()[0].toMap().value("url").toString().contains("second"));
+    }
+
+    void subscribingAddsTheChosenFeedsAndUnsubscribingRemovesThem() {
         FakeMiniflux server;
         server.seed();
         QTemporaryDir dir;
@@ -544,17 +583,20 @@ private slots:
         QVERIFY(backend);
         QSignalSpy finished(backend.get(), &Backend::subscribeFinished);
 
-        // A website: its feed is found through Miniflux's discovery.
-        backend->subscribe("blog.example", 2);
+        backend->subscribe({"https://blog.example/feed", "https://blog.example/comments/feed"}, 2);
         QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(finished[0][0].toString(), QString());
-        QCOMPARE(server.feeds.last().url, QString("https://blog.example/feed"));
+        QCOMPARE(finished[0][1].toStringList().size(), 2);
+        QCOMPARE(server.feeds.size(), 5);
         QCOMPARE(server.feeds.last().category, qint64(2));
         QTRY_COMPARE(backend->listTitle(), QString("New Feed"));
 
-        backend->subscribe("https://nothing.example", 1);
+        // What fails is named, and what worked still counts.
+        backend->subscribe({"https://ok.example/feed", "https://broken.example/x"}, 1);
         QTRY_COMPARE(finished.size(), 2);
-        QCOMPARE(finished[1][0].toString(), QString("parser: unable to detect feed format"));
+        QCOMPARE(finished[1][0].toString(),
+                 QString("Couldn't subscribe to https://broken.example/x: parser: unable to detect feed format"));
+        QCOMPARE(finished[1][1].toStringList(), QStringList{"https://ok.example/feed"});
 
         const int row = backend->sources()->find(Source::Feed, 10);
         backend->unsubscribe(row);
@@ -922,6 +964,50 @@ private slots:
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
         QGuiApplication::setLayoutDirection(Qt::LeftToRight);
         QLocale::setDefault(QLocale(QLocale::English));
+    }
+
+    // Reeder's way: type a site, see its feeds, tick a second one with the
+    // keyboard, and subscribe to both in the chosen category.
+    void windowPicksFeedsToSubscribe() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
+        QQuickWindow *window = w.window;
+
+        auto *dialog = window->findChild<QObject *>("subscribeDialog");
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        typeText(window, "blog.example");
+        QTest::keyClick(window, Qt::Key_Return);
+        auto *choices = item(window->contentItem(), "feedChoices");
+        QVERIFY(choices);
+        QTRY_COMPARE(choices->property("count").toInt(), 2);
+        QTRY_VERIFY(choices->hasActiveFocus());
+        // The first starts ticked; Down and Space tick the second.
+        QCOMPARE(dialog->property("chosenUrls").toStringList(), QStringList{"https://blog.example/feed"});
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(dialog->property("chosenUrls").toStringList().size(), 2);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(server.feeds.size(), 5);
+        QCOMPARE(server.feeds.last().category, qint64(1)); // Design, the first category
+
+        // A site with nothing to follow says so, and the dialog stays open.
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        typeText(window, "nothing.example");
+        QTest::keyClick(window, Qt::Key_Return);
+        auto *status = item(window->contentItem(), "subscribeStatus");
+        QTRY_COMPARE(status->property("text").toString(), QString("No feeds found at nothing.example."));
+        QVERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
     void windowAsksForTheServerFirst() {

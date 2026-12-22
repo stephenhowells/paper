@@ -12,6 +12,7 @@
         <file alias="LineIcon.qml">LineIcon.qml</file>
         <file alias="FeedIcon.qml">FeedIcon.qml</file>
         <file alias="PrimaryButton.qml">PrimaryButton.qml</file>
+        <file alias="RoundedCorners.qml">RoundedCorners.qml</file>
         <file alias="paper.svg">../share/paper.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

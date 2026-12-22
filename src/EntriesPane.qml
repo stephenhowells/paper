@@ -92,6 +92,10 @@ Item {
         TextField {
             id: field
             objectName: "searchField"
+            // Material cuts the outline's gap for the floating label on the
+            // field's alignment side, while an Arabic label aligns itself
+            // right; a set alignment (mirrored in Arabic) keeps them together.
+            horizontalAlignment: TextInput.AlignLeft
             Layout.fillWidth: true
             visible: pane.searching
             placeholderText: qsTr("Search all articles")
@@ -160,6 +164,7 @@ Item {
             height: texts.implicitHeight + row.pad * 2
 
             Rectangle {
+                id: rowBackground
                 anchors.fill: parent
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
@@ -264,24 +269,39 @@ Item {
                         color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, row.unread ? 0.58 : 0.4)
                     }
 
-                    Image {
-                        id: thumb
+                    Item {
+                        id: thumbBox
                         Layout.alignment: Qt.AlignTop
                         Layout.preferredWidth: row.hasThumb ? Math.round(pane.ui * 4.6) : 0
                         Layout.preferredHeight: row.hasThumb ? Math.round(pane.ui * 3.6) : 0
                         visible: row.hasThumb
-                        source: row.thumbnail
-                        sourceSize: Qt.size(Math.round(pane.ui * 9.2), Math.round(pane.ui * 7.2))
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        opacity: thumb.status === Image.Ready ? (row.unread ? 1 : 0.6) : 0
-                        Behavior on opacity { NumberAnimation { duration: 140 } }
-                        // A quiet square until the picture arrives.
+                        // Pictures are content, not chrome, so they keep soft
+                        // corners even when the theme's windows are square.
+                        readonly property int radius: Math.max(6, Math.min(10, theme.radius))
+
+                        // A quiet tile until the picture arrives.
                         Rectangle {
                             anchors.fill: parent
-                            z: -1
                             visible: thumb.status !== Image.Ready
+                            radius: thumbBox.radius
                             color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05)
+                        }
+                        Image {
+                            id: thumb
+                            anchors.fill: parent
+                            source: row.thumbnail
+                            sourceSize: Qt.size(Math.round(pane.ui * 9.2), Math.round(pane.ui * 7.2))
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            opacity: thumb.status === Image.Ready ? (row.unread ? 1 : 0.6) : 0
+                            Behavior on opacity { NumberAnimation { duration: 140 } }
+                        }
+                        RoundedCorners {
+                            anchors.fill: parent
+                            visible: thumb.status === Image.Ready
+                            radius: thumbBox.radius
+                            // What the row shows behind the picture.
+                            color: Qt.tint(theme.background, rowBackground.color)
                         }
                     }
                 }

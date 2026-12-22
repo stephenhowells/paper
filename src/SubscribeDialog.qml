@@ -3,14 +3,23 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Subscribe to a feed, or a website whose feed Miniflux finds, in a category.
+// Subscribe the way Reeder does: type a feed or any page of a website, see
+// the feeds Miniflux finds there, tick the ones to follow, and pick their
+// category. Enter finds, then subscribes; Space ticks the highlighted feed.
 Dialog {
     id: dialog
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property color fg: theme.foreground
     property bool busy: false
     property string error
+    // What Miniflux found: [{title, url, type, subscribed}].
+    property var feeds: []
+    // The ticked feeds, by URL.
+    property var chosen: ({})
+    readonly property var chosenUrls: dialog.feeds.filter(f => dialog.chosen[f.url] && !f.subscribed).map(f => f.url)
+    readonly property bool picking: dialog.feeds.length > 0
 
     anchors.centerIn: Overlay.overlay
     // A dim over the window rather than Material's grey wash.
@@ -26,32 +35,74 @@ Dialog {
         radius: theme.radius
     }
 
-    function submit() {
-        if (dialog.busy)
+    function find() {
+        if (dialog.busy || address.text.trim() === "")
             return
         dialog.busy = true
         dialog.error = ""
-        backend.subscribe(address.text, category.currentValue ?? 0)
+        dialog.feeds = []
+        backend.discover(address.text)
+    }
+
+    function toggle(index) {
+        const feed = dialog.feeds[index]
+        if (!feed || feed.subscribed)
+            return
+        const chosen = Object.assign({}, dialog.chosen)
+        chosen[feed.url] = !chosen[feed.url]
+        dialog.chosen = chosen
+    }
+
+    function submit() {
+        if (dialog.busy || dialog.chosenUrls.length === 0)
+            return
+        dialog.busy = true
+        dialog.error = ""
+        backend.subscribe(dialog.chosenUrls, category.currentValue ?? 0)
     }
 
     onOpened: {
         address.text = ""
         dialog.error = ""
         dialog.busy = false
+        dialog.feeds = []
+        dialog.chosen = ({})
         address.forceActiveFocus()
     }
 
     Connections {
         target: backend
-        function onSubscribeFinished(error) {
+        function onDiscoverFinished(feeds, error) {
+            if (!dialog.visible)
+                return
             dialog.busy = false
             dialog.error = error
-            if (error === "")
+            // The first feed not yet followed starts ticked, as in Reeder.
+            const first = feeds.findIndex(f => !f.subscribed)
+            const chosen = {}
+            if (first >= 0)
+                chosen[feeds[first].url] = true
+            dialog.chosen = chosen
+            dialog.feeds = feeds
+            if (feeds.length > 0) {
+                choices.currentIndex = Math.max(0, first)
+                choices.forceActiveFocus()
+            }
+        }
+        function onSubscribeFinished(error, added) {
+            if (!dialog.visible)
+                return
+            dialog.busy = false
+            dialog.error = error
+            if (error === "") {
                 dialog.close()
+                return
+            }
+            // Feeds that did get added show as followed now.
+            dialog.feeds = dialog.feeds.map(f => added.indexOf(f.url) >= 0 ? Object.assign({}, f, { subscribed: true }) : f)
         }
     }
 
-    // A layout computes its own implicitWidth, so the width goes on a child.
     ColumnLayout {
         spacing: Math.round(dialog.ui * 0.7)
         LayoutMirroring.enabled: dialog.rightToLeft
@@ -60,32 +111,172 @@ Dialog {
         TextField {
             id: address
             objectName: "subscribeField"
+            // Material cuts the outline's gap for the floating label on the
+            // field's alignment side, while an Arabic label aligns itself
+            // right; a set alignment (mirrored in Arabic) keeps them together.
+            horizontalAlignment: TextInput.AlignLeft
+            // A layout computes its own implicitWidth, so the width goes on a child.
             Layout.fillWidth: true
-            Layout.preferredWidth: Math.round(dialog.ui * 26)
+            Layout.preferredWidth: Math.round(dialog.ui * 28)
             placeholderText: qsTr("Feed or website address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
             enabled: !dialog.busy
             Material.roundedScale: theme.radius
-            onAccepted: dialog.submit()
-        }
-
-        ComboBox {
-            id: category
-            objectName: "categoryBox"
-            Layout.fillWidth: true
-            model: backend.categories
-            textRole: "title"
-            valueRole: "id"
-            enabled: !dialog.busy
-            Material.roundedScale: theme.radius
+            onAccepted: dialog.find()
+            // A changed address needs a new search.
+            onTextEdited: if (dialog.picking) { dialog.feeds = []; dialog.error = "" }
+            Keys.onDownPressed: if (dialog.picking) choices.forceActiveFocus()
         }
 
         Label {
             Layout.fillWidth: true
-            visible: text !== ""
-            text: dialog.busy ? qsTr("Looking for the feed…") : dialog.error
+            visible: !dialog.picking && !dialog.busy && dialog.error === ""
+            text: qsTr("Paste a feed, or any page of a website, and Paper finds its feeds.")
             wrapMode: Text.Wrap
-            color: dialog.busy ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.6) : theme.colors.red
+            font.pixelSize: Math.round(dialog.ui * 0.86)
+            color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.5)
+        }
+
+        // The feeds found, each with a tick.
+        ListView {
+            id: choices
+            objectName: "feedChoices"
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(contentHeight, Math.round(dialog.ui * 15))
+            visible: dialog.picking
+            clip: true
+            model: dialog.feeds
+            boundsBehavior: Flickable.StopAtBounds
+            keyNavigationEnabled: true
+            highlightMoveDuration: 0
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            Keys.onSpacePressed: dialog.toggle(choices.currentIndex)
+            Keys.onReturnPressed: dialog.submit()
+            Keys.onEnterPressed: dialog.submit()
+            Keys.onUpPressed: (event) => {
+                if (choices.currentIndex === 0)
+                    address.forceActiveFocus()
+                else
+                    choices.decrementCurrentIndex()
+            }
+
+            delegate: Item {
+                id: choice
+                required property int index
+                required property var modelData
+                readonly property bool ticked: !!dialog.chosen[modelData.url] || modelData.subscribed
+                readonly property bool current: choices.activeFocus && ListView.isCurrentItem
+
+                width: ListView.view.width
+                height: Math.round(texts.implicitHeight + dialog.ui * 1.1)
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: Math.min(6, theme.radius)
+                    color: choice.current ? theme.colors.selection
+                         : hover.hovered && !choice.modelData.subscribed ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.05)
+                         : "transparent"
+                }
+
+                // A round tick in the accent, or an empty ring.
+                Rectangle {
+                    id: tick
+                    anchors.left: parent.left
+                    anchors.leftMargin: Math.round(dialog.ui * 0.6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.round(dialog.ui * 1.35)
+                    height: width
+                    radius: width / 2
+                    color: choice.ticked ? (choice.modelData.subscribed ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.25) : theme.accent)
+                                         : "transparent"
+                    border.width: choice.ticked ? 0 : 1.5
+                    border.color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.35)
+                    LineIcon {
+                        anchors.centerIn: parent
+                        visible: choice.ticked
+                        width: Math.round(parent.width * 0.8)
+                        height: width
+                        name: "check"
+                        color: choice.modelData.subscribed ? theme.background : theme.accentForeground
+                    }
+                }
+
+                ColumnLayout {
+                    id: texts
+                    anchors.left: tick.right
+                    anchors.right: kind.left
+                    anchors.leftMargin: Math.round(dialog.ui * 0.8)
+                    anchors.rightMargin: Math.round(dialog.ui * 0.6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
+                        text: choice.modelData.title
+                        elide: Text.ElideRight
+                        font.weight: Font.DemiBold
+                        color: choice.modelData.subscribed ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.5) : dialog.fg
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
+                        text: choice.modelData.url.replace(/^https?:\/\//, "")
+                        elide: Text.ElideMiddle
+                        font.pixelSize: Math.round(dialog.ui * 0.82)
+                        color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.5)
+                    }
+                }
+
+                Label {
+                    id: kind
+                    anchors.right: parent.right
+                    anchors.rightMargin: Math.round(dialog.ui * 0.6)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: choice.modelData.subscribed ? qsTr("Following") : choice.modelData.type
+                    font.pixelSize: Math.round(dialog.ui * 0.75)
+                    font.letterSpacing: 0.6
+                    color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.45)
+                }
+
+                HoverHandler { id: hover }
+                TapHandler {
+                    onTapped: {
+                        choices.currentIndex = choice.index
+                        dialog.toggle(choice.index)
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: dialog.picking
+            spacing: Math.round(dialog.ui * 0.8)
+            Label {
+                text: qsTr("Category")
+                color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.6)
+            }
+            ComboBox {
+                id: category
+                objectName: "categoryBox"
+                Layout.fillWidth: true
+                model: backend.categories
+                textRole: "title"
+                valueRole: "id"
+                enabled: !dialog.busy
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+            }
+        }
+
+        Label {
+            objectName: "subscribeStatus"
+            Layout.fillWidth: true
+            Layout.preferredWidth: Math.round(dialog.ui * 28)
+            visible: text !== ""
+            text: dialog.busy ? (dialog.picking ? qsTr("Subscribing…") : qsTr("Looking for feeds…")) : dialog.error
+            wrapMode: Text.Wrap
+            color: dialog.busy ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.6) : theme.colors.red
         }
 
         RowLayout {
@@ -96,15 +287,16 @@ Dialog {
             Button {
                 text: qsTr("Cancel")
                 flat: true
+                focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
                 onClicked: dialog.close()
             }
             PrimaryButton {
-                id: subscribeButton
                 objectName: "subscribeButton"
-                text: qsTr("Subscribe")
-                enabled: !dialog.busy && address.text.trim() !== ""
-                onClicked: dialog.submit()
+                focusPolicy: Qt.NoFocus
+                text: dialog.picking ? qsTr("Subscribe") : qsTr("Find Feeds")
+                enabled: !dialog.busy && (dialog.picking ? dialog.chosenUrls.length > 0 : address.text.trim() !== "")
+                onClicked: dialog.picking ? dialog.submit() : dialog.find()
             }
         }
     }
