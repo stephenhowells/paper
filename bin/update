@@ -20,11 +20,15 @@ main() {
     echo "==> Pulling the latest Paper"
     git pull --ff-only
 
-    # The copy installed by hand into ~/.local before Paper was a package
-    # shows up in the launcher as a second, older Paper.
+    # A copy installed by hand into ~/.local (cmake --install) shows up in the
+    # launcher as a second, older Paper, and one named paper-reader is
+    # started in place of the package's: both come first on the PATH and in
+    # the launcher.
     local old
     for old in ~/.local/bin/paper ~/.local/share/applications/paper.desktop \
-               ~/.local/share/icons/hicolor/scalable/apps/paper.svg; do
+               ~/.local/share/icons/hicolor/scalable/apps/paper.svg \
+               ~/.local/bin/paper-reader ~/.local/share/applications/paper-reader.desktop \
+               ~/.local/share/icons/hicolor/scalable/apps/paper-reader.svg; do
         if [[ -e $old ]]; then
             echo "==> Removing the old copy: $old"
             rm -f "$old"
