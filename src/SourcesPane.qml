@@ -75,7 +75,11 @@ Rectangle {
                 anchors.fill: parent
                 anchors.topMargin: row.gap
                 radius: theme.corner
-                color: row.current ? row.surface : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05) : "transparent"
+                // Clear is a clear copy of the selection's colour: "transparent" is
+                // clear black, and a fade from it to a light grey passes through a dark one.
+                color: row.current ? row.surface
+                     : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05)
+                     : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0)
                 Behavior on color { ColorAnimation { duration: 90 } }
             }
 

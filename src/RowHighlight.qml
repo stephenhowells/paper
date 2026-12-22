@@ -14,7 +14,10 @@ Rectangle {
     property bool active: true
     implicitHeight: Math.round(theme.textSize * 1.17 * 2.4)
     radius: theme.corner
-    color: active && (on || pointer.hovered) ? theme.colors.selection : "transparent"
+    // Fades in from a clear copy of its own colour: "transparent" is clear
+    // black, and the way from it to a light grey passes through a dark one.
+    readonly property color lit: theme.colors.selection
+    color: Qt.rgba(lit.r, lit.g, lit.b, active && (on || pointer.hovered) ? 1 : 0)
     Behavior on color { ColorAnimation { duration: 70 } }
 
     HoverHandler { id: pointer }
