@@ -2,7 +2,7 @@
 #   cd packaging && makepkg -si
 # Uncommitted changes are left out, so a package always matches a commit.
 
-pkgname=paper
+pkgname=paper-reader
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='A calm, keyboard-first reader for Miniflux'

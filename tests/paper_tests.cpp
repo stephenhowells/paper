@@ -307,7 +307,7 @@ private slots:
     void setupChecksTheKeyAndKeepsItPrivate() {
         FakeMiniflux server;
         QTemporaryDir dir;
-        const QString config = dir.filePath("paper/config.json");
+        const QString config = dir.filePath("paper-reader/config.json");
         Backend backend(config);
         QVERIFY(!backend.configured());
 
@@ -336,7 +336,7 @@ private slots:
         QVERIFY(backend.setupError().isEmpty());
         // Owner bits only: nothing for the group or anyone else.
         QCOMPARE(QFileInfo(config).permissions() & 0x0fff, QFile::ReadUser | QFile::WriteUser);
-        QCOMPARE(QFileInfo(dir.filePath("paper")).permissions() & 0x0fff,
+        QCOMPARE(QFileInfo(dir.filePath("paper-reader")).permissions() & 0x0fff,
                  QFile::ReadUser | QFile::WriteUser | QFile::ExeUser);
         QFile file(config);
         QVERIFY(file.open(QIODevice::ReadOnly));

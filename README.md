@@ -10,7 +10,7 @@ Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on 
 2. Start Paper, enter your server's address (`rss.example.org`, with or without `https://` or `/v1`) and paste the key.
 3. Paper checks both against the server before saving anything. A wrong address or key is reported in the window.
 
-The address and key are saved in `~/.config/paper/config.json`, which only you can read (the file is `0600` and its folder `0700`). To use another server, open the menu (`O`) and choose **Change Server…**.
+The address and key are saved in `~/.config/paper-reader/config.json`, which only you can read (the file is `0600` and its folder `0700`). To use another server, open the menu (`O`) and choose **Change Server…**.
 
 ## Keyboard
 
@@ -59,13 +59,15 @@ bin/test                                  # builds, then runs the tests offscree
 cmake --install build --prefix ~/.local   # puts Paper in the app launcher
 ```
 
+The command, package and Wayland app id are `paper-reader`, because Arch's `libpaper` already owns the name `paper`.
+
 To install it as a package instead, so pacman can update and remove it:
 
 ```bash
 cd packaging && makepkg -si
 ```
 
-The package is built from the last commit, so commit before building. It runs the tests, and its version is the one in `CMakeLists.txt`, plus the commit count and hash unless the commit is tagged `v<version>`. The finished `paper-*.pkg.tar.zst` installs on any Arch machine with `sudo pacman -U <file or URL>`.
+The package is built from the last commit, so commit before building. It runs the tests, and its version is the one in `CMakeLists.txt`, plus the commit count and hash unless the commit is tagged `v<version>`. The finished `paper-reader-*.pkg.tar.zst` installs on any Arch machine with `sudo pacman -U <file or URL>`.
 
 `bin/test` runs against an in-process fake Miniflux, so it needs no network. To check Paper against a real server, `build/paper_live_tests` reads `MINIFLUX_URL` and `MINIFLUX_API_KEY` and only reads (feeds, entries, one entry). With `PAPER_LIVE_WRITES=1` it also marks, stars and refreshes, so point that only at a throwaway server.
 

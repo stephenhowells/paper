@@ -104,7 +104,7 @@ ArticleImages *Backend::takeImageProvider() {
 }
 
 QString Backend::defaultConfigFile() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/paper/config.json";
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/paper-reader/config.json";
 }
 
 // The key is a password: the directory and the file are the user's alone. An

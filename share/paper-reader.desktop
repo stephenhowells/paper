@@ -2,11 +2,11 @@
 Type=Application
 Name=Paper
 Comment=Read your Miniflux feeds
-Exec=paper %f
-Icon=paper
+Exec=paper-reader %f
+Icon=paper-reader
 Terminal=false
 Categories=Utility;
-StartupWMClass=paper
+StartupWMClass=paper-reader
 Name[da]=Paper
 Comment[da]=Læs dine Miniflux-feeds
 Name[ar]=Paper

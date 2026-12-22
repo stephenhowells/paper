@@ -18,7 +18,7 @@
         <file alias="fonts/InstrumentSans-Italic.ttf">fonts/InstrumentSans-Italic.ttf</file>
         <file alias="fonts/Literata.ttf">fonts/Literata.ttf</file>
         <file alias="fonts/Literata-Italic.ttf">fonts/Literata-Italic.ttf</file>
-        <file alias="paper.svg">../share/paper.svg</file>
+        <file alias="paper-reader.svg">../share/paper-reader.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
         <file alias="i18n/ar.json">i18n/ar.json</file>

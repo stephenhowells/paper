@@ -22,9 +22,9 @@ target_link_libraries(paper_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
 target_compile_options(paper_core PUBLIC -Wall -Wextra)
 
-add_executable(paper src/main.cpp src/resources.qrc)
-target_link_libraries(paper PRIVATE paper_core)
-target_compile_definitions(paper PRIVATE PAPER_VERSION="${PROJECT_VERSION}")
+add_executable(paper-reader src/main.cpp src/resources.qrc)
+target_link_libraries(paper-reader PRIVATE paper_core)
+target_compile_definitions(paper-reader PRIVATE PAPER_VERSION="${PROJECT_VERSION}")
 
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
@@ -41,9 +41,9 @@ target_link_libraries(paper_live_tests PRIVATE paper_core Qt6::Test)
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
-install(TARGETS paper RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES share/paper.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES share/paper.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/paper)
+install(TARGETS paper-reader RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES share/paper-reader.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES share/paper-reader.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/paper-reader)
 # The fonts are compiled into the binary; their licences go with it.
-install(FILES src/fonts/Literata-OFL.txt src/fonts/InstrumentSans-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/paper)
+install(FILES src/fonts/Literata-OFL.txt src/fonts/InstrumentSans-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/paper-reader)

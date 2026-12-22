@@ -17,14 +17,14 @@
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
-    app.setApplicationName("paper");
+    app.setApplicationName("paper-reader");
     app.setApplicationVersion(PAPER_VERSION);
 
-    // Matches the window to paper.desktop, so the compositor (Wayland app_id)
+    // Matches the window to paper-reader.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
-    app.setDesktopFileName("paper");
-    app.setWindowIcon(QIcon::fromTheme("paper", QIcon(":/paper.svg")));
+    app.setDesktopFileName("paper-reader");
+    app.setWindowIcon(QIcon::fromTheme("paper-reader", QIcon(":/paper-reader.svg")));
 
     QQuickStyle::setStyle("Material");
 
