@@ -48,6 +48,13 @@ ApplicationWindow {
                                    || subscribeDialog.visible || confirm.visible || help.visible
                                    || optionsMenu.visible || feedMenu.visible
 
+    // Marks, stars and exports on their way finish before Paper quits.
+    onClosing: (close) => {
+        close.accepted = false
+        win.hide()
+        backend.quitWhenIdle()
+    }
+
     // Relative times ("5 min") move on when the window comes forward.
     onActiveChanged: if (win.active) entries.now = new Date()
     onPanesChanged: win.focusPane = Math.max(win.focusPane, 3 - win.panes)
@@ -108,7 +115,7 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "?"; enabled: !win.typing || help.visible; onActivated: help.visible ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: win.close() }
     Shortcut { sequence: "J"; enabled: !win.typing; onActivated: win.step(1) }
     Shortcut { sequence: "K"; enabled: !win.typing; onActivated: win.step(-1) }
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.step(1) }
@@ -152,6 +159,11 @@ ApplicationWindow {
     Connections {
         target: backend
         function onNotice(text, error) { toast.show(text, error) }
+        // A subscription the dialog no longer waits on still reports failure.
+        function onSubscribeFinished(request, error, added) {
+            if (error !== "" && (!subscribeDialog.visible || request !== subscribeDialog.request))
+                toast.show(error, true)
+        }
         function onConfiguredChanged() { win.changingServer = false }
     }
 

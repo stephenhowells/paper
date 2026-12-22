@@ -18,6 +18,8 @@ Dialog {
     property var feeds: []
     // The ticked feeds, by URL.
     property var chosen: ({})
+    // The request this dialog waits on; other answers are someone else's.
+    property int request: -1
     readonly property var chosenUrls: dialog.feeds.filter(f => dialog.chosen[f.url] && !f.subscribed).map(f => f.url)
     readonly property bool picking: dialog.feeds.length > 0
 
@@ -41,12 +43,12 @@ Dialog {
         dialog.busy = true
         dialog.error = ""
         dialog.feeds = []
-        backend.discover(address.text)
+        dialog.request = backend.discover(address.text)
     }
 
     function toggle(index) {
         const feed = dialog.feeds[index]
-        if (!feed || feed.subscribed)
+        if (!feed || feed.subscribed || dialog.busy)
             return
         const chosen = Object.assign({}, dialog.chosen)
         chosen[feed.url] = !chosen[feed.url]
@@ -58,7 +60,7 @@ Dialog {
             return
         dialog.busy = true
         dialog.error = ""
-        backend.subscribe(dialog.chosenUrls, category.currentValue ?? 0)
+        dialog.request = backend.subscribe(dialog.chosenUrls, category.currentValue ?? 0)
     }
 
     onOpened: {
@@ -67,13 +69,19 @@ Dialog {
         dialog.busy = false
         dialog.feeds = []
         dialog.chosen = ({})
+        dialog.request = -1
         address.forceActiveFocus()
+    }
+    // A search still on its way is for a dialog that has gone.
+    onClosed: {
+        backend.cancelDiscover()
+        dialog.request = -1
     }
 
     Connections {
         target: backend
-        function onDiscoverFinished(feeds, error) {
-            if (!dialog.visible)
+        function onDiscoverFinished(request, feeds, error) {
+            if (!dialog.visible || request !== dialog.request)
                 return
             dialog.busy = false
             dialog.error = error
@@ -89,8 +97,8 @@ Dialog {
                 choices.forceActiveFocus()
             }
         }
-        function onSubscribeFinished(error, added) {
-            if (!dialog.visible)
+        function onSubscribeFinished(request, error, added) {
+            if (!dialog.visible || request !== dialog.request)
                 return
             dialog.busy = false
             dialog.error = error
@@ -267,7 +275,6 @@ Dialog {
                 textRole: "title"
                 valueRole: "id"
                 enabled: !dialog.busy
-                focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
             }
         }

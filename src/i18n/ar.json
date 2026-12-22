@@ -105,6 +105,7 @@
   "Nothing matches “%1”.": "لا شيء يطابق «%1».",
   "now": "الآن",
   "Offline": "غير متصل",
+  "Only %1 of %2 articles were marked as read.": "عُلِّمت %1 فقط من أصل %2 مقالة كمقروءة.",
   "Open the original": "فتح الأصل",
   "OPML files": "ملفات OPML",
   "Page down, then the next unread": "صفحة للأسفل، ثم غير المقروء التالي",

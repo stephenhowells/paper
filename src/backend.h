@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QJsonArray>
 #include <QObject>
 #include <QPointer>
 #include <QSet>
@@ -107,9 +108,17 @@ public:
     Q_INVOKABLE void fetchFullContent();
     // Asks Miniflux which feeds an address offers: a feed itself, or the
     // feeds a website links to. Answers with discoverFinished.
-    Q_INVOKABLE void discover(const QString &url);
-    Q_INVOKABLE void subscribe(const QStringList &urls, qint64 categoryId);
+    // Both return the request's number, which their answers carry, so a
+    // dialog hears only the answers to what it asked.
+    Q_INVOKABLE int discover(const QString &url);
+    Q_INVOKABLE void cancelDiscover() { ++m_discoverGeneration; }
+    Q_INVOKABLE int subscribe(const QStringList &urls, qint64 categoryId);
     Q_INVOKABLE void unsubscribe(qint64 feedId);
+    // Quits once writes and exports in flight have finished, or after a
+    // few seconds; reads still loading are dropped.
+    Q_INVOKABLE void quitWhenIdle();
+    // Names the smart lists and redraws the article in the new language.
+    void retranslate();
     Q_INVOKABLE void importOpml();
     Q_INVOKABLE void exportOpml();
 
@@ -129,10 +138,10 @@ signals:
     // Something the user should know: an action done, or one that failed.
     void notice(const QString &text, bool error);
     // Each feed as {title, url, type, subscribed}; or why none were found.
-    void discoverFinished(const QVariantList &feeds, const QString &error);
+    void discoverFinished(int request, const QVariantList &feeds, const QString &error);
     // Empty when every feed was added; otherwise why some weren't. `added`
     // lists the ones that were.
-    void subscribeFinished(const QString &error, const QStringList &added);
+    void subscribeFinished(int request, const QString &error, const QStringList &added);
 
 private:
     struct Loaded {
@@ -150,11 +159,27 @@ private:
 
     void loadSources(std::function<void()> then = {});
     void loadEntries(bool reset);
+    void markAllByIds(const QUrlQuery &filter, QJsonArray ids, const Miniflux::Callback &done);
+    void markBatch(const QJsonArray &ids, int from, const Miniflux::Callback &done);
+    void showList(Source::Kind kind, qint64 id, int index, const QString &search);
     QUrlQuery entryQuery() const;
     const Source *currentSource() const;
     qint64 todayStart() const;
 
-    void setUnread(int row, bool unread);
+    // Unread and starred are each written one request at a time per entry;
+    // the latest wish wins, and a failure puts back what the server has.
+    enum Field { Read, Star };
+    struct Write {
+        Entry entry;
+        bool confirmed = false;
+        bool wanted = false;
+        bool sending = false;
+    };
+    void change(int row, Field field, bool value);
+    void send(Field field, qint64 id);
+    void show(Field field, const Entry &shown, bool value);
+    // Holds quitting until a write or export in flight has finished.
+    std::shared_ptr<void> hold();
     void adjustCounts(const Entry &entry, int unreadDelta, int starredDelta);
     void showArticle();
     void renderArticle();
@@ -191,7 +216,26 @@ private:
     QString m_search;
 
     EntryModel m_entries;
+    // The list's length in rows: the server's total, plus the rows that
+    // have left its filter since (read in Unread, unstarred in Starred).
     int m_total = 0;
+    int m_departed = 0;
+    QHash<qint64, Write> m_writes[2];
+    int m_sending = 0;
+    bool m_moreWanted = false;
+    bool m_advanceWanted = false;
+    int m_held = 0;
+    bool m_quitting = false;
+    // The list last loaded: a new one shows once its articles arrive, and
+    // if they can't, this one comes back.
+    struct View {
+        Source::Kind kind = Source::Unread;
+        qint64 id = 0;
+        int index = 0;
+        QString search;
+    };
+    View m_shown;
+    bool m_viewPending = false;
     bool m_loading = false;
     // Bumped by every new list, so a page that arrives late is dropped.
     int m_listGeneration = 0;
@@ -215,5 +259,6 @@ private:
     // Feed URLs already subscribed to, so discovery can say so.
     QSet<QString> m_feedUrls;
     int m_discoverGeneration = 0;
+    int m_subscribeRequest = 0;
     QSet<qint64> m_iconRequests;
 };

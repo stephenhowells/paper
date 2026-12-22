@@ -81,7 +81,7 @@ private slots:
         QTemporaryDir dir;
         auto backend = connected(dir);
         QVERIFY(backend);
-        backend->selectSource(backend->sources()->find(Source::Today, 0));
+        backend->selectSource(backend->sources()->find(Source::Unread, 0));
         QTRY_VERIFY(!backend->loading());
         QVERIFY(backend->entries()->rowCount() > 0);
         QSignalSpy notices(backend.get(), &Backend::notice);

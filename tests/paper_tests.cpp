@@ -288,6 +288,11 @@ private slots:
                  QString("word word word word…"));
         QCOMPARE(ArticleHtml::firstImage(content, QUrl("https://site.example/a/")),
                  QString("https://site.example/hero.jpg"));
+        // Lazy markup leaves src empty, and a dropped player's poster isn't the article's.
+        QCOMPARE(ArticleHtml::firstImage("<object><img src=\"/poster.jpg\"></object>"
+                                         "<img src=\"\" data-src=\"/lazy.jpg\">",
+                                         QUrl("https://site.example/a/")),
+                 QString("https://site.example/lazy.jpg"));
     }
 
     void serverAddressesAreNormalized() {
@@ -490,9 +495,31 @@ private slots:
         QVERIFY(backend->canLoadMore());
         // Reading near the end of the page fetches the next one.
         backend->selectEntry(47);
+        // The next page waits for the mark, then starts one row sooner:
+        // the article read has left the server's Unread.
         QTRY_COMPARE(backend->entries()->rowCount(), 79);
-        QVERIFY(server.requests.filter("offset=50").size() == 1);
+        QCOMPARE(server.requests.filter("offset=49").size(), 1);
+        QVERIFY(server.requests.filter("offset=50").isEmpty());
         QTRY_VERIFY(!backend->canLoadMore());
+
+    }
+
+    // Space at the end of what's loaded carries on into the next page,
+    // rather than saying there is nothing more.
+    void nextUnreadWaitsForTheNextPage() {
+        FakeMiniflux server;
+        server.seed();
+        for (int i = 0; i < 70; ++i)
+            server.entries.append(server.entry(1000 + i, server.feeds[0], QStringLiteral("Old %1").arg(i),
+                                               QDateTime::currentDateTimeUtc().addDays(-30 - i), true, false));
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        server.delayMs = 200;
+        backend->selectEntry(49);
+        QVERIFY(backend->nextUnread());
+        QTRY_COMPARE(backend->entryIndex(), 50);
+        QCOMPARE(backend->entries()->at(50).title, QString("Old 41"));
     }
 
     void readingAnArticleMarksItReadAndCountsFollow() {
@@ -544,6 +571,40 @@ private slots:
         backend->toggleStar();
         QTRY_COMPARE(notices.size(), 2);
         QCOMPARE(backend->entries()->at(0).starred, starred);
+
+        // Undone even when its list has gone: the counts come back.
+        QTRY_COMPARE(backend->sources()->at(0).unread, 9);
+        server.delayMs = 150;
+        backend->selectEntry(1);
+        QCOMPARE(backend->sources()->at(0).unread, 8);
+        backend->selectSource(2);
+        QTRY_COMPARE(notices.size(), 3);
+        QTRY_COMPARE(backend->sources()->at(0).unread, 9);
+    }
+
+    // Quick changes are sent one at a time, and the last one wins.
+    void rapidChangesEndAsTheLastOne() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectEntry(0);
+        QTRY_COMPARE(server.requests.filter("PUT /v1/entries").size(), 1);
+        const bool starred = backend->entries()->at(0).starred;
+        const int stars = backend->sources()->at(1).unread;
+        server.delayMs = 100;
+        const int before = server.requests.filter("PUT /v1/entries").size();
+        backend->toggleStar();
+        backend->toggleStar();
+        backend->toggleStar();
+        QCOMPARE(backend->entries()->at(0).starred, !starred);
+        QTRY_COMPARE(server.requests.filter("PUT /v1/entries").size(), before + 1);
+        QTest::qWait(400);
+        QCOMPARE(server.requests.filter("PUT /v1/entries").size(), before + 1);
+        const qint64 id = backend->entries()->at(0).id;
+        QCOMPARE(server.find(id)->value("starred").toBool(), !starred);
+        QCOMPARE(backend->sources()->at(1).unread, stars);
     }
 
     void anUnreachableServerKeepsWhatWasLoaded() {
@@ -565,6 +626,14 @@ private slots:
         // Everything loaded is still there to read.
         QCOMPARE(backend->entries()->rowCount(), 9);
         backend->selectEntry(1);
+        QCOMPARE(backend->articleHtml(), html);
+
+        // Going to another list offline stays on this one.
+        backend->selectSource(1);
+        QTRY_COMPARE(backend->sourceIndex(), 0);
+        QVERIFY(!backend->loading());
+        QCOMPARE(backend->listTitle(), QString("Unread"));
+        QCOMPARE(backend->entries()->rowCount(), 9);
         QCOMPARE(backend->articleHtml(), html);
 
         backend->refresh();
@@ -645,24 +714,24 @@ private slots:
         // A website: both its feeds, and an address without a scheme gets https.
         backend->discover("blog.example");
         QTRY_COMPARE(found.size(), 1);
-        QVariantList feeds = found[0][0].toList();
+        QVariantList feeds = found[0][1].toList();
         QCOMPARE(feeds.size(), 2);
         QCOMPARE(feeds[0].toMap().value("url").toString(), QString("https://blog.example/feed"));
         QCOMPARE(feeds[0].toMap().value("title").toString(), QString("Example Blog"));
         QCOMPARE(feeds[1].toMap().value("type").toString(), QString("ATOM"));
         QVERIFY(!feeds[0].toMap().value("subscribed").toBool());
-        QCOMPARE(found[0][1].toString(), QString());
+        QCOMPARE(found[0][2].toString(), QString());
 
         // A feed already subscribed to says so.
         backend->discover("https://margin.example");
         QTRY_COMPARE(found.size(), 2);
-        QVERIFY(found[1][0].toList()[0].toMap().value("subscribed").toBool());
-        QVERIFY(!found[1][0].toList()[1].toMap().value("subscribed").toBool());
+        QVERIFY(found[1][1].toList()[0].toMap().value("subscribed").toBool());
+        QVERIFY(!found[1][1].toList()[1].toMap().value("subscribed").toBool());
 
         backend->discover("nothing.example");
         QTRY_COMPARE(found.size(), 3);
-        QVERIFY(found[2][0].toList().isEmpty());
-        QCOMPARE(found[2][1].toString(), QString("No feeds found at nothing.example."));
+        QVERIFY(found[2][1].toList().isEmpty());
+        QCOMPARE(found[2][2].toString(), QString("No feeds found at nothing.example."));
 
         // Only the newest search answers.
         backend->discover("first.example");
@@ -670,7 +739,16 @@ private slots:
         QTRY_COMPARE(found.size(), 4);
         QTest::qWait(200);
         QCOMPARE(found.size(), 4);
-        QVERIFY(found[3][0].toList()[0].toMap().value("url").toString().contains("second"));
+        QVERIFY(found[3][1].toList()[0].toMap().value("url").toString().contains("second"));
+
+        // Each answer names its search, and a cancelled one never answers.
+        const int request = backend->discover("blog.example");
+        QTRY_COMPARE(found.size(), 5);
+        QCOMPARE(found[4][0].toInt(), request);
+        backend->discover("blog.example");
+        backend->cancelDiscover();
+        QTest::qWait(200);
+        QCOMPARE(found.size(), 5);
     }
 
     void subscribingAddsTheChosenFeedsAndUnsubscribingRemovesThem() {
@@ -683,8 +761,8 @@ private slots:
 
         backend->subscribe({"https://blog.example/feed", "https://blog.example/comments/feed"}, 2);
         QTRY_COMPARE(finished.size(), 1);
-        QCOMPARE(finished[0][0].toString(), QString());
-        QCOMPARE(finished[0][1].toStringList().size(), 2);
+        QCOMPARE(finished[0][1].toString(), QString());
+        QCOMPARE(finished[0][2].toStringList().size(), 2);
         QCOMPARE(server.feeds.size(), 5);
         QCOMPARE(server.feeds.last().category, qint64(2));
         QTRY_COMPARE(backend->listTitle(), QString("New Feed"));
@@ -692,9 +770,9 @@ private slots:
         // What fails is named, and what worked still counts.
         backend->subscribe({"https://ok.example/feed", "https://broken.example/x"}, 1);
         QTRY_COMPARE(finished.size(), 2);
-        QCOMPARE(finished[1][0].toString(),
+        QCOMPARE(finished[1][1].toString(),
                  QString("Couldn't subscribe to https://broken.example/x: parser: unable to detect feed format"));
-        QCOMPARE(finished[1][1].toStringList(), QStringList{"https://ok.example/feed"});
+        QCOMPARE(finished[1][2].toStringList(), QStringList{"https://ok.example/feed"});
 
         backend->unsubscribe(10);
         QTRY_COMPARE(backend->sources()->find(Source::Feed, 10), -1);

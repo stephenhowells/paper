@@ -172,6 +172,9 @@ QString escapeAttribute(const QString &value) {
 // first srcset candidate.
 QUrl imageSource(const Token &token, const QUrl &base) {
     for (const QString &key : {QStringLiteral("src"), QStringLiteral("data-src"), QStringLiteral("data-original")}) {
+        // An empty one would resolve to the article's own page.
+        if (token.attribute(key).trimmed().isEmpty())
+            continue;
         const QUrl url = resolve(token.attribute(key), base);
         if (isWebUrl(url))
             return url;
@@ -413,8 +416,24 @@ QString ArticleHtml::excerpt(const QString &html, int length) {
 
 QString ArticleHtml::firstImage(const QString &html, const QUrl &base) {
     QString found;
+    // Pictures inside what the reader drops (a noscript, a player) are
+    // never shown, so they never stand for the article either.
+    QString skipping;
+    int skipDepth = 0;
     tokenize(html, [&](const Token &token) {
-        if (!found.isEmpty() || token.type != Token::Open || token.name != "img")
+        if (!found.isEmpty())
+            return;
+        if (skipDepth > 0) {
+            if (token.name == skipping)
+                skipDepth += token.type == Token::Open ? 1 : token.type == Token::Close ? -1 : 0;
+            return;
+        }
+        if (token.type == Token::Open && droppedElements().contains(token.name) && !voidElements().contains(token.name)) {
+            skipping = token.name;
+            skipDepth = 1;
+            return;
+        }
+        if (token.type != Token::Open || token.name != "img")
             return;
         bool ok = false;
         const int width = token.attribute("width").toInt(&ok);
