@@ -19,7 +19,12 @@ Item {
     readonly property color muted: theme.quiet(0.55, theme.background)
     // The rail's buttons are controls: 3:1 is enough, and they stay quieter.
     readonly property color idle: theme.quiet(0.45, theme.background, 3)
-    readonly property string readingFamily: "Serif"
+    // Literata, made for long reading on screens, ships with Paper so the
+    // column reads the same on every machine. Its italic is a face of its
+    // own, so quotes and emphasis are never a slanted roman.
+    readonly property string readingFamily: roman.status === FontLoader.Ready ? roman.font.family : "Serif"
+    FontLoader { id: roman; source: "qrc:/fonts/Literata.ttf" }
+    FontLoader { source: "qrc:/fonts/Literata-Italic.ttf" }
     readonly property var article: backend.article
     readonly property bool hasArticle: backend.entryIndex >= 0
     // Room at the column's leading side for the action rail.
@@ -117,7 +122,9 @@ Item {
         Column {
             id: column
             objectName: "articleColumn"
-            width: Math.min(Math.round(metrics.averageCharacterWidth * 64), flick.width - pane.railSpace * 2)
+            // About 66 characters: two and a half lowercase alphabets, measured
+            // in the face itself (a font's own average width can be far off).
+            width: Math.min(Math.round(metrics.advanceWidth("abcdefghijklmnopqrstuvwxyz") * 2.5), flick.width - pane.railSpace * 2)
             x: Math.round((flick.width - width) / 2)
             y: Math.round(pane.ui * 3.2)
             spacing: 0

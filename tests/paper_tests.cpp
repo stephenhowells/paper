@@ -1,3 +1,4 @@
+#include <QFontInfo>
 #include <cmath>
 #include <QBuffer>
 #include <QDir>
@@ -1180,6 +1181,11 @@ private slots:
         auto *sources = item(window->contentItem(), "sources");
         auto *entries = item(window->contentItem(), "entries");
         auto *reader = item(window->contentItem(), "reader");
+        // The reading face ships with Paper, roman and italic.
+        QCOMPARE(reader->property("readingFamily").toString(), QString("Literata"));
+        QFont italic("Literata");
+        italic.setItalic(true);
+        QVERIFY(QFontInfo(italic).italic() && QFontInfo(italic).family() == "Literata");
         QTest::keyClick(window, Qt::Key_2);
         QTRY_VERIFY(!sources->isVisible());
         QVERIFY(entries->isVisible());
