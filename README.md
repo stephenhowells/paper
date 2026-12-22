@@ -2,7 +2,7 @@
 
 ![Paper reading an article, with sources and the article list beside it](docs/screenshot.png)
 
-Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on Omarchy. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column, and it follows the Omarchy theme, language, corner rounding and text size as they change.
+Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on Omarchy. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column, and it follows the Omarchy theme, language and text size as they change. Every box shares one corner, the same as the thumbnails: it follows the desktop's rounding between 6 and 10 px, so it stays gently rounded on a square desktop.
 
 ## Setup
 
