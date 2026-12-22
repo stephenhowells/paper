@@ -901,6 +901,29 @@ private slots:
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
+    // Arabic mirrors the window: the panes swap sides, every string comes
+    // from the catalog, and reading an article reports no layout warnings.
+    void windowReadsRightToLeft() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("language"), "ar\n"));
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
+        QQuickWindow *window = w.window;
+        QCOMPARE(w.backend->listTitle(), QString("غير المقروءة"));
+        auto *sources = item(window->contentItem(), "sources");
+        auto *reader = item(window->contentItem(), "reader");
+        QVERIFY(sources->mapToScene({0, 0}).x() > reader->mapToScene({0, 0}).x());
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(w.backend->entryIndex(), 0);
+        QTest::qWait(300);
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+        QLocale::setDefault(QLocale(QLocale::English));
+    }
+
     void windowAsksForTheServerFirst() {
         FakeMiniflux server;
         server.seed();

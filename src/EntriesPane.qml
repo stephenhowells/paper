@@ -83,6 +83,7 @@ Item {
             visible: !pane.searching
             verticalAlignment: Text.AlignBottom
             text: backend.listTitle
+            horizontalAlignment: Text.AlignLeft
             elide: Text.ElideRight
             font.pixelSize: Math.round(pane.ui * 1.7)
             font.weight: Font.Bold
@@ -134,6 +135,8 @@ Item {
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         onAtYEndChanged: if (list.atYEnd && backend.canLoadMore) backend.loadMore()
 
+        // Labels say AlignLeft so mirroring puts them on the right in a
+        // right-to-left language even when a feed's name is in English.
         // Reeder's shape: the feed's icon in its own column, the source line
         // and time, the title, then the excerpt with its picture beside it.
         delegate: Item {
@@ -207,6 +210,7 @@ Item {
                     Label {
                         Layout.fillWidth: true
                         text: row.feed
+                        horizontalAlignment: Text.AlignLeft
                         elide: Text.ElideRight
                         font.pixelSize: Math.round(pane.ui * 0.82)
                         font.weight: Font.DemiBold
@@ -231,6 +235,7 @@ Item {
                 Label {
                     Layout.fillWidth: true
                     text: row.title
+                    horizontalAlignment: Text.AlignLeft
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
@@ -250,6 +255,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignTop
                         text: row.excerpt
+                        horizontalAlignment: Text.AlignLeft
                         wrapMode: Text.Wrap
                         maximumLineCount: row.hasThumb ? 3 : 2
                         elide: Text.ElideRight

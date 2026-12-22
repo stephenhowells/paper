@@ -7,3 +7,7 @@ Icon=paper
 Terminal=false
 Categories=Utility;
 StartupWMClass=paper
+Name[da]=Paper
+Comment[da]=Læs dine Miniflux-feeds
+Name[ar]=Paper
+Comment[ar]=اقرأ خلاصات Miniflux

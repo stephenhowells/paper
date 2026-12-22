@@ -49,6 +49,8 @@ Rectangle {
         highlightFollowsCurrentItem: false
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
+        // Labels say AlignLeft so mirroring puts them on the right in a
+        // right-to-left language even when a feed's name is in English.
         delegate: Item {
             id: row
             required property int index
@@ -103,6 +105,7 @@ Rectangle {
 
             Label {
                 id: label
+                horizontalAlignment: Text.AlignLeft
                 anchors.left: parent.left
                 anchors.right: count.left
                 anchors.leftMargin: row.isCategory ? 10 : Math.round(10 + pane.ui * 1.15 + pane.ui * 0.65)

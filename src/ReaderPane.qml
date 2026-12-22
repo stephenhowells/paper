@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Layouts
 
 // The article, in a single column of reading type about 66 characters wide.
 Item {
@@ -127,19 +128,19 @@ Item {
             }
 
             // The feed, by its icon and name.
-            Row {
+            // A layout, not a Row: a width taken from x loops when mirrored.
+            RowLayout {
                 width: parent.width
                 spacing: Math.round(pane.ui * 0.55)
                 FeedIcon {
-                    width: Math.round(pane.ui * 1.3)
-                    height: width
-                    anchors.verticalCenter: parent.verticalCenter
+                    Layout.preferredWidth: Math.round(pane.ui * 1.3)
+                    Layout.preferredHeight: Math.round(pane.ui * 1.3)
                     source: pane.article.feedIcon ?? ""
                     title: pane.article.feed ?? ""
                 }
                 Label {
-                    width: parent.width - x
-                    anchors.verticalCenter: parent.verticalCenter
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
                     text: pane.article.feed ?? ""
                     elide: Text.ElideRight
                     font.pixelSize: Math.round(pane.ui * 0.92)
