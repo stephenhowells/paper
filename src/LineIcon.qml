@@ -16,6 +16,8 @@ Item {
 
     readonly property var paths: ({
         "star": "M12 3.6 L14.6 8.9 L20.4 9.7 L16.2 13.8 L17.2 19.6 L12 16.9 L6.8 19.6 L7.8 13.8 L3.6 9.7 L9.4 8.9 Z",
+        "back": "M15 5 L8 12 L15 19",
+        "forward": "M9 5 L16 12 L9 19",
         "check": "M6 12.5 L10 16.5 L18 8",
         "circle": "M19 12 A7 7 0 1 1 5 12 A7 7 0 1 1 19 12 Z",
         "open": "M14 4 L20 4 L20 10 M20 4 L11 13 M18 14 L18 19 L5 19 L5 6 L10 6",

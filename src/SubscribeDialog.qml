@@ -134,7 +134,7 @@ Dialog {
             text: qsTr("Paste a feed, or any page of a website, and Paper finds its feeds.")
             wrapMode: Text.Wrap
             font.pixelSize: Math.round(dialog.ui * 0.86)
-            color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.5)
+            color: theme.quiet(0.5)
         }
 
         // The feeds found, each with a tick.
@@ -190,7 +190,7 @@ Dialog {
                     color: choice.ticked ? (choice.modelData.subscribed ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.25) : theme.accent)
                                          : "transparent"
                     border.width: choice.ticked ? 0 : 1.5
-                    border.color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.35)
+                    border.color: theme.quiet(0.35, theme.background, 3)
                     LineIcon {
                         anchors.centerIn: parent
                         visible: choice.ticked
@@ -216,7 +216,7 @@ Dialog {
                         text: choice.modelData.title
                         elide: Text.ElideRight
                         font.weight: Font.DemiBold
-                        color: choice.modelData.subscribed ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.5) : dialog.fg
+                        color: choice.modelData.subscribed ? theme.quiet(0.5) : dialog.fg
                     }
                     Label {
                         Layout.fillWidth: true
@@ -225,7 +225,7 @@ Dialog {
                         text: choice.modelData.url.replace(/^https?:\/\//, "")
                         elide: Text.ElideMiddle
                         font.pixelSize: Math.round(dialog.ui * 0.82)
-                        color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.5)
+                        color: theme.quiet(0.5)
                     }
                 }
 
@@ -238,7 +238,7 @@ Dialog {
                     text: choice.modelData.subscribed ? qsTr("Following") : choice.modelData.type
                     font.pixelSize: Math.round(dialog.ui * 0.75)
                     font.letterSpacing: 0.6
-                    color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.45)
+                    color: theme.quiet(0.45)
                 }
 
                 HoverHandler { id: hover }
@@ -257,7 +257,7 @@ Dialog {
             spacing: Math.round(dialog.ui * 0.8)
             Label {
                 text: qsTr("Category")
-                color: Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.6)
+                color: theme.quiet(0.6)
             }
             ComboBox {
                 id: category
@@ -280,7 +280,7 @@ Dialog {
             textFormat: Text.PlainText
             text: dialog.busy ? (dialog.picking ? qsTr("Subscribing…") : qsTr("Looking for feeds…")) : dialog.error
             wrapMode: Text.Wrap
-            color: dialog.busy ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.6) : theme.colors.red
+            color: dialog.busy ? theme.quiet(0.6) : theme.colors.red
         }
 
         RowLayout {

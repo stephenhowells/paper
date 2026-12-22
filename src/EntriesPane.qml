@@ -12,11 +12,13 @@ Item {
     property bool focused: false
     property bool searching: false
     signal picked()
+    // An article was clicked, to be read.
+    signal opened()
     signal searchFinished()
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property color fg: theme.foreground
-    readonly property color muted: Qt.rgba(fg.r, fg.g, fg.b, 0.5)
+    readonly property color muted: theme.quiet(0.5)
     readonly property color selection: theme.colors.selection
     // Moves on when the window comes forward or the list reloads, so "5 min"
     // stays true without a timer ticking in the background.
@@ -62,7 +64,14 @@ Item {
             if (backend.entryIndex >= 0)
                 list.positionViewAtIndex(backend.entryIndex, ListView.Contain)
         }
-        function onListChanged() { pane.now = new Date() }
+        function onListChanged() {
+            pane.now = new Date()
+            // Choosing a source ends a search that is no longer typed in.
+            if (backend.searchText === "" && !field.activeFocus) {
+                pane.searching = false
+                field.text = ""
+            }
+        }
         function onLoadingChanged() { pane.now = new Date() }
     }
 
@@ -157,6 +166,9 @@ Item {
             required property bool starred
 
             readonly property bool current: row.index === backend.entryIndex
+            // What the row's text sits on, so quiet text keeps its contrast.
+            readonly property color surface: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
+                                                         : "transparent"
             readonly property real pad: Math.round(pane.ui * 0.95)
             readonly property int iconSize: Math.round(pane.ui * 1.35)
             readonly property bool hasThumb: row.thumbnail !== "" && thumb.status !== Image.Error
@@ -170,8 +182,7 @@ Item {
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
                 radius: Math.min(6, theme.radius)
-                color: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
-                                   : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.045) : "transparent"
+                color: row.current ? row.surface : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.045) : "transparent"
                 Behavior on color { ColorAnimation { duration: 90 } }
             }
 
@@ -221,7 +232,7 @@ Item {
                         elide: Text.ElideRight
                         font.pixelSize: Math.round(pane.ui * 0.82)
                         font.weight: Font.DemiBold
-                        color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, row.unread ? 0.62 : 0.42)
+                        color: theme.quiet(row.unread ? 0.62 : 0.42, row.surface)
                     }
                     LineIcon {
                         visible: row.starred
@@ -235,7 +246,7 @@ Item {
                         text: pane.ago(row.published)
                         font.pixelSize: Math.round(pane.ui * 0.8)
                         font.features: { "tnum": 1 }
-                        color: pane.muted
+                        color: theme.quiet(0.5, row.surface)
                     }
                 }
 
@@ -250,7 +261,7 @@ Item {
                     lineHeight: 1.08
                     font.pixelSize: Math.round(pane.ui * 1.05)
                     font.weight: row.unread ? Font.Bold : Font.Normal
-                    color: row.unread || row.current ? pane.fg : Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.58)
+                    color: row.unread || row.current ? pane.fg : theme.quiet(0.58, row.surface)
                 }
 
                 RowLayout {
@@ -270,7 +281,7 @@ Item {
                         elide: Text.ElideRight
                         lineHeight: 1.1
                         font.pixelSize: Math.round(pane.ui * 0.9)
-                        color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, row.unread ? 0.58 : 0.4)
+                        color: theme.quiet(row.unread ? 0.58 : 0.4, row.surface)
                     }
 
                     Item {
@@ -316,6 +327,7 @@ Item {
                 onTapped: {
                     backend.selectEntry(row.index)
                     pane.picked()
+                    pane.opened()
                 }
             }
         }

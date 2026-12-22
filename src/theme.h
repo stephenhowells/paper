@@ -39,6 +39,13 @@ public:
     int radius() const { return m_radius; }
     int textSize() const { return m_textSize; }
 
+    // The foreground at `strength` over `surface` (the background when
+    // invalid; a translucent one is laid on the background first), made
+    // stronger where needed to keep `contrast` against it: 4.5 for text,
+    // 3 for controls. Quiet text stays quiet without fading out on a light
+    // theme or a selected row.
+    Q_INVOKABLE QColor quiet(qreal strength, const QColor &surface = {}, qreal contrast = 4.5) const;
+
     // `base-size` under `[font]` in a shell.toml, or 0 when it isn't set.
     static int readBaseSize(const QString &path);
 

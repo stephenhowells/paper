@@ -26,6 +26,17 @@ ApplicationWindow {
     // How many panes show: 3 is sources, articles and the reader; 2 drops the
     // sources; 1 is the reading column alone.
     property int panes: 3
+    // The panes that fit beside each other: the lists keep their widths and
+    // the reader its measure. A narrower window shows fewer, and follows the
+    // keyboard from one to the next.
+    readonly property int sourcesWidth: Math.round(win.ui * 16)
+    readonly property int entriesWidth: Math.round(win.ui * 27)
+    readonly property int fits: win.width >= win.sourcesWidth + win.entriesWidth + win.ui * 30 ? 3
+                              : win.width >= win.entriesWidth + win.ui * 26 ? 2 : 1
+    readonly property int shown: Math.min(win.panes, win.fits)
+    // The leftmost pane shown: the chosen one, moved along to keep the
+    // focused pane in view.
+    readonly property int firstPane: Math.max(3 - win.panes, Math.min(win.focusPane, 3 - win.shown))
     // The pane J, K and Enter act on: 0 sources, 1 articles, 2 the reader.
     property int focusPane: 1
     property bool changingServer: false
@@ -40,6 +51,23 @@ ApplicationWindow {
     // Relative times ("5 min") move on when the window comes forward.
     onActiveChanged: if (win.active) entries.now = new Date()
     onPanesChanged: win.focusPane = Math.max(win.focusPane, 3 - win.panes)
+
+    function paneShown(pane) {
+        return pane >= win.firstPane && pane < win.firstPane + win.shown
+    }
+
+    // Return reads: the selected article, or the first, in the reader.
+    function open() {
+        if (win.focusPane === 0) {
+            win.moveFocus(1)
+            return
+        }
+        if (backend.entries.count === 0)
+            return
+        if (backend.entryIndex < 0)
+            backend.selectEntry(0)
+        win.focusPane = 2
+    }
 
     function moveFocus(step) {
         win.focusPane = Math.max(3 - win.panes, Math.min(2, win.focusPane + step))
@@ -91,7 +119,7 @@ ApplicationWindow {
     Shortcut { sequence: "L"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? -1 : 1) }
     Shortcut { sequence: "Left"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? 1 : -1) }
     Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? -1 : 1) }
-    Shortcut { sequence: "Return"; enabled: !win.typing; onActivated: win.moveFocus(1) }
+    Shortcut { sequences: ["Return", "Enter"]; enabled: !win.typing; onActivated: win.open() }
     Shortcut {
         sequence: "Space"
         enabled: !win.typing
@@ -143,7 +171,8 @@ ApplicationWindow {
                 id: sources
                 objectName: "sources"
                 Layout.fillHeight: true
-                Layout.preferredWidth: win.panes >= 3 ? Math.round(win.ui * 16) : 0
+                Layout.preferredWidth: win.paneShown(0) ? win.sourcesWidth : 0
+                Layout.fillWidth: win.paneShown(0) && !win.paneShown(1)
                 visible: Layout.preferredWidth > 0
                 focused: win.focusPane === 0
                 onPicked: win.focusPane = 0
@@ -156,11 +185,16 @@ ApplicationWindow {
                 id: entries
                 objectName: "entries"
                 Layout.fillHeight: true
-                Layout.preferredWidth: win.panes >= 2 ? Math.round(win.ui * 27) : 0
+                Layout.preferredWidth: win.paneShown(1) ? win.entriesWidth : 0
+                Layout.fillWidth: win.paneShown(1) && !win.paneShown(2)
                 visible: Layout.preferredWidth > 0
                 focused: win.focusPane === 1
                 onPicked: win.focusPane = 1
-                onSearchFinished: win.contentItem.forceActiveFocus()
+                onOpened: if (!win.paneShown(2)) win.focusPane = 2
+                onSearchFinished: {
+                    win.focusPane = 1
+                    win.contentItem.forceActiveFocus()
+                }
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
 
@@ -169,8 +203,11 @@ ApplicationWindow {
                 objectName: "reader"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                visible: win.paneShown(2)
                 focused: win.focusPane === 2
+                canGoBack: win.panes >= 2 && !win.paneShown(1)
                 onPicked: win.focusPane = 2
+                onBack: win.focusPane = 1
             }
         }
 

@@ -16,7 +16,7 @@ Rectangle {
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property color fg: theme.foreground
-    readonly property color muted: Qt.rgba(fg.r, fg.g, fg.b, 0.5)
+    readonly property color muted: theme.quiet(0.5, pane.color)
     readonly property color selection: theme.colors.selection
 
     // A shade off the window, so the column reads as a margin, not a panel.
@@ -63,6 +63,8 @@ Rectangle {
             required property string icon
 
             readonly property bool current: row.index === backend.sourceIndex
+            readonly property color surface: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
+                                                         : pane.color
             // A category starts a group, with room above it.
             readonly property real gap: row.isCategory ? pane.ui * 1.1 : 0
 
@@ -73,8 +75,7 @@ Rectangle {
                 anchors.fill: parent
                 anchors.topMargin: row.gap
                 radius: Math.min(4, theme.radius)
-                color: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
-                                   : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05) : "transparent"
+                color: row.current ? row.surface : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05) : "transparent"
                 Behavior on color { ColorAnimation { duration: 90 } }
             }
 
@@ -89,7 +90,7 @@ Rectangle {
                 width: Math.round(pane.ui * 1.15)
                 height: width
                 name: ["inbox", "star", "sun"][row.kind] ?? ""
-                color: row.current ? theme.accent : Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.55)
+                color: row.current ? theme.accent : theme.quiet(0.55, row.surface, 3)
             }
             FeedIcon {
                 id: feedIcon
@@ -120,8 +121,8 @@ Rectangle {
                 font.weight: row.isCategory ? Font.DemiBold : Font.Normal
                 font.letterSpacing: row.isCategory ? 0.9 : 0
                 font.capitalization: row.isCategory ? Font.AllUppercase : Font.MixedCase
-                color: row.isCategory ? pane.muted
-                                      : row.unread > 0 || row.current ? pane.fg : Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.62)
+                color: row.isCategory ? theme.quiet(0.5, row.surface)
+                                      : row.unread > 0 || row.current ? pane.fg : theme.quiet(0.62, row.surface)
             }
 
             Label {
@@ -132,7 +133,7 @@ Rectangle {
                 text: row.unread > 0 ? pane.number(row.unread) : ""
                 font.pixelSize: Math.round(pane.ui * 0.82)
                 font.features: { "tnum": 1 }
-                color: pane.muted
+                color: theme.quiet(0.5, row.surface)
             }
 
             HoverHandler { id: hover }

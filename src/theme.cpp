@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -183,6 +184,34 @@ QVariantMap Theme::colors() const {
     for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
         colors.insert(it.key(), it.value());
     return colors;
+}
+
+namespace {
+
+QColor over(const QColor &top, qreal alpha, const QColor &bottom) {
+    return QColor::fromRgbF(top.redF() * alpha + bottom.redF() * (1 - alpha),
+                            top.greenF() * alpha + bottom.greenF() * (1 - alpha),
+                            top.blueF() * alpha + bottom.blueF() * (1 - alpha));
+}
+
+// WCAG's contrast ratio.
+qreal contrastBetween(const QColor &a, const QColor &b) {
+    const qreal la = luminance(a), lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+} // namespace
+
+QColor Theme::quiet(qreal strength, const QColor &surface, qreal contrast) const {
+    const QColor base = background();
+    const QColor ground = surface.isValid() ? over(surface, surface.alphaF(), base) : base;
+    qreal alpha = std::clamp(strength, 0.0, 1.0);
+    QColor result = over(foreground(), alpha, ground);
+    while (alpha < 1 && contrastBetween(result, ground) < contrast) {
+        alpha = std::min(1.0, alpha + 0.02);
+        result = over(foreground(), alpha, ground);
+    }
+    return result;
 }
 
 // Black or white, whichever reads on the accent (WCAG relative luminance).

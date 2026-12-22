@@ -51,7 +51,7 @@ Rectangle {
             Layout.bottomMargin: setup.ui
             text: qsTr("Connect to your Miniflux server to start reading.")
             wrapMode: Text.Wrap
-            color: Qt.rgba(setup.fg.r, setup.fg.g, setup.fg.b, 0.6)
+            color: theme.quiet(0.6)
         }
 
         TextField {
@@ -91,7 +91,7 @@ Rectangle {
             text: qsTr("Create a key in Miniflux under Settings, API Keys.")
             wrapMode: Text.Wrap
             font.pixelSize: Math.round(setup.ui * 0.86)
-            color: Qt.rgba(setup.fg.r, setup.fg.g, setup.fg.b, 0.5)
+            color: theme.quiet(0.5)
         }
 
         Label {

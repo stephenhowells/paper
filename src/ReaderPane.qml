@@ -9,11 +9,16 @@ Item {
 
     property bool focused: false
     signal picked()
+    // Asked for from the rail when the list is out of view.
+    signal back()
+    property bool canGoBack: false
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property int body: Math.round(theme.textSize * 1.5)
     readonly property color fg: theme.foreground
-    readonly property color muted: Qt.rgba(fg.r, fg.g, fg.b, 0.55)
+    readonly property color muted: theme.quiet(0.55)
+    // The rail's buttons are controls: 3:1 is enough, and they stay quieter.
+    readonly property color idle: theme.quiet(0.45, theme.background, 3)
     readonly property string readingFamily: "Serif"
     readonly property var article: backend.article
     readonly property bool hasArticle: backend.entryIndex >= 0
@@ -40,7 +45,7 @@ Item {
                 height: width
                 name: button.glyph
                 filled: button.on
-                color: button.on ? theme.accent : button.hovered ? pane.fg : pane.muted
+                color: button.on ? theme.accent : button.hovered ? pane.fg : pane.idle
             }
         }
     }
@@ -226,7 +231,7 @@ Item {
                       + pane.shade(0.3) + "; }"
                       + "pre, code, kbd { font-family: monospace; font-size: " + Math.round(pane.body * 0.82) + "px; }"
                       + "pre { margin-bottom: " + pane.body + "px; }"
-                      + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + pane.shade(0.45) + "; margin-top: 6px; }"
+                      + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55) + "; margin-top: 6px; }"
                       + "hr { color: " + pane.shade(0.8) + "; }"
                       + "</style></head><body>" + backend.articleHtml + "</body></html>"
                 onLinkActivated: (link) => Qt.openUrlExternally(link)
@@ -247,9 +252,14 @@ Item {
         y: Math.round(pane.ui * 3)
         visible: pane.hasArticle
         spacing: 2
-        opacity: paneHover.hovered ? 1 : 0.5
-        Behavior on opacity { NumberAnimation { duration: 140 } }
 
+        RailButton {
+            objectName: "backButton"
+            visible: pane.canGoBack
+            glyph: Qt.application.layoutDirection === Qt.RightToLeft ? "forward" : "back"
+            tip: qsTr("Back to the articles") + "  H"
+            onClicked: pane.back()
+        }
         RailButton {
             glyph: "star"
             on: pane.article.starred ?? false
@@ -292,7 +302,7 @@ Item {
         font.family: pane.readingFamily
         font.pixelSize: Math.round(pane.body * 1.05)
         font.italic: true
-        color: Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.35)
+        color: theme.quiet(0.35, theme.background, 3)
         text: backend.entries.count > 0 ? qsTr("Press J or Space to start reading.") : ""
     }
 }

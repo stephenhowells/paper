@@ -1,3 +1,4 @@
+#include <cmath>
 #include <QBuffer>
 #include <QDir>
 #include <QFile>
@@ -787,6 +788,33 @@ private slots:
         QVERIFY(theme.light());
     }
 
+    // Quiet text is as quiet as asked, until that would drop below 4.5:1
+    // against what it sits on, a selected row included.
+    void quietTextKeepsItsContrast() {
+        const auto contrast = [](QColor a, QColor b) {
+            const auto lum = [](QColor c) {
+                const auto f = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+                return .2126 * f(c.redF()) + .7152 * f(c.greenF()) + .0722 * f(c.blueF());
+            };
+            const double x = lum(a), y = lum(b);
+            return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+        };
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "background = \"#ffffff\"\nforeground = \"#000000\"\n"
+                                                         "selection_background = \"#c8c8c8\"\n"));
+        Theme light(dir.path());
+        const QColor selection("#c8c8c8");
+        QVERIFY(contrast(light.quiet(0.2), QColor("#ffffff")) >= 4.5);
+        QVERIFY(contrast(light.quiet(0.4, selection), selection) >= 4.5);
+        QVERIFY(contrast(light.quiet(0.2, selection, 3), selection) >= 3);
+        // Already enough: left as asked, black at 90% on white.
+        QCOMPARE(light.quiet(0.9).name(), QColor::fromRgbF(0.1, 0.1, 0.1).name());
+
+        Theme dark; // the fallback palette
+        QVERIFY(contrast(dark.quiet(0.4), dark.background()) >= 4.5);
+    }
+
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
         // The fake Hyprland lives outside the theme directory, whose changes
         // the Theme also follows.
@@ -1051,6 +1079,41 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    // A narrow tile shows one pane at a time, following the keyboard, and
+    // Return opens the first article.
+    void windowFitsANarrowTile() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend &backend = *w.backend;
+        QTRY_VERIFY(backend.entries()->rowCount() == 9 && !backend.loading());
+        QQuickWindow *window = w.window;
+        auto *sources = item(window->contentItem(), "sources");
+        auto *entries = item(window->contentItem(), "entries");
+        auto *reader = item(window->contentItem(), "reader");
+
+        window->resize(640, 600);
+        QTRY_VERIFY(!sources->isVisible() && !reader->isVisible());
+        QVERIFY(entries->width() > 600);
+
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.entryIndex(), 0);
+        QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
+        QTest::keyClick(window, Qt::Key_H);
+        QTRY_VERIFY(entries->isVisible() && !reader->isVisible());
+        QTest::keyClick(window, Qt::Key_H);
+        QTRY_VERIFY(sources->isVisible() && !entries->isVisible());
+
+        // Wide enough for two: the list and the reader.
+        window->resize(1000, 600);
+        QTest::keyClick(window, Qt::Key_L);
+        QTest::keyClick(window, Qt::Key_L);
+        QTRY_VERIFY(entries->isVisible() && reader->isVisible() && !sources->isVisible());
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 

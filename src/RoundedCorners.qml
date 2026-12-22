@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Window
 
 // Rounds a picture's corners by painting what lies outside them in the colour
 // behind it. A shader mask would be simpler, but the software renderer (no
@@ -10,14 +9,11 @@ Canvas {
     property real radius: 6
     property color color: "black"
 
-    readonly property real dpr: Screen.devicePixelRatio
-    canvasSize: Qt.size(Math.ceil(width * dpr), Math.ceil(height * dpr))
-
+    // Drawn in the item's own units: the canvas already renders at the
+    // screen's pixel ratio, and a larger canvasSize would crop the far corners.
     onPaint: {
         const context = getContext("2d")
-        context.setTransform(1, 0, 0, 1, 0, 0)
-        context.clearRect(0, 0, canvasSize.width, canvasSize.height)
-        context.setTransform(dpr, 0, 0, dpr, 0, 0)
+        context.clearRect(0, 0, width, height)
         context.fillStyle = corners.color
         context.fillRule = Qt.OddEvenFill
         context.beginPath()
@@ -30,5 +26,4 @@ Canvas {
     onRadiusChanged: requestPaint()
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
-    onDprChanged: requestPaint()
 }

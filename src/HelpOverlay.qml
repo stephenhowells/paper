@@ -17,94 +17,114 @@ Popup {
     modal: true
     focus: true
     padding: Math.round(ui * 2)
+    // Fits the window: one column when two don't, and scrolls when it must.
+    readonly property real room: (parent ? parent.width : 1280) - ui * 2
+    width: Math.min(implicitWidth, room)
+    height: Math.min(implicitHeight, (parent ? parent.height : 800) - ui * 2)
     background: Rectangle {
         color: theme.background
         border.color: theme.colors.selection
         radius: theme.radius
     }
 
-    ColumnLayout {
-        spacing: Math.round(help.ui * 1.2)
-        // A popup is not an Item and doesn't inherit the window's mirroring,
-        // so its content opts in.
-        LayoutMirroring.enabled: help.rightToLeft
-        LayoutMirroring.childrenInherit: true
+    contentItem: Flickable {
+        id: scroller
+        implicitWidth: content.implicitWidth
+        implicitHeight: content.implicitHeight
+        contentWidth: width
+        contentHeight: content.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ScrollBar {}
 
-        Label {
-            text: qsTr("Keyboard Shortcuts")
-            font.pixelSize: Math.round(help.ui * 1.3)
-            font.weight: Font.DemiBold
-        }
+        ColumnLayout {
+            id: content
+            width: scroller.width
+            spacing: Math.round(help.ui * 1.2)
+            // A popup is not an Item and doesn't inherit the window's mirroring,
+            // so its content opts in.
+            LayoutMirroring.enabled: help.rightToLeft
+            LayoutMirroring.childrenInherit: true
 
-        GridLayout {
-            columns: 2
-            rowSpacing: 0
-            columnSpacing: Math.round(help.ui * 3.5)
+            Label {
+                text: qsTr("Keyboard Shortcuts")
+                font.pixelSize: Math.round(help.ui * 1.3)
+                font.weight: Font.DemiBold
+            }
 
-            Repeater {
-                model: [
-                    [
-                        { keys: "J  K", action: qsTr("Next or previous article") },
-                        { keys: "H  L", action: qsTr("Move between panes") },
-                        { keys: "Space", action: qsTr("Page down, then the next unread") },
-                        { keys: "Enter", action: qsTr("Open the selection") },
-                        { keys: "1  2  3", action: qsTr("Show one, two or three panes") },
-                        { keys: "/", action: qsTr("Search") },
-                        { keys: "Esc", action: qsTr("Clear the search") },
-                        { keys: "?", action: qsTr("Show or hide the shortcuts") },
-                        { keys: "Q", action: qsTr("Quit") }
-                    ],
-                    [
-                        { keys: "M", action: qsTr("Mark read or unread") },
-                        { keys: "S", action: qsTr("Star or unstar") },
-                        { keys: "A", action: qsTr("Mark all as read") },
-                        { keys: "V", action: qsTr("Open the original") },
-                        { keys: "C", action: qsTr("Copy the link") },
-                        { keys: "F", action: qsTr("Fetch the full article") },
-                        { keys: "R", action: qsTr("Refresh") },
-                        { keys: "N", action: qsTr("Subscribe") },
-                        { keys: "Del", action: qsTr("Unsubscribe from the feed") },
-                        { keys: "O", action: qsTr("Menu") }
+            GridLayout {
+                columns: help.room >= help.ui * 52 ? 2 : 1
+                rowSpacing: columns === 1 ? Math.round(help.ui * 0.5) : 0
+                columnSpacing: Math.round(help.ui * 3.5)
+
+                Repeater {
+                    model: [
+                        [
+                            { keys: "J  K", action: qsTr("Next or previous article") },
+                            { keys: "H  L", action: qsTr("Move between panes") },
+                            { keys: "Space", action: qsTr("Page down, then the next unread") },
+                            { keys: "⇧  Space", action: qsTr("Page up") },
+                            { keys: "Enter", action: qsTr("Read the selected article") },
+                            { keys: "1  2  3", action: qsTr("Show one, two or three panes") },
+                            { keys: "/", action: qsTr("Search") },
+                            { keys: "Esc", action: qsTr("Clear the search") },
+                            { keys: "?", action: qsTr("Show or hide the shortcuts") },
+                            { keys: "Q", action: qsTr("Quit") }
+                        ],
+                        [
+                            { keys: "M", action: qsTr("Mark read or unread") },
+                            { keys: "S", action: qsTr("Star or unstar") },
+                            { keys: "A", action: qsTr("Mark all as read") },
+                            { keys: "V", action: qsTr("Open the original") },
+                            { keys: "C", action: qsTr("Copy the link") },
+                            { keys: "F", action: qsTr("Fetch the full article") },
+                            { keys: "R", action: qsTr("Refresh") },
+                            { keys: "N", action: qsTr("Subscribe") },
+                            { keys: "Del", action: qsTr("Unsubscribe from the feed") },
+                            { keys: "O", action: qsTr("Menu") }
+                        ]
                     ]
-                ]
-                delegate: ColumnLayout {
-                    id: helpColumn
-                    required property var modelData
-                    Layout.alignment: Qt.AlignTop
-                    spacing: Math.round(help.ui * 0.5)
+                    delegate: ColumnLayout {
+                        id: helpColumn
+                        required property var modelData
+                        Layout.alignment: Qt.AlignTop
+                        spacing: Math.round(help.ui * 0.5)
 
-                    Repeater {
-                        model: helpColumn.modelData
-                        delegate: RowLayout {
-                            required property var modelData
-                            spacing: Math.round(help.ui * 1.2)
+                        Repeater {
+                            model: helpColumn.modelData
+                            delegate: RowLayout {
+                                required property var modelData
+                                spacing: Math.round(help.ui * 1.2)
 
-                            // Each key as a keycap.
-                            Row {
-                                Layout.preferredWidth: Math.round(help.ui * 5.6)
-                                spacing: 4
-                                Repeater {
-                                    model: modelData.keys.split("  ")
-                                    delegate: Rectangle {
-                                        required property string modelData
-                                        width: Math.max(height, cap.implicitWidth + Math.round(help.ui * 0.8))
-                                        height: Math.round(help.ui * 1.7)
-                                        radius: Math.min(4, theme.radius)
-                                        color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.06)
-                                        border.color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.14)
-                                        Label {
-                                            id: cap
-                                            anchors.centerIn: parent
-                                            text: parent.modelData
-                                            font.pixelSize: Math.round(help.ui * 0.82)
-                                            font.weight: Font.DemiBold
+                                // Each key as a keycap.
+                                Row {
+                                    Layout.preferredWidth: Math.round(help.ui * 5.6)
+                                    spacing: 4
+                                    Repeater {
+                                        model: modelData.keys.split("  ")
+                                        delegate: Rectangle {
+                                            required property string modelData
+                                            width: Math.max(height, cap.implicitWidth + Math.round(help.ui * 0.8))
+                                            height: Math.round(help.ui * 1.7)
+                                            radius: Math.min(4, theme.radius)
+                                            color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.06)
+                                            border.color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.14)
+                                            Label {
+                                                id: cap
+                                                anchors.centerIn: parent
+                                                text: parent.modelData
+                                                font.pixelSize: Math.round(help.ui * 0.82)
+                                                font.weight: Font.DemiBold
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            Label {
-                                text: modelData.action
-                                color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.8)
+                                Label {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: modelData.action
+                                    color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.8)
+                                }
                             }
                         }
                     }
