@@ -7,10 +7,12 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
 #include "backend.h"
+#include "cachednetwork.h"
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
@@ -37,7 +39,11 @@ int main(int argc, char *argv[]) {
     PortalFilePicker picker;
     Backend backend({}, &picker);
 
+    // Thumbnails load through the engine's network; kept on disk, they show
+    // at once the next time, and offline.
+    CachedNetworkFactory thumbnails(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbnails");
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&thumbnails);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);

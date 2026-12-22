@@ -122,9 +122,10 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
     if (!contentType.isEmpty())
         request.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
 
-    QNetworkReply *reply = verb == "GET" ? m_network.get(request)
-                         : verb == "DELETE" ? m_network.deleteResource(request)
-                                            : m_network.sendCustomRequest(request, verb, body);
+    QNetworkAccessManager &network = authenticated ? m_network : m_images;
+    QNetworkReply *reply = verb == "GET" ? network.get(request)
+                         : verb == "DELETE" ? network.deleteResource(request)
+                                            : network.sendCustomRequest(request, verb, body);
     // A reply whose context is gone still finishes, and is still freed.
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
     connect(reply, &QNetworkReply::finished, context, [reply, authenticated, done = std::move(done)] {

@@ -8,6 +8,8 @@
 #include <QUrlQuery>
 #include <functional>
 
+#include "cachednetwork.h"
+
 // One entry as the app shows it, parsed from Miniflux's JSON.
 struct Entry {
     qint64 id = 0;
@@ -71,12 +73,16 @@ public:
     // A plain GET of any URL, for images: never carries the API key, since
     // feed images live on other hosts.
     void fetch(const QUrl &url, QObject *context, Callback done);
+    // Where fetched images are kept between runs.
+    void setImageCache(const QString &directory) { m_images.setCacheDirectory(directory, 512LL * 1024 * 1024); }
 
 private:
     void send(const QByteArray &verb, const QUrl &url, const QByteArray &body, const QByteArray &contentType,
               bool authenticated, QObject *context, Callback done);
 
     QNetworkAccessManager m_network;
+    // Images only: the API's answers are never cached.
+    CachedNetwork m_images;
     QUrl m_server;
     QString m_apiKey;
 };

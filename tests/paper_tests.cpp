@@ -1,6 +1,7 @@
 #include <QFontInfo>
 #include <cmath>
 #include <QBuffer>
+#include <QDirIterator>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -477,14 +478,14 @@ private slots:
         };
         QVERIFY(load(1));
         QCOMPARE(backend->entries()->rowCount(), 3);
-        QVERIFY(server.requests.last().contains("starred=true"));
+        QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("starred=true"));
         QVERIFY(load(3));
         QCOMPARE(backend->listTitle(), QString("Design"));
         QCOMPARE(backend->entries()->rowCount(), 8);
-        QVERIFY(server.requests.last().contains("category_id=1"));
+        QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("category_id=1"));
         QVERIFY(load(7));
         QCOMPARE(backend->entries()->rowCount(), 4);
-        QVERIFY(server.requests.last().contains("feed_id=20"));
+        QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("feed_id=20"));
         QVERIFY(backend->listIsFeed());
         // Newest first.
         const auto &entries = backend->entries()->entries();
@@ -816,8 +817,8 @@ private slots:
         QTRY_VERIFY(!backend->loading());
         QCOMPARE(backend->listTitle(), QString("“margin article”"));
         QCOMPARE(backend->entries()->rowCount(), 4);
-        QVERIFY(server.requests.last().contains("search=margin article"));
-        QVERIFY(!server.requests.last().contains("feed_id"));
+        QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("search=margin article"));
+        QVERIFY(!server.requests.filter("GET /v1/entries?").last().contains("feed_id"));
         backend->clearSearch();
         QTRY_VERIFY(!backend->loading());
         QCOMPARE(backend->listTitle(), QString("Low Orbit"));
@@ -932,6 +933,38 @@ private slots:
         QVERIFY(backend->articleHtml().contains("src=\"image://article/"));
         backend->setImageWidth(1600);
         QVERIFY(backend->articleHtml().contains("width=\"1200\" height=\"600\""));
+    }
+
+    // The pictures in the articles listed are fetched before any is opened,
+    // into a cache on disk: the next run asks for none of them again, and an
+    // article shows its picture with the server gone.
+    void articlePicturesAreFetchedAheadAndKept() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_COMPARE(server.requests.filter("GET /img/").size(), backend->entries()->rowCount());
+            QCOMPARE(backend->entryIndex(), -1);
+            // Asked for is not yet kept: the last answers may be on their way.
+            const auto kept = [&] {
+                int files = 0;
+                for (QDirIterator it(dir.filePath("cache/images"), QDir::Files, QDirIterator::Subdirectories); it.hasNext(); it.next())
+                    ++files;
+                return files;
+            };
+            QTRY_COMPARE(kept(), backend->entries()->rowCount());
+        }
+        const int fetched = server.requests.filter("GET /img/").size();
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QTest::qWait(300);
+        QCOMPARE(server.requests.filter("GET /img/").size(), fetched);
+
+        server.down = true;
+        backend->selectEntry(1);
+        QTRY_VERIFY(backend->articleHtml().contains("src=\"image://article/"));
     }
 
     void opmlGoesThroughTheFilePicker() {

@@ -142,6 +142,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         highlightFollowsCurrentItem: false
         reuseItems: true
+        // Rows, and their thumbnails, are made two screens ahead of the reader.
+        cacheBuffer: Math.max(0, Math.round(list.height * 2))
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         onAtYEndChanged: if (list.atYEnd && backend.canLoadMore) backend.loadMore()
 

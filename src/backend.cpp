@@ -19,6 +19,10 @@
 namespace {
 
 constexpr int PageSize = 50;
+// Pictures fetched ahead: the first few of each article listed, a few at
+// a time, so they never crowd out the article being read.
+constexpr int PrefetchPerArticle = 6;
+constexpr int PrefetchParallel = 3;
 // Feeds refreshed at once: enough to be quick, few enough to be polite.
 constexpr int RefreshParallel = 4;
 // Ids asked for, and marked, at a time by Mark All in a filtered list.
@@ -58,6 +62,10 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
       m_picker(picker),
       m_ownedImages(new ArticleImages),
       m_images(m_ownedImages) {
+    // Tests keep their cache beside their config.
+    m_client.setImageCache(configFile.isEmpty()
+                               ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/images"
+                               : QFileInfo(configFile).absolutePath() + "/cache/images");
     // The list's header shows its source's count.
     connect(&m_sources, &SourceModel::dataChanged, this, &Backend::listChanged);
     connect(&m_sources, &SourceModel::modelReset, this, &Backend::listChanged);
@@ -221,6 +229,10 @@ void Backend::resetSession() {
     m_afterWrites.clear();
     m_sourcesWanted = false;
     m_imageRequests.clear();
+    // The old session's fetches will never answer.
+    m_prefetchQueue.clear();
+    m_prefetched.clear();
+    m_prefetching = 0;
     m_imageSizes.clear();
     m_icons.clear();
     m_iconRequests.clear();
@@ -553,6 +565,7 @@ void Backend::loadEntries(bool reset) {
             ++m_shownGeneration;
         }
         m_total = object.value("total").toInt() + m_departed;
+        prefetchImages(page);
         if (reset) {
             // A reload keeps the article that is open, when it is still
             // listed; another list starts with none.
@@ -1273,6 +1286,31 @@ void Backend::showArticle() {
         });
     }
     renderArticle();
+}
+
+void Backend::prefetchImages(const QList<Entry> &entries) {
+    for (const Entry &entry : entries) {
+        const QList<QUrl> images = ArticleHtml::sanitize(entry.content, QUrl(entry.url)).images;
+        for (const QUrl &url : images.mid(0, PrefetchPerArticle)) {
+            if (!m_prefetched.contains(url)) {
+                m_prefetched.insert(url);
+                m_prefetchQueue.append(url);
+            }
+        }
+    }
+    prefetchNext();
+}
+
+// Whatever the answer, the next one goes: a picture that failed is fetched
+// again when its article is opened.
+void Backend::prefetchNext() {
+    while (m_prefetching < PrefetchParallel && !m_prefetchQueue.isEmpty()) {
+        ++m_prefetching;
+        m_client.fetch(m_prefetchQueue.takeFirst(), m_session, [this](const Miniflux::Reply &) {
+            --m_prefetching;
+            prefetchNext();
+        });
+    }
 }
 
 void Backend::renderArticle() {

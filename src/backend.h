@@ -199,6 +199,10 @@ private:
     void refreshNext();
     void writeExport(const QUrl &target);
     void loadIcons(const QList<Source> &rows);
+    // The pictures in the articles listed, fetched into the disk cache
+    // before they are opened, a few at a time.
+    void prefetchImages(const QList<Entry> &entries);
+    void prefetchNext();
     // Forgets everything from the previous account, and every answer still
     // on its way from it.
     void resetSession();
@@ -279,6 +283,9 @@ private:
     int m_imageWidth = 680;
     QHash<QUrl, QSize> m_imageSizes;
     QSet<QUrl> m_imageRequests;
+    QList<QUrl> m_prefetchQueue;
+    QSet<QUrl> m_prefetched;
+    int m_prefetching = 0;
     // Feed id to image://article/icon-<id>, and the feeds already asked for.
     QHash<qint64, QString> m_icons;
     // Feed URLs already subscribed to, so discovery can say so.
