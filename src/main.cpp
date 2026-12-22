@@ -7,6 +7,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
@@ -32,6 +33,10 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon::fromTheme("paper-reader", QIcon(":/paper-reader.svg")));
 
     QQuickStyle::setStyle("Material");
+    // Menus and buttons light up under the pointer. Qt Quick Controls follow
+    // the platform theme here, and some, such as qt6ct's by default, turn
+    // hover off for every control.
+    QGuiApplication::styleHints()->setUseHoverEffects(true);
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.
