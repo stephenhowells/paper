@@ -51,8 +51,8 @@ Dialog {
         }
     }
 
+    // A layout computes its own implicitWidth, so the width goes on a child.
     ColumnLayout {
-        implicitWidth: Math.round(dialog.ui * 26)
         spacing: Math.round(dialog.ui * 0.7)
         LayoutMirroring.enabled: dialog.rightToLeft
         LayoutMirroring.childrenInherit: true
@@ -61,6 +61,7 @@ Dialog {
             id: address
             objectName: "subscribeField"
             Layout.fillWidth: true
+            Layout.preferredWidth: Math.round(dialog.ui * 26)
             placeholderText: qsTr("Feed or website address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
             enabled: !dialog.busy

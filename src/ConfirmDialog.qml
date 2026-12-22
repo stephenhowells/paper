@@ -36,8 +36,8 @@ Dialog {
     }
     onAccepted: if (dialog.action) dialog.action()
 
+    // A layout computes its own implicitWidth, so the width goes on a child.
     ColumnLayout {
-        implicitWidth: Math.round(dialog.ui * 24)
         spacing: Math.round(dialog.ui * 1.2)
         LayoutMirroring.enabled: dialog.rightToLeft
         LayoutMirroring.childrenInherit: true
@@ -46,6 +46,7 @@ Dialog {
 
         Label {
             Layout.fillWidth: true
+            Layout.preferredWidth: Math.round(dialog.ui * 24)
             text: dialog.message
             wrapMode: Text.Wrap
             color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.75)
