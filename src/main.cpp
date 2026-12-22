@@ -18,7 +18,7 @@
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("paper");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(PAPER_VERSION);
 
     // Matches the window to paper.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers

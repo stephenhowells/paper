@@ -59,6 +59,14 @@ bin/test                                  # builds, then runs the tests offscree
 cmake --install build --prefix ~/.local   # puts Paper in the app launcher
 ```
 
+To install it as a package instead, so pacman can update and remove it:
+
+```bash
+cd packaging && makepkg -si
+```
+
+The package is built from the last commit, so commit before building. It runs the tests, and its version is the one in `CMakeLists.txt`, plus the commit count and hash unless the commit is tagged `v<version>`. The finished `paper-*.pkg.tar.zst` installs on any Arch machine with `sudo pacman -U <file or URL>`.
+
 `bin/test` runs against an in-process fake Miniflux, so it needs no network. To check Paper against a real server, `build/paper_live_tests` reads `MINIFLUX_URL` and `MINIFLUX_API_KEY` and only reads (feeds, entries, one entry). With `PAPER_LIVE_WRITES=1` it also marks, stars and refreshes, so point that only at a throwaway server.
 
 ## Translations

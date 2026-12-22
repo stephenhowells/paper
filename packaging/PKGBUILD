@@ -1,0 +1,43 @@
+# Builds Paper as an Arch package from this checkout's committed code:
+#   cd packaging && makepkg -si
+# Uncommitted changes are left out, so a package always matches a commit.
+
+pkgname=paper
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='A calm, keyboard-first reader for Miniflux'
+arch=('x86_64')
+license=('MIT' 'OFL-1.1')
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'hicolor-icon-theme')
+makedepends=('cmake' 'git')
+checkdepends=('dbus')
+# A debug package would carry the source files, and the package is meant to be shared without them.
+options=('!debug')
+source=("paper::git+file://${startdir%/*}")
+sha256sums=('SKIP')
+
+# The version comes from CMakeLists.txt. A commit tagged v<version> builds as
+# that version; any other commit adds its count and hash, so each build is distinct.
+pkgver() {
+  cd paper
+  local version
+  version=$(sed -n 's/^project(paper VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+  if [[ $(git rev-parse -q --verify "refs/tags/v$version^{commit}") == $(git rev-parse HEAD) ]]; then
+    echo "$version"
+  else
+    printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
+}
+
+build() {
+  cmake -S paper -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+check() {
+  dbus-run-session -- ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}
