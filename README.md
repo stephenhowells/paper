@@ -1,0 +1,70 @@
+# Paper
+
+![Paper reading an article, with sources and the article list beside it](docs/screenshot.png)
+
+Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on Omarchy. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column, and it follows the Omarchy theme, language, corner rounding and text size as they change.
+
+## Setup
+
+1. In Miniflux, open **Settings → API Keys** and create a key.
+2. Start Paper, enter your server's address (`rss.example.org`, with or without `https://` or `/v1`) and paste the key.
+3. Paper checks both against the server before saving anything. A wrong address or key is reported in the window.
+
+The address and key are saved in `~/.config/paper/config.json`, which only you can read (the file is `0600` and its folder `0700`). To use another server, open the menu (`O`) and choose **Change Server…**.
+
+## Keyboard
+
+Every action has a key. Single-key shortcuts are off while a text field has the keyboard, so typing a search never triggers one.
+
+| Key | Action |
+|---|---|
+| `J` / `K` | Next or previous article (in the sources pane, the next or previous source) |
+| `H` / `L` | Move between panes |
+| `Enter` | Open the selection |
+| `Space` | Page down in the article, then the next unread |
+| `Shift+Space` | Page up |
+| `M` | Mark read or unread |
+| `S` | Star or unstar |
+| `A` | Mark all as read in this source, after asking |
+| `V` | Open the original in the browser |
+| `C` | Copy the link |
+| `F` | Fetch the full article through Miniflux |
+| `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
+| `/` | Search all articles (`Esc` clears it) |
+| `N` | Subscribe to a feed or a website |
+| `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
+| `O` | Menu: subscribe, import and export OPML, change server |
+| `1` `2` `3` | Show one, two or three panes |
+| `?` | Show or hide the shortcuts |
+| `Q` | Quit |
+
+Opening an article marks it read. A right click on a feed offers **Mark All as Read** and **Unsubscribe…**.
+
+## How it behaves
+
+- **Sources** lists Unread, Starred and Today, then each category with its feeds and their icons. Each shows a quiet count of what is unread.
+- **Articles** load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
+- **The article** is sanitized before it is shown: an allow-list of tags and attributes, links only to `http`, `https` and `mailto`, and no scripts, styles, forms or frames. A YouTube or Vimeo embed becomes a link to the video. Images load in the background and are drawn no wider than the column.
+- **Offline**, whatever has loaded stays readable. An action that fails, such as marking read, is undone and reported at the foot of the window, never silently dropped.
+
+Articles are drawn with Qt's rich text rather than a web engine. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and keeps Paper small and quick to open.
+
+## Build and install
+
+Paper needs CMake, a C++17 compiler, and Qt 6's base, declarative, SVG and Wayland modules, all part of Omarchy.
+
+```bash
+bin/build                                 # into build/
+bin/test                                  # builds, then runs the tests offscreen
+cmake --install build --prefix ~/.local   # puts Paper in the app launcher
+```
+
+`bin/test` runs against an in-process fake Miniflux, so it needs no network. To check Paper against a real server, `build/paper_live_tests` reads `MINIFLUX_URL` and `MINIFLUX_API_KEY` and only reads (feeds, entries, one entry). With `PAPER_LIVE_WRITES=1` it also marks, stars and refreshes, so point that only at a throwaway server.
+
+## Translations
+
+Every visible string goes through `qsTr`/`tr` and is listed in `src/i18n/en.json`. Paper ships Danish and Arabic so far. To add a language, copy `en.json` to `src/i18n/<code>.json` with an Omarchy language code, translate the values, and add the file to `src/resources.qrc`. The tests check that every catalog matches `en.json`, placeholders and plural forms included.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The file picker comes from [Omacut](https://github.com/omacom/omacut), and the theme and translator from the Omarchy app templates.
