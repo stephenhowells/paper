@@ -170,8 +170,9 @@ Item {
                 text: pane.article.title ?? ""
                 wrapMode: Text.Wrap
                 font.pixelSize: Math.round(pane.body * 1.6)
-                font.weight: Font.Bold
-                font.letterSpacing: -0.3
+                // SemiBold at its natural spacing: Instrument Sans's bold
+                // is dense, and tightened it clots at this size.
+                font.weight: Font.DemiBold
                 lineHeight: 0.96
                 color: pane.fg
             }

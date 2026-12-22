@@ -1181,8 +1181,9 @@ private slots:
         auto *sources = item(window->contentItem(), "sources");
         auto *entries = item(window->contentItem(), "entries");
         auto *reader = item(window->contentItem(), "reader");
-        // The reading face ships with Paper, roman and italic.
+        // Both faces ship with Paper: Literata to read, Instrument Sans for the rest.
         QCOMPARE(reader->property("readingFamily").toString(), QString("Literata"));
+        QCOMPARE(window->property("font").value<QFont>().family(), QString("Instrument Sans"));
         QFont italic("Literata");
         italic.setItalic(true);
         QVERIFY(QFontInfo(italic).italic() && QFontInfo(italic).family() == "Literata");

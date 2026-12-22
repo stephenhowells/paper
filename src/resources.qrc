@@ -14,6 +14,8 @@
         <file alias="FeedIcon.qml">FeedIcon.qml</file>
         <file alias="PrimaryButton.qml">PrimaryButton.qml</file>
         <file alias="RoundedCorners.qml">RoundedCorners.qml</file>
+        <file alias="fonts/InstrumentSans.ttf">fonts/InstrumentSans.ttf</file>
+        <file alias="fonts/InstrumentSans-Italic.ttf">fonts/InstrumentSans-Italic.ttf</file>
         <file alias="fonts/Literata.ttf">fonts/Literata.ttf</file>
         <file alias="fonts/Literata-Italic.ttf">fonts/Literata-Italic.ttf</file>
         <file alias="paper.svg">../share/paper.svg</file>

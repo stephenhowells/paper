@@ -69,4 +69,4 @@ Every visible string goes through `qsTr`/`tr` and is listed in `src/i18n/en.json
 
 MIT. See [LICENSE](LICENSE). The file picker comes from [Omacut](https://github.com/omacom/omacut), and the theme and translator from the Omarchy app templates.
 
-The reading column is set in [Literata](https://github.com/googlefonts/literata), compiled into the app under the SIL Open Font License; see [src/fonts/OFL.txt](src/fonts/OFL.txt).
+Paper is set in [Instrument Sans](https://github.com/Instrument/instrument-sans), with the reading column in [Literata](https://github.com/googlefonts/literata). Both are compiled into the app under the SIL Open Font License; see [src/fonts](src/fonts).

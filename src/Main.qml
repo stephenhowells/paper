@@ -13,6 +13,12 @@ ApplicationWindow {
     title: "Paper"
     color: theme.background
     font.pixelSize: win.ui
+    // Instrument Sans ships with Paper, for everything but the article
+    // body: narrow and editorial, it sits beside Literata. Scripts it
+    // doesn't cover, such as Arabic, fall back to the system's fonts.
+    font.family: sans.status === FontLoader.Ready ? sans.font.family : "Sans Serif"
+    FontLoader { id: sans; source: "qrc:/fonts/InstrumentSans.ttf" }
+    FontLoader { source: "qrc:/fonts/InstrumentSans-Italic.ttf" }
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent

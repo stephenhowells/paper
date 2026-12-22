@@ -97,7 +97,7 @@ Item {
             horizontalAlignment: Text.AlignLeft
             elide: Text.ElideRight
             font.pixelSize: Math.round(pane.ui * 1.7)
-            font.weight: Font.Bold
+            font.weight: Font.DemiBold
         }
 
         Field {
@@ -256,7 +256,7 @@ Item {
                     elide: Text.ElideRight
                     lineHeight: 1.08
                     font.pixelSize: Math.round(pane.ui * 1.05)
-                    font.weight: row.unread ? Font.Bold : Font.Normal
+                    font.weight: row.unread ? Font.DemiBold : Font.Normal
                     color: row.unread || row.current ? pane.fg : theme.quiet(0.58, row.surface)
                 }
 
