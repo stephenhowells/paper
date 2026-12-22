@@ -19,6 +19,8 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | Key | Action |
 |---|---|
 | `J` / `K` | Next or previous article (in the sources pane, the next or previous source) |
+| `Shift+J` / `Shift+K` | Next or previous source, from any pane |
+| `G` then `U`, `S` or `T` | Go to Unread, Starred or Today |
 | `H` / `L` | Move between panes |
 | `Enter` | Open the selection |
 | `Space` | Page down in the article, then the next unread |

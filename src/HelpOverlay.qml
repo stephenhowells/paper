@@ -78,6 +78,10 @@ Popup {
                     model: [
                         [
                             { keys: "J  K", action: qsTr("Next or previous article") },
+                            { keys: "Shift  J  K", action: qsTr("Next or previous source") },
+                            { keys: "G  U", action: qsTr("Go to Unread") },
+                            { keys: "G  S", action: qsTr("Go to Starred") },
+                            { keys: "G  T", action: qsTr("Go to Today") },
                             { keys: "H  L", action: qsTr("Move between panes") },
                             { keys: "Space", action: qsTr("Page down, then the next unread") },
                             { keys: "Shift  Space", action: qsTr("Page up") },

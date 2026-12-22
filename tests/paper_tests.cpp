@@ -1214,6 +1214,31 @@ private slots:
         QTest::keyClick(window, Qt::Key_J);
         QCOMPARE(backend.entryIndex(), 0);
 
+        // Shift with J or K steps through the sources from the articles, and
+        // G with a letter goes to a smart list, leaving the keyboard where it is.
+        QTest::keyClick(window, Qt::Key_J, Qt::ShiftModifier);
+        QCOMPARE(backend.sourceIndex(), 2);
+        QTest::keyClick(window, Qt::Key_K, Qt::ShiftModifier);
+        QCOMPARE(backend.sourceIndex(), 1);
+        QTest::keyClick(window, Qt::Key_G);
+        QTest::keyClick(window, Qt::Key_U);
+        QCOMPARE(backend.sourceIndex(), 0);
+        QTRY_VERIFY(!backend.loading() && !backend.listPending());
+        // With an article open, S here finishes G S: it stars nothing.
+        QTest::keyClick(window, Qt::Key_J);
+        QVERIFY(backend.entryIndex() >= 0);
+        QTest::qWait(200);
+        const int writes = server.requests.filter("PUT /v1/entries").size();
+        QTest::keyClick(window, Qt::Key_G);
+        QTest::keyClick(window, Qt::Key_S);
+        QCOMPARE(backend.sourceIndex(), 1);
+        QCOMPARE(window->property("focusPane").toInt(), 1);
+        QTRY_VERIFY(!backend.loading() && !backend.listPending());
+        QTest::qWait(100);
+        QCOMPARE(server.requests.filter("PUT /v1/entries").size(), writes);
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(backend.entryIndex(), 0);
+
         auto *sources = item(window->contentItem(), "sources");
         auto *entries = item(window->contentItem(), "entries");
         auto *reader = item(window->contentItem(), "reader");

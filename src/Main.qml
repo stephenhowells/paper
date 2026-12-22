@@ -136,6 +136,12 @@ ApplicationWindow {
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: win.close() }
     Shortcut { sequence: "J"; enabled: !win.typing; onActivated: win.step(1) }
     Shortcut { sequence: "K"; enabled: !win.typing; onActivated: win.step(-1) }
+    // The sources, from any pane: Shift steps through them, G goes to one.
+    Shortcut { sequence: "Shift+J"; enabled: !win.typing; onActivated: sources.step(1) }
+    Shortcut { sequence: "Shift+K"; enabled: !win.typing; onActivated: sources.step(-1) }
+    Shortcut { sequence: "G, U"; enabled: !win.typing; onActivated: backend.selectSource(0) }
+    Shortcut { sequence: "G, S"; enabled: !win.typing; onActivated: backend.selectSource(1) }
+    Shortcut { sequence: "G, T"; enabled: !win.typing; onActivated: backend.selectSource(2) }
     Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.step(1) }
     Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.step(-1) }
     // H and L move toward the left and right of the screen, so they follow
