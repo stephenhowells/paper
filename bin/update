@@ -1,0 +1,54 @@
+#!/bin/bash
+# Brings Paper up to date: pulls the latest code, builds the package from it
+# and installs it with pacman. Run it from anywhere:
+#   ~/Code/paper/bin/update
+set -euo pipefail
+
+# Everything is in a function that bash reads whole before running, so the
+# pull can replace this file while it runs.
+main() {
+    local root
+    root="$(cd "$(dirname "$0")/.." && pwd)"
+    cd "$root"
+
+    if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+        echo "Your checkout has changes of its own, so nothing was updated:" >&2
+        git status --short --untracked-files=no >&2
+        exit 1
+    fi
+
+    echo "==> Pulling the latest Paper"
+    git pull --ff-only
+
+    # The copy installed by hand into ~/.local before Paper was a package
+    # shows up in the launcher as a second, older Paper.
+    local old
+    for old in ~/.local/bin/paper ~/.local/share/applications/paper.desktop \
+               ~/.local/share/icons/hicolor/scalable/apps/paper.svg; do
+        if [[ -e $old ]]; then
+            echo "==> Removing the old copy: $old"
+            rm -f "$old"
+        fi
+    done
+    # Its server and key carry over, readable by you alone, as before.
+    if [[ -f ~/.config/paper/config.json && ! -e ~/.config/paper-reader/config.json ]]; then
+        echo "==> Keeping your server and key from the old copy"
+        mkdir -p -m 700 ~/.config/paper-reader
+        install -m 600 ~/.config/paper/config.json ~/.config/paper-reader/config.json
+    fi
+
+    echo "==> Building and installing"
+    cd packaging
+    rm -f -- *.pkg.tar.zst
+    # -s installs what the build needs, -i the package, -c clears the build
+    # files away, and -f builds again even when the version is unchanged.
+    makepkg -sicf --noconfirm
+
+    if pgrep -x paper-reader >/dev/null || pgrep -x paper >/dev/null; then
+        echo "==> Paper is open: quit it (Q) and open it again to use the new version."
+    fi
+    echo "==> Paper $(pacman -Q paper-reader | cut -d' ' -f2) is installed."
+}
+
+main "$@"
+exit

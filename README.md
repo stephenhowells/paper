@@ -74,6 +74,8 @@ To install it as a package instead, so pacman can update and remove it:
 cd packaging && makepkg -si
 ```
 
+To update later, `bin/update` pulls the latest code, then builds and installs the package. It also removes a copy installed by hand into `~/.local` and keeps its server and key.
+
 The package is built from the last commit, so commit before building. It runs the tests, and its version is the one in `CMakeLists.txt`, plus the commit count and hash unless the commit is tagged `v<version>`. The finished `paper-reader-*.pkg.tar.zst` installs on any Arch machine with `sudo pacman -U <file or URL>`.
 
 `bin/test` runs against an in-process fake Miniflux, so it needs no network. To check Paper against a real server, `build/paper_live_tests` reads `MINIFLUX_URL` and `MINIFLUX_API_KEY` and only reads (feeds, entries, one entry). With `PAPER_LIVE_WRITES=1` it also marks, stars and refreshes, so point that only at a throwaway server.
