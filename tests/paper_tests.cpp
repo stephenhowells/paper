@@ -989,6 +989,41 @@ private slots:
         QVERIFY(theme.light());
     }
 
+    // D shows a dark desktop theme light with Paper's own light palette,
+    // keeping the theme's accent only where it still reads on it; Paper
+    // remembers the choice, and a second D follows the desktop again.
+    void appearanceTogglesAndIsRemembered() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        // A pale accent, lost on a light page; then a deep one, which isn't.
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#f0e68c\"\n"
+                                                         "background = \"#101010\"\n"
+                                                         "foreground = \"#eeeeee\"\n"));
+        {
+            Theme theme(dir.path());
+            QVERIFY(!theme.light());
+            QSignalSpy changed(&theme, &Theme::changed);
+            theme.toggleAppearance();
+            QCOMPARE(changed.size(), 1);
+            QVERIFY(theme.light());
+            QCOMPARE(theme.appearance(), QString("light"));
+            QVERIFY(theme.background().lightness() > 230);
+            QVERIFY(theme.foreground().lightness() < 40);
+            QVERIFY(theme.accent() != QColor("#f0e68c"));
+        }
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#7a1f9c\"\n"
+                                                         "background = \"#101010\"\n"
+                                                         "foreground = \"#eeeeee\"\n"));
+        Theme theme(dir.path());
+        QVERIFY(theme.light());
+        QCOMPARE(theme.accent(), QColor("#7a1f9c"));
+        theme.toggleAppearance();
+        QCOMPARE(theme.appearance(), QString("desktop"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.background(), QColor("#101010"));
+        QCOMPARE(Theme(dir.path()).appearance(), QString("desktop"));
+    }
+
     // Quiet text is as quiet as asked, until that would drop below 4.5:1
     // against what it sits on, a selected row included.
     void quietTextKeepsItsContrast() {

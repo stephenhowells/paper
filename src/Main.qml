@@ -173,6 +173,7 @@ ApplicationWindow {
     Shortcut { sequence: "/"; enabled: !win.typing; onActivated: { win.panes = Math.max(win.panes, 2); win.focusPane = 1; entries.openSearch() } }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: subscribeDialog.open() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
+    Shortcut { sequence: "D"; enabled: !win.typing; onActivated: theme.toggleAppearance() }
     Shortcut {
         sequence: "Delete"
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed && !backend.listPending
@@ -296,6 +297,10 @@ ApplicationWindow {
         PaperMenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
         PaperMenuItem { text: qsTr("Export Subscriptions…"); onTriggered: backend.exportOpml() }
         MenuSeparator {}
+        PaperMenuItem {
+            text: theme.light ? qsTr("Switch to Dark") : qsTr("Switch to Light")
+            onTriggered: theme.toggleAppearance()
+        }
         PaperMenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
         PaperMenuItem { text: qsTr("Keyboard Shortcuts"); onTriggered: help.open() }
     }

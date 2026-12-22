@@ -29,6 +29,9 @@ class Theme : public QObject {
     // The desktop's text size in px, as `omarchy display text size` sets it
     // (12 by default). Paper is mostly text, so all of its type scales from it.
     Q_PROPERTY(int textSize READ textSize NOTIFY changed)
+    // "desktop" to look as the Omarchy theme does, or "light" or "dark" when
+    // the user has picked the other (D). Kept between runs.
+    Q_PROPERTY(QString appearance READ appearance NOTIFY changed)
 
 public:
     // Tests pass a temp directory, a fake hyprctl, and their own event socket.
@@ -45,6 +48,10 @@ public:
     int radius() const { return m_radius; }
     int corner() const { return std::clamp(m_radius, 6, 10); }
     int textSize() const { return m_textSize; }
+    QString appearance() const { return m_appearance; }
+    // Light if it is dark, dark if it is light. Back at the desktop's own,
+    // it follows the desktop again.
+    Q_INVOKABLE void toggleAppearance();
 
     // The foreground at `strength` over `surface` (the background when
     // invalid; a translucent one is laid on the background first), made
@@ -71,11 +78,19 @@ signals:
 private:
     QColor color(const QString &key) const;
     void reload();
+    // Lays the appearance over the desktop's palette; `changed` is emitted
+    // when anything differs, or when `force` says the text size did.
+    void apply(bool force = false);
     void refreshRounding();
 
     QString m_directory;
     QString m_shellConfig;
     int m_textSize = 12;
+    QString m_settingsFile;
+    QString m_appearance = "desktop";
+    // The Omarchy theme's palette as read, and the one shown.
+    QHash<QString, QColor> m_desktopColors;
+    bool m_desktopLight = false;
     QHash<QString, QColor> m_colors;
     bool m_light = false;
     QFileSystemWatcher m_watcher;

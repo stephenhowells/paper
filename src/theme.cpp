@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,17 @@ const QHash<QString, QColor> &fallbackColors() {
         {"selection", QColor("#3a3a40")}, {"muted", QColor("#5c5c66")},    {"red", QColor("#f7768e")},
         {"green", QColor("#9ece6a")},   {"yellow", QColor("#e0af68")},     {"orange", QColor("#ff9e64")},
         {"blue", QColor("#7aa2f7")},    {"magenta", QColor("#bb9af7")},    {"cyan", QColor("#7dcfff")},
+    };
+    return colors;
+}
+
+// Paper's own light surface, for a dark desktop theme shown light.
+const QHash<QString, QColor> &lightColors() {
+    static const QHash<QString, QColor> colors{
+        {"accent", QColor("#2f6bd8")},  {"background", QColor("#f7f6f3")}, {"foreground", QColor("#1d1d20")},
+        {"selection", QColor("#e2e0da")}, {"muted", QColor("#8b8a86")},    {"red", QColor("#c4372d")},
+        {"green", QColor("#2f7d32")},   {"yellow", QColor("#8f6a00")},     {"orange", QColor("#b85a00")},
+        {"blue", QColor("#2f6bd8")},    {"magenta", QColor("#8a44b8")},    {"cyan", QColor("#00808c")},
     };
     return colors;
 }
@@ -50,7 +62,13 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
       // `omarchy display text size` writes the user's choice here; tests keep
       // theirs beside the theme directory. (Plain reads it the same way.)
       m_shellConfig(directory.isEmpty() ? QDir::homePath() + "/.config/omarchy/shell.toml"
-                                        : directory + "/shell.toml") {
+                                        : directory + "/shell.toml"),
+      m_settingsFile(directory.isEmpty()
+                         ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/paper-reader/settings.ini"
+                         : directory + "/settings.ini") {
+    const QString saved = QSettings(m_settingsFile, QSettings::IniFormat).value("appearance").toString();
+    if (saved == "light" || saved == "dark")
+        m_appearance = saved;
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -252,13 +270,40 @@ void Theme::reload() {
         textSize = 12;
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light || textSize != m_textSize) {
-        m_colors = palette.colors;
+    m_desktopColors = palette.colors;
+    m_desktopLight = palette.colors.isEmpty() ? false : palette.light;
+    const bool sized = textSize != m_textSize;
+    m_textSize = textSize;
+    apply(sized);
+}
+
+void Theme::apply(bool force) {
+    const bool light = m_appearance == "desktop" ? m_desktopLight : m_appearance == "light";
+    QHash<QString, QColor> colors = m_desktopColors;
+    if (light != m_desktopLight) {
+        // A desktop theme has one side only, so Paper's own palette stands in
+        // for the other, keeping the theme's accent where it still shows.
+        colors = light ? lightColors() : fallbackColors();
+        const QColor accent = m_desktopColors.value("accent");
+        if (accent.isValid() && contrastBetween(accent, colors.value("background")) >= 3)
+            colors.insert("accent", accent);
+    }
+    if (force || colors != m_colors || light != m_light) {
+        m_colors = colors;
         m_light = light;
-        m_textSize = textSize;
         emit changed();
     }
+}
+
+void Theme::toggleAppearance() {
+    const bool light = !m_light;
+    m_appearance = light == m_desktopLight ? "desktop" : light ? "light" : "dark";
+    QSettings settings(m_settingsFile, QSettings::IniFormat);
+    if (m_appearance == "desktop")
+        settings.remove("appearance");
+    else
+        settings.setValue("appearance", m_appearance);
+    apply(true);
 }
 
 int Theme::readBaseSize(const QString &path) {

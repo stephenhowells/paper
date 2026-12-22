@@ -102,6 +102,7 @@ Popup {
                             { keys: "R", action: qsTr("Refresh") },
                             { keys: "N", action: qsTr("Subscribe") },
                             { keys: "Del", action: qsTr("Unsubscribe from the feed") },
+                            { keys: "D", action: qsTr("Switch light and dark") },
                             { keys: "O", action: qsTr("Menu") }
                         ]
                     ]

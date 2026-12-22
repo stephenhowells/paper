@@ -35,7 +35,8 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `/` | Search all articles (`Esc` clears it) |
 | `N` | Subscribe to a feed or a website |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
-| `O` | Menu: subscribe, import and export OPML, change server |
+| `D` | Switch between light and dark |
+| `O` | Menu: subscribe, import and export OPML, switch light and dark, change server |
 | `1` `2` `3` | Show one, two or three panes |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
@@ -47,6 +48,7 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **Sources** lists Unread, Starred and Today, then each category with its feeds and their icons. Each shows a quiet count of what is unread.
 - **Articles** load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
 - **The article** is sanitized before it is shown: an allow-list of tags and attributes, links only to `http`, `https` and `mailto`, and no scripts, styles, forms or frames. A YouTube or Vimeo embed becomes a link to the video. Images load in the background and are drawn no wider than the column.
+- **Light and dark** follow the Omarchy theme. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
 - **Offline**, whatever has loaded stays readable. An action that fails, such as marking read, is undone and reported at the foot of the window, never silently dropped.
 
 Articles are drawn with Qt's rich text rather than a web engine. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and keeps Paper small and quick to open.
