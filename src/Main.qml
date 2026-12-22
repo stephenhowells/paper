@@ -299,7 +299,7 @@ ApplicationWindow {
         implicitHeight: Math.round(win.ui * 2.4)
         leftInset: 5
         rightInset: 5
-        background: RowHighlight { on: menuItem.highlighted && menuItem.enabled }
+        background: RowHighlight { on: menuItem.highlighted; active: menuItem.enabled }
     }
 
     Menu {

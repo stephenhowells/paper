@@ -304,7 +304,7 @@ Dialog {
                     highlighted: category.highlightedIndex === index
                     leftInset: 5
                     rightInset: 5
-                    background: RowHighlight { on: option.highlighted || option.hovered }
+                    background: RowHighlight { on: option.highlighted }
                     contentItem: Label {
                         text: modelData.title
                         textFormat: Text.PlainText
