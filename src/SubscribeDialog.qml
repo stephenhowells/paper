@@ -297,10 +297,14 @@ Dialog {
                 }
                 // Category names come from the server: never read as markup.
                 delegate: ItemDelegate {
+                    id: option
                     required property var modelData
                     required property int index
                     width: ListView.view.width
                     highlighted: category.highlightedIndex === index
+                    leftInset: 5
+                    rightInset: 5
+                    background: RowHighlight { on: option.highlighted || option.hovered }
                     contentItem: Label {
                         text: modelData.title
                         textFormat: Text.PlainText

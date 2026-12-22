@@ -262,9 +262,14 @@ ApplicationWindow {
         }
     }
 
-    // Rows a little tighter than Material's 48 px, closer to the text.
+    // Rows a little tighter than Material's 48 px, closer to the text, lit
+    // under the pointer.
     component PaperMenuItem: MenuItem {
+        id: menuItem
         implicitHeight: Math.round(win.ui * 2.4)
+        leftInset: 5
+        rightInset: 5
+        background: RowHighlight { on: menuItem.highlighted && menuItem.enabled }
     }
 
     Menu {
