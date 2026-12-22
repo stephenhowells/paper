@@ -254,6 +254,8 @@ Item {
         }
     }
 
+    WheelScroll { flickable: flick; notch: Math.round(pane.body * 1.18 * 3) }
+
     // Every action on the article, quiet until the pointer comes near.
     Column {
         id: rail

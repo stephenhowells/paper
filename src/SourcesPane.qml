@@ -150,6 +150,8 @@ Rectangle {
         }
     }
 
+    WheelScroll { flickable: list; notch: Math.round(pane.ui * 2.3 * 3) }
+
     // The empty state is a message, never a blank pane.
     Label {
         anchors.centerIn: parent

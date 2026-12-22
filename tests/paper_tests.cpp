@@ -1290,6 +1290,48 @@ private slots:
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
+    // A wheel's notch scrolls a few lines even though Wayland also reports it
+    // as 15 px, which is all Qt would scroll; a touchpad's gesture still
+    // scrolls by the distance the fingers moved.
+    void windowScrollsANotchAtATime() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
+        w.window->resize(1280, 460);
+        auto *list = item(w.window->contentItem(), "entryList");
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 300);
+        const QPointF centre = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+        auto wheel = [&](QPoint pixels, QPoint angle, Qt::ScrollPhase phase) {
+            QWheelEvent event(centre, w.window->mapToGlobal(centre), pixels, angle, Qt::NoButton, Qt::NoModifier,
+                              phase, false);
+            QGuiApplication::sendEvent(w.window, &event);
+        };
+
+        wheel({0, -15}, {0, -120}, Qt::NoScrollPhase);
+        QTRY_VERIFY(list->property("contentY").toReal() >= 60);
+        QTest::qWait(250);
+        const qreal notch = list->property("contentY").toReal();
+        // Two more notches straight after each other go twice as far again.
+        wheel({0, -15}, {0, -120}, Qt::NoScrollPhase);
+        wheel({0, -15}, {0, -120}, Qt::NoScrollPhase);
+        QTRY_COMPARE(list->property("contentY").toReal(), notch * 3);
+
+        // Five small moves of the fingers, 50 px in all.
+        wheel({0, 0}, {0, 0}, Qt::ScrollBegin);
+        for (int i = 0; i < 5; ++i) {
+            wheel({0, -10}, {0, -40}, Qt::ScrollUpdate);
+            QTest::qWait(16);
+        }
+        QTRY_VERIFY(list->property("contentY").toReal() > notch * 3 + 20);
+        QVERIFY(list->property("contentY").toReal() <= notch * 3 + 50);
+        wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     // A narrow tile shows one pane at a time, following the keyboard, and
     // Return opens the first article.
     void windowFitsANarrowTile() {

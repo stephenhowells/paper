@@ -341,6 +341,8 @@ Item {
         }
     }
 
+    WheelScroll { flickable: list }
+
     Label {
         objectName: "emptyEntries"
         anchors.centerIn: list

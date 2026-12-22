@@ -15,6 +15,7 @@
         <file alias="PrimaryButton.qml">PrimaryButton.qml</file>
         <file alias="RoundedCorners.qml">RoundedCorners.qml</file>
         <file alias="RowHighlight.qml">RowHighlight.qml</file>
+        <file alias="WheelScroll.qml">WheelScroll.qml</file>
         <file alias="fonts/InstrumentSans.ttf">fonts/InstrumentSans.ttf</file>
         <file alias="fonts/InstrumentSans-Italic.ttf">fonts/InstrumentSans-Italic.ttf</file>
         <file alias="fonts/Literata.ttf">fonts/Literata.ttf</file>
