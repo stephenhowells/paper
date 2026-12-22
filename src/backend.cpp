@@ -1015,17 +1015,22 @@ void Backend::refreshNext() {
     });
 }
 
-void Backend::openOriginal() {
+QString Backend::originalUrl() {
     const QVariantMap entry = article();
     if (entry.isEmpty())
-        return;
+        return {};
     // Only a web page: a feed can name any URL, and the desktop opens any.
     const QUrl url(entry.value("url").toString(), QUrl::StrictMode);
     if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http")) {
         emit notice(tr("This article has no web page to open."), true);
-        return;
+        return {};
     }
-    QDesktopServices::openUrl(url);
+    return url.toString(QUrl::FullyEncoded);
+}
+
+void Backend::openOriginal() {
+    if (const QString url = originalUrl(); !url.isEmpty())
+        QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
 }
 
 void Backend::copyLink() {

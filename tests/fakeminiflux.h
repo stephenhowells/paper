@@ -87,7 +87,7 @@ public:
             {"id", id},
             {"feed_id", feed.id},
             {"title", title},
-            {"url", QStringLiteral("https://example.org/%1").arg(id)},
+            {"url", QStringLiteral("%1/page/%2").arg(url()).arg(id)},
             {"author", "A. Writer"},
             {"content", QStringLiteral("<p>First paragraph of %1.</p><script>alert(1)</script>"
                                        "<p><img src=\"%2/img/%3.png\" alt=\"\"></p><p>Second paragraph.</p>")
@@ -164,6 +164,10 @@ private:
             extra = "Location: " + redirectTo.toUtf8() + url.toEncoded() + "\r\n";
         } else if (signIn && url.path().startsWith("/v1/")) {
             response = "<!doctype html><title>Sign in</title><form>…</form>";
+            type = "text/html";
+        } else if (url.path().startsWith("/page/")) {
+            // Each article's original, for the reader's browser.
+            response = "<!doctype html><title>Original " + url.path().mid(6).toUtf8() + "</title><p>The original.</p>";
             type = "text/html";
         } else if (url.path().startsWith("/img/")) {
             // Any picture not set by the test is a small grey square.

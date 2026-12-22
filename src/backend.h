@@ -109,6 +109,10 @@ public:
     // Marks the list named by `listKey` read, if it is still the one shown.
     Q_INVOKABLE void markAllRead(const QString &listKey);
     Q_INVOKABLE void refresh();
+    // The article's web page, for the reader to show (V); empty, and said
+    // so, when it has none.
+    Q_INVOKABLE QString originalUrl();
+    // Opens the article's web page in the desktop's browser (Shift+V).
     Q_INVOKABLE void openOriginal();
     Q_INVOKABLE void copyLink();
     Q_INVOKABLE void fetchFullContent();

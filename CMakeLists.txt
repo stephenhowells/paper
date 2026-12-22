@@ -10,7 +10,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus WebEngineQuick Test)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -23,13 +23,14 @@ target_link_libraries(paper_core PUBLIC
 target_compile_options(paper_core PUBLIC -Wall -Wextra)
 
 add_executable(paper-reader src/main.cpp src/resources.qrc)
-target_link_libraries(paper-reader PRIVATE paper_core)
+# Qt WebEngine shows web pages in the reader; it starts with the first one.
+target_link_libraries(paper-reader PRIVATE paper_core Qt6::WebEngineQuick)
 target_compile_definitions(paper-reader PRIVATE PAPER_VERSION="${PROJECT_VERSION}")
 
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
 add_executable(paper_tests tests/paper_tests.cpp src/resources.qrc)
-target_link_libraries(paper_tests PRIVATE paper_core Qt6::Test)
+target_link_libraries(paper_tests PRIVATE paper_core Qt6::Test Qt6::WebEngineQuick)
 add_test(NAME paper_tests COMMAND paper_tests)
 set_tests_properties(paper_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 

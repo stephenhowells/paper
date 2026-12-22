@@ -2,6 +2,7 @@
 #include <cmath>
 #include <QBuffer>
 #include <QDirIterator>
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -1425,6 +1426,47 @@ private slots:
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
+    // V shows the article's original in the reader, in place of the article;
+    // Esc, V again, or another article goes back to reading.
+    void windowShowsTheOriginalInTheReader() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend &backend = *w.backend;
+        QTRY_VERIFY(backend.entries()->rowCount() == 9 && !backend.loading());
+        QQuickWindow *window = w.window;
+        auto *reader = item(window->contentItem(), "reader");
+        auto *column = item(window->contentItem(), "articleColumn");
+
+        QTest::keyClick(window, Qt::Key_J);
+        const QString original = backend.article().value("url").toString();
+        QTest::keyClick(window, Qt::Key_V);
+        QVERIFY(reader->property("browsing").toBool());
+        QObject *view = nullptr;
+        QTRY_VERIFY((view = item(window->contentItem(), "webView")));
+        QCOMPARE(view->property("url").toUrl(), QUrl(original));
+        QTRY_COMPARE(view->property("title").toString(), "Original " + QString::number(backend.article().value("id").toLongLong()));
+        QVERIFY(!column->isVisible());
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!reader->property("browsing").toBool());
+        QTRY_VERIFY(column->isVisible());
+
+        QTest::keyClick(window, Qt::Key_V);
+        QVERIFY(reader->property("browsing").toBool());
+        QTest::keyClick(window, Qt::Key_V);
+        QVERIFY(!reader->property("browsing").toBool());
+
+        QTest::keyClick(window, Qt::Key_V);
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(backend.entryIndex(), 1);
+        QVERIFY(!reader->property("browsing").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     // A narrow tile shows one pane at a time, following the keyboard, and
     // Return opens the first article.
     void windowFitsANarrowTile() {
@@ -1554,5 +1596,16 @@ private slots:
     }
 };
 
-QTEST_MAIN(PaperTests)
+// QTEST_MAIN, with Qt WebEngine set up before the application, as Paper does.
+int main(int argc, char *argv[]) {
+    // The pages the tests open are the fake server's own, and a container
+    // may not allow Chromium's sandbox.
+    qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
+    QtWebEngineQuick::initialize();
+    QGuiApplication app(argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi, true);
+    PaperTests tests;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&tests, argc, argv);
+}
 #include "paper_tests.moc"

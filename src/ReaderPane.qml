@@ -12,6 +12,15 @@ Item {
     // Asked for from the rail when the list is out of view.
     signal back()
     property bool canGoBack: false
+    // A web page shown in place of the article: its original, or a link
+    // from it. Empty while the article shows.
+    property string page: ""
+    readonly property bool browsing: pane.page !== ""
+    // The keyboard is in the page.
+    readonly property bool webFocused: pane.webPage ? pane.webPage.focused : false
+    // The loader's page, loosely typed: naming its type would load Qt
+    // WebEngine with the window rather than with the first page.
+    readonly property var webPage: web.item
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property int body: Math.round(theme.textSize * 1.5)
@@ -58,8 +67,28 @@ Item {
         }
     }
 
+    // Shows the article's original here (V); again, back to the article.
+    function toggleOriginal() {
+        if (pane.browsing)
+            pane.page = ""
+        else if (pane.hasArticle)
+            pane.page = backend.originalUrl()
+    }
+
+    // The page shown, or the article's own, in the desktop's browser.
+    function openInBrowser() {
+        if (pane.browsing && pane.webPage)
+            Qt.openUrlExternally(pane.webPage.current)
+        else
+            backend.openOriginal()
+    }
+
     // Pages down; false when already at the end, so Space can move on.
     function pageDown() {
+        if (pane.browsing && pane.webPage) {
+            pane.webPage.scroll(0.88)
+            return true
+        }
         if (!pane.hasArticle)
             return false
         const end = Math.max(0, flick.contentHeight - flick.height)
@@ -71,6 +100,10 @@ Item {
     }
 
     function pageUp() {
+        if (pane.browsing && pane.webPage) {
+            pane.webPage.scroll(-0.88)
+            return
+        }
         scroll.to = Math.max(0, flick.contentY - flick.height * 0.88)
         scroll.restart()
     }
@@ -104,6 +137,7 @@ Item {
             if (id === undefined || id === articleWatch.shownId)
                 return
             articleWatch.shownId = id
+            pane.page = ""
             scroll.stop()
             flick.contentY = 0
             fadeIn.restart()
@@ -113,7 +147,7 @@ Item {
     Flickable {
         id: flick
         anchors.fill: parent
-        visible: pane.hasArticle
+        visible: pane.hasArticle && !pane.browsing
         contentWidth: width
         contentHeight: column.y + column.height + pane.ui * 6
         boundsBehavior: Flickable.StopAtBounds
@@ -245,7 +279,14 @@ Item {
                       + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55, theme.background) + "; margin-top: 6px; }"
                       + "hr { color: " + pane.shade(0.8) + "; }"
                       + "</style></head><body>" + backend.articleHtml + "</body></html>"
-                onLinkActivated: (link) => Qt.openUrlExternally(link)
+                // A web link opens here; the sanitizer lets through mail
+                // links too, which go to the desktop.
+                onLinkActivated: (link) => {
+                    if (/^https?:/i.test(link))
+                        pane.page = link
+                    else
+                        Qt.openUrlExternally(link)
+                }
 
                 HoverHandler {
                     cursorShape: bodyText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
@@ -255,6 +296,24 @@ Item {
     }
 
     WheelScroll { flickable: flick; notch: Math.round(pane.body * 1.18 * 3) }
+
+    // Qt WebEngine starts only when a page is first shown.
+    Loader {
+        id: web
+        objectName: "webPage"
+        anchors.fill: parent
+        anchors.leftMargin: pane.railSpace
+        anchors.rightMargin: Math.round(pane.ui * 1.2)
+        anchors.bottomMargin: Math.round(pane.ui * 1.2)
+        active: pane.browsing
+        source: "qrc:/WebPage.qml"
+        Binding {
+            target: web.item
+            property: "url"
+            value: pane.page
+            when: web.status === Loader.Ready
+        }
+    }
 
     // Every action on the article, quiet until the pointer comes near.
     Column {
@@ -267,8 +326,15 @@ Item {
         spacing: 2
 
         RailButton {
+            objectName: "closePageButton"
+            visible: pane.browsing
+            glyph: Qt.application.layoutDirection === Qt.RightToLeft ? "forward" : "back"
+            tip: qsTr("Back to the article") + "  Esc"
+            onClicked: pane.page = ""
+        }
+        RailButton {
             objectName: "backButton"
-            visible: pane.canGoBack
+            visible: pane.canGoBack && !pane.browsing
             glyph: Qt.application.layoutDirection === Qt.RightToLeft ? "forward" : "back"
             tip: qsTr("Back to the articles") + (Qt.application.layoutDirection === Qt.RightToLeft ? "  L" : "  H")
             onClicked: pane.back()
@@ -293,8 +359,8 @@ Item {
         }
         RailButton {
             glyph: "open"
-            tip: qsTr("Open the original") + "  V"
-            onClicked: backend.openOriginal()
+            tip: pane.browsing ? qsTr("Open in your browser") + "  Shift V" : qsTr("Show the original") + "  V"
+            onClicked: pane.browsing ? pane.openInBrowser() : pane.toggleOriginal()
         }
         RailButton {
             glyph: "link"

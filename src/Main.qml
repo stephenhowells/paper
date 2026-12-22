@@ -51,7 +51,7 @@ ApplicationWindow {
 
     // Single-key shortcuts are off while a field has the keyboard or a dialog
     // is up, so typing a letter never triggers one.
-    readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown
+    readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown || reader.webFocused
                                    || subscribeDialog.visible || confirm.visible || help.visible
                                    || optionsMenu.visible || feedMenu.visible
 
@@ -165,9 +165,19 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+Space"; enabled: !win.typing; onActivated: reader.pageUp() }
     Shortcut { sequence: "M"; enabled: !win.typing; onActivated: backend.toggleRead() }
     Shortcut { sequence: "S"; enabled: !win.typing; onActivated: backend.toggleStar() }
-    Shortcut { sequence: "V"; enabled: !win.typing; onActivated: backend.openOriginal() }
+    Shortcut {
+        sequence: "V"
+        enabled: !win.typing
+        onActivated: {
+            // A narrow window shows the reader for the page.
+            if (!win.paneShown(2))
+                win.focusPane = 2
+            reader.toggleOriginal()
+        }
+    }
+    Shortcut { sequence: "Shift+V"; enabled: !win.typing; onActivated: reader.openInBrowser() }
     Shortcut { sequence: "C"; enabled: !win.typing; onActivated: backend.copyLink() }
-    Shortcut { sequence: "F"; enabled: !win.typing; onActivated: backend.fetchFullContent() }
+    Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.askMarkAllRead() }
     Shortcut { sequence: "/"; enabled: !win.typing; onActivated: { win.panes = Math.max(win.panes, 2); win.focusPane = 1; entries.openSearch() } }
@@ -179,7 +189,20 @@ ApplicationWindow {
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed && !backend.listPending
         onActivated: win.askUnsubscribe(backend.listFeedId, backend.listTitle)
     }
-    Shortcut { sequence: "Escape"; enabled: !win.typing && backend.searchText !== ""; onActivated: entries.closeSearch() }
+    // Esc steps back one thing at a time: out of a page that has the
+    // keyboard, then to the article, then out of a search.
+    Shortcut {
+        sequence: "Escape"
+        enabled: reader.webFocused || (!win.typing && (reader.browsing || backend.searchText !== ""))
+        onActivated: {
+            if (reader.webFocused)
+                win.contentItem.forceActiveFocus()
+            else if (reader.browsing)
+                reader.page = ""
+            else
+                entries.closeSearch()
+        }
+    }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.panes = 1 }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.panes = 2 }
     Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.panes = 3 }

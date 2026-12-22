@@ -28,11 +28,13 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `M` | Mark read or unread |
 | `S` | Star or unstar |
 | `A` | Mark all as read in this source, after asking |
-| `V` | Open the original in the browser |
+| `V` | Show the original in the reading pane (`V` or `Esc` again goes back to the article) |
+| `Shift+V` | Open the original, or the page shown, in your browser |
 | `C` | Copy the link |
 | `F` | Fetch the full article through Miniflux |
 | `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
 | `/` | Search all articles (`Esc` clears it) |
+| `Esc` | Back to the article from a page; from a page that has the keyboard, first gives it back |
 | `N` | Subscribe to a feed or a website |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |
@@ -52,11 +54,11 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **Light and dark** follow the Omarchy theme. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
 - **Offline**, whatever has loaded stays readable. An action that fails, such as marking read, is undone and reported at the foot of the window, never silently dropped.
 
-Articles are drawn with Qt's rich text rather than a web engine. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and keeps Paper small and quick to open.
+Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, open in the reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. While a page has the keyboard, Paper's single keys are off; `Esc` gives it back.
 
 ## Build and install
 
-Paper needs CMake, a C++17 compiler, and Qt 6's base, declarative, SVG and Wayland modules, all part of Omarchy.
+Paper needs CMake, a C++17 compiler, and Qt 6's base, declarative, SVG, Wayland and WebEngine modules (`qt6-webengine` may need installing).
 
 ```bash
 bin/build                                 # into build/

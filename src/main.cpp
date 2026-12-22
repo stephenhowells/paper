@@ -10,6 +10,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include "backend.h"
 #include "cachednetwork.h"
@@ -18,6 +19,8 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // Before the application: web pages share the window's graphics context.
+    QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     app.setApplicationName("paper-reader");
     app.setApplicationVersion(PAPER_VERSION);

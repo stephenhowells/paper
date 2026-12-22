@@ -27,7 +27,7 @@ jobs:
         # Paper has no package in omarchy-pkgs yet, so its dependencies are listed here; the fonts cover the Arabic and fallback text the window tests draw.
         run: >-
           pacman -S --noconfirm --needed base-devel cmake dbus python
-          qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools
+          qt6-base qt6-declarative qt6-svg qt6-wayland qt6-webengine qt6-tools
           noto-fonts noto-fonts-emoji ttf-liberation
 
       - name: Set up a user and a locale like a desktop's

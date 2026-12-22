@@ -88,7 +88,7 @@ Popup {
                             { keys: "Enter", action: qsTr("Read the selected article") },
                             { keys: "1  2  3", action: qsTr("Show one, two or three panes") },
                             { keys: "/", action: qsTr("Search") },
-                            { keys: "Esc", action: qsTr("Clear the search") },
+                            { keys: "Esc", action: qsTr("Back to the article, or clear the search") },
                             { keys: "?", action: qsTr("Show or hide the shortcuts") },
                             { keys: "Q", action: qsTr("Quit") }
                         ],
@@ -96,7 +96,8 @@ Popup {
                             { keys: "M", action: qsTr("Mark read or unread") },
                             { keys: "S", action: qsTr("Star or unstar") },
                             { keys: "A", action: qsTr("Mark all as read") },
-                            { keys: "V", action: qsTr("Open the original") },
+                            { keys: "V", action: qsTr("Show the original here") },
+                            { keys: "Shift  V", action: qsTr("Open in your browser") },
                             { keys: "C", action: qsTr("Copy the link") },
                             { keys: "F", action: qsTr("Fetch the full article") },
                             { keys: "R", action: qsTr("Refresh") },
