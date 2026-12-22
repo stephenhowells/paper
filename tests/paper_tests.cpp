@@ -902,7 +902,7 @@ private slots:
         QVERIFY(server.requests.contains("DELETE /v1/feeds/10"));
     }
 
-    void fullContentReplacesTheArticle() {
+    void fullContentSwitchesWithTheFeedsVersion() {
         FakeMiniflux server;
         server.seed();
         QTemporaryDir dir;
@@ -913,6 +913,26 @@ private slots:
         QVERIFY(backend->fetchingContent());
         QTRY_VERIFY(!backend->fetchingContent());
         QCOMPARE(backend->articleHtml(), QString("<p>The whole article, fetched from its site.</p>"));
+        QVERIFY(backend->showingFullContent());
+        const QString full = backend->articleHtml();
+
+        // F again goes back to the feed's version, and then to the full text,
+        // without asking the server a second time.
+        backend->fetchFullContent();
+        QVERIFY(!backend->fetchingContent());
+        QVERIFY(!backend->showingFullContent());
+        QVERIFY(backend->articleHtml().contains("First paragraph of"));
+        backend->fetchFullContent();
+        QVERIFY(backend->showingFullContent());
+        QCOMPARE(backend->articleHtml(), full);
+        QCOMPARE(server.requests.filter("fetch-content").size(), 1);
+
+        // Another article opens as its feed has it; back here, still in full.
+        backend->selectEntry(1);
+        QVERIFY(!backend->showingFullContent());
+        backend->selectEntry(0);
+        QVERIFY(backend->showingFullContent());
+        QCOMPARE(backend->articleHtml(), full);
     }
 
     void articleImagesLoadAndFitTheColumn() {

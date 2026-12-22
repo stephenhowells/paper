@@ -231,6 +231,9 @@ void Backend::resetSession() {
     m_imageRequests.clear();
     // The old session's fetches will never answer.
     m_prefetchQueue.clear();
+    m_fullContent.clear();
+    m_feedContent.clear();
+    m_fullShown.clear();
     m_prefetched.clear();
     m_prefetching = 0;
     m_imageSizes.clear();
@@ -548,6 +551,11 @@ void Backend::loadEntries(bool reset) {
             if (auto it = m_writes[Star].constFind(entry.id); it != m_writes[Star].cend())
                 entry.starred = it->wanted;
             entry.feedIcon = m_icons.value(entry.feedId);
+            // An article switched to its full text stays so when reloaded.
+            if (m_fullShown.contains(entry.id)) {
+                m_feedContent.insert(entry.id, entry.content);
+                entry.content = m_fullContent.value(entry.id);
+            }
             page.append(entry);
         }
         const bool newView = reset && m_viewPending;
@@ -1045,6 +1053,10 @@ void Backend::fetchFullContent() {
     if (m_entryIndex < 0 || m_fetchingContent)
         return;
     const qint64 id = m_entries.at(m_entryIndex).id;
+    if (m_fullShown.contains(id) || m_fullContent.contains(id)) {
+        showContent(id, !m_fullShown.contains(id));
+        return;
+    }
     m_fetchingContent = true;
     emit fetchingContentChanged();
     m_client.get(QStringLiteral("/entries/%1/fetch-content").arg(id), {}, m_session, [this, id](const Miniflux::Reply &reply) {
@@ -1053,13 +1065,30 @@ void Backend::fetchFullContent() {
         if (!check(reply, tr("Couldn't fetch the full article")))
             return;
         const QString content = reply.json.object().value("content").toString();
-        const int row = m_entries.find(id);
-        if (content.trimmed().isEmpty() || row < 0)
+        if (content.trimmed().isEmpty())
             return;
-        m_entries.setContent(row, content);
-        if (row == m_entryIndex)
-            showArticle();
+        m_fullContent.insert(id, content);
+        showContent(id, true);
     });
+}
+
+void Backend::showContent(qint64 id, bool full) {
+    const int row = m_entries.find(id);
+    if (row < 0)
+        return;
+    if (full) {
+        if (!m_fullShown.contains(id))
+            m_feedContent.insert(id, m_entries.at(row).content);
+        m_fullShown.insert(id);
+        m_entries.setContent(row, m_fullContent.value(id));
+    } else {
+        m_fullShown.remove(id);
+        m_entries.setContent(row, m_feedContent.take(id));
+    }
+    if (row == m_entryIndex) {
+        showArticle();
+        emit articleChanged();
+    }
 }
 
 int Backend::discover(const QString &url) {

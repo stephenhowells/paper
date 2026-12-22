@@ -50,6 +50,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap article READ article NOTIFY articleChanged)
     Q_PROPERTY(QString articleHtml READ articleHtml NOTIFY articleHtmlChanged)
     Q_PROPERTY(bool fetchingContent READ fetchingContent NOTIFY fetchingContentChanged)
+    // The article shows the full text fetched from its site, not the feed's.
+    Q_PROPERTY(bool showingFullContent READ showingFullContent NOTIFY articleChanged)
     Q_PROPERTY(int imageWidth READ imageWidth WRITE setImageWidth NOTIFY imageWidthChanged)
 
 public:
@@ -88,6 +90,7 @@ public:
     QVariantMap article() const;
     QString articleHtml() const { return m_articleHtml; }
     bool fetchingContent() const { return m_fetchingContent; }
+    bool showingFullContent() const { return m_entryIndex >= 0 && m_fullShown.contains(m_entryId); }
     int imageWidth() const { return m_imageWidth; }
     void setImageWidth(int width);
 
@@ -115,6 +118,8 @@ public:
     // Opens the article's web page in the desktop's browser (Shift+V).
     Q_INVOKABLE void openOriginal();
     Q_INVOKABLE void copyLink();
+    // The full text, fetched through Miniflux the first time; again, back
+    // to the feed's own (F).
     Q_INVOKABLE void fetchFullContent();
     // Asks Miniflux which feeds an address offers: a feed itself, or the
     // feeds a website links to. Answers with discoverFinished.
@@ -284,6 +289,12 @@ private:
     ArticleHtml::Sanitized m_sanitized;
     QString m_articleHtml;
     bool m_fetchingContent = false;
+    // Each article's full text once fetched, and the feed's own, so F
+    // switches between them without asking again; and those showing it.
+    QHash<qint64, QString> m_fullContent;
+    QHash<qint64, QString> m_feedContent;
+    QSet<qint64> m_fullShown;
+    void showContent(qint64 id, bool full);
     int m_imageWidth = 680;
     QHash<QUrl, QSize> m_imageSizes;
     QSet<QUrl> m_imageRequests;

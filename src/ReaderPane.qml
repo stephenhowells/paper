@@ -353,7 +353,8 @@ Item {
         }
         RailButton {
             glyph: "document"
-            tip: qsTr("Fetch the full article") + "  F"
+            on: backend.showingFullContent
+            tip: (backend.showingFullContent ? qsTr("Show the feed's version") : qsTr("Fetch the full article")) + "  F"
             enabled: !backend.fetchingContent
             onClicked: backend.fetchFullContent()
         }

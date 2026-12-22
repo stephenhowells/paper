@@ -99,7 +99,7 @@ Popup {
                             { keys: "V", action: qsTr("Show the original here") },
                             { keys: "Shift  V", action: qsTr("Open in your browser") },
                             { keys: "C", action: qsTr("Copy the link") },
-                            { keys: "F", action: qsTr("Fetch the full article") },
+                            { keys: "F", action: qsTr("Full article, or the feed's version") },
                             { keys: "R", action: qsTr("Refresh") },
                             { keys: "N", action: qsTr("Subscribe") },
                             { keys: "Del", action: qsTr("Unsubscribe from the feed") },
