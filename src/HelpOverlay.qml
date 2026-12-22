@@ -80,7 +80,7 @@ Popup {
                             { keys: "J  K", action: qsTr("Next or previous article") },
                             { keys: "H  L", action: qsTr("Move between panes") },
                             { keys: "Space", action: qsTr("Page down, then the next unread") },
-                            { keys: "⇧  Space", action: qsTr("Page up") },
+                            { keys: "Shift  Space", action: qsTr("Page up") },
                             { keys: "Enter", action: qsTr("Read the selected article") },
                             { keys: "1  2  3", action: qsTr("Show one, two or three panes") },
                             { keys: "/", action: qsTr("Search") },
@@ -115,7 +115,7 @@ Popup {
 
                                 // Each key as a keycap.
                                 Row {
-                                    Layout.preferredWidth: Math.round(help.ui * 5.6)
+                                    Layout.preferredWidth: Math.round(help.ui * 6.4)
                                     spacing: 4
                                     Repeater {
                                         model: modelData.keys.split("  ")
@@ -130,7 +130,7 @@ Popup {
                                                 id: cap
                                                 anchors.centerIn: parent
                                                 text: parent.modelData
-                                                font.pixelSize: Math.round(help.ui * 0.82)
+                                                font.pixelSize: Math.round(help.ui * 0.86)
                                                 font.weight: Font.DemiBold
                                             }
                                         }
@@ -140,7 +140,7 @@ Popup {
                                     Layout.fillWidth: true
                                     wrapMode: Text.Wrap
                                     text: modelData.action
-                                    color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.8)
+                                    color: theme.quiet(0.8, theme.background)
                                 }
                             }
                         }

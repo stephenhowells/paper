@@ -41,7 +41,7 @@ Rectangle {
         Label {
             Layout.fillWidth: true
             text: "Paper"
-            font.family: "Serif"
+            font.family: "Literata"
             font.pixelSize: Math.round(setup.ui * 2.6)
             font.weight: Font.DemiBold
         }

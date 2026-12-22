@@ -46,6 +46,9 @@ public:
     bool signIn = false;
     // Holds every answer back this long, to test what arrives late.
     int delayMs = 0;
+    // Holds entry updates this long before applying them, as a busy server
+    // might: reads meanwhile still see the old state.
+    int holdWritesMs = 0;
     // The key each request carried, empty when none.
     QList<QByteArray> tokens;
 
@@ -144,6 +147,18 @@ private:
         QByteArray response;
         QByteArray type = "application/json";
         QByteArray extra;
+        if (holdWritesMs > 0 && method == "PUT" && url.path() == "/v1/entries") {
+            QTimer::singleShot(holdWritesMs, socket, [this, socket, method, url, body] {
+                int status = 200;
+                QByteArray response, type = "application/json";
+                answer(method, url, body, &status, &response, &type);
+                socket->write("HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: " + type
+                              + "\r\nContent-Length: " + QByteArray::number(response.size())
+                              + "\r\nConnection: close\r\n\r\n" + response);
+                socket->disconnectFromHost();
+            });
+            return;
+        }
         if (!redirectTo.isEmpty() && url.path().startsWith("/v1/")) {
             status = 302;
             extra = "Location: " + redirectTo.toUtf8() + url.toEncoded() + "\r\n";

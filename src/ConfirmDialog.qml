@@ -41,7 +41,8 @@ Dialog {
         elide: Label.ElideRight
         padding: dialog.padding
         bottomPadding: 0
-        font.pixelSize: Math.round(dialog.ui * 1.6)
+        font.pixelSize: Math.round(dialog.ui * 1.43)
+        font.weight: Font.DemiBold
         background: null
     }
     onAccepted: if (dialog.action) dialog.action()

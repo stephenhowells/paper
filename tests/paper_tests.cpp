@@ -664,6 +664,42 @@ private slots:
         QVERIFY(backend->entries()->at(0).unread);
     }
 
+    // A reload that finishes while a mark is still being applied waits for
+    // it, so the next page of Unread starts in the right place.
+    void aReloadDuringAMarkKeepsPaging() {
+        FakeMiniflux server;
+        server.seed();
+        for (int i = 0; i < 70; ++i)
+            server.entries.append(server.entry(1000 + i, server.feeds[0], QStringLiteral("Old %1").arg(i),
+                                               QDateTime::currentDateTimeUtc().addDays(-30 - i), true, false));
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        server.holdWritesMs = 300;
+        backend->selectEntry(0);
+        backend->reload();
+        QTest::qWait(100);
+        // The reload's answer (still listing the article) waits for the mark.
+        QVERIFY(backend->loading());
+        QTRY_VERIFY_WITH_TIMEOUT(!backend->loading(), 3000);
+        server.holdWritesMs = 0;
+        backend->loadMore();
+        QTRY_VERIFY(!backend->loading() && !backend->canLoadMore());
+        // Every article still unread on the server is listed, once.
+        QSet<qint64> ids;
+        for (const Entry &entry : backend->entries()->entries())
+            ids.insert(entry.id);
+        QCOMPARE(ids.size(), backend->entries()->rowCount());
+        int unread = 0;
+        for (const QJsonObject &entry : server.entries) {
+            if (entry.value("status").toString() != "unread")
+                continue;
+            ++unread;
+            QVERIFY2(ids.contains(entry.value("id").toInteger()), qPrintable(entry.value("title").toString()));
+        }
+        QCOMPARE(unread, 78);
+    }
+
     // Quick changes are sent one at a time, and the last one wins.
     void rapidChangesEndAsTheLastOne() {
         FakeMiniflux server;

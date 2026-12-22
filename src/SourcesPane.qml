@@ -131,7 +131,8 @@ Rectangle {
                 anchors.rightMargin: 10
                 anchors.baseline: label.baseline
                 text: row.unread > 0 ? pane.number(row.unread) : ""
-                font.pixelSize: Math.round(pane.ui * 0.82)
+                font.pixelSize: Math.round(pane.ui * 0.86)
+                font.weight: Font.Medium
                 font.features: { "tnum": 1 }
                 color: theme.quiet(0.5, row.surface)
             }

@@ -226,7 +226,7 @@ Item {
                         text: row.feed
                         horizontalAlignment: Text.AlignLeft
                         elide: Text.ElideRight
-                        font.pixelSize: Math.round(pane.ui * 0.82)
+                        font.pixelSize: Math.round(pane.ui * 0.86)
                         font.weight: Font.DemiBold
                         color: theme.quiet(row.unread ? 0.62 : 0.42, row.surface)
                     }
@@ -240,7 +240,8 @@ Item {
                     }
                     Label {
                         text: pane.ago(row.published)
-                        font.pixelSize: Math.round(pane.ui * 0.8)
+                        font.pixelSize: Math.round(pane.ui * 0.86)
+                        font.weight: Font.Medium
                         font.features: { "tnum": 1 }
                         color: theme.quiet(0.5, row.surface)
                     }
@@ -257,7 +258,7 @@ Item {
                     lineHeight: 1.08
                     font.pixelSize: Math.round(pane.ui * 1.05)
                     font.weight: row.unread ? Font.DemiBold : Font.Normal
-                    color: row.unread || row.current ? pane.fg : theme.quiet(0.58, row.surface)
+                    color: row.unread || row.current ? pane.fg : theme.quiet(0.58, row.surface, 5.5)
                 }
 
                 RowLayout {

@@ -511,10 +511,17 @@ void Backend::loadEntries(bool reset) {
             m_advanceWanted = false;
             return;
         }
-        // A write went out or came back while this was on its way, so the
-        // page may show the server from before it: ask again.
-        if (epoch != m_writeEpoch || departed != m_departed) {
-            loadEntries(reset);
+        // A write went out or came back while this was on its way, or is
+        // still on its way, so the page may show the server from before it:
+        // ask again once writes have settled.
+        if (epoch != m_writeEpoch || departed != m_departed || m_sending > 0 || m_bulk) {
+            setLoading(true);
+            whenWritesSettle([this, generation, reset] {
+                if (generation != m_listGeneration)
+                    return;
+                setLoading(false);
+                loadEntries(reset);
+            });
             return;
         }
         QList<Entry> page;

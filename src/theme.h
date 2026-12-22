@@ -51,6 +51,9 @@ public:
     // stronger where needed to keep `contrast` against it: 4.5 for text,
     // 3 for controls. Quiet text stays quiet without fading out on a light
     // theme or a selected row.
+    // `color` where it already keeps `contrast` against `surface`; the
+    // foreground, nearly full, where it doesn't (a pale accent on light).
+    Q_INVOKABLE QColor legible(const QColor &color, const QColor &surface = {}, qreal contrast = 4.5) const;
     Q_INVOKABLE QColor quiet(qreal strength, const QColor &surface = {}, qreal contrast = 4.5) const;
 
     // `base-size` under `[font]` in a shell.toml, or 0 when it isn't set.

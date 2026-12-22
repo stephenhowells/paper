@@ -202,6 +202,11 @@ qreal contrastBetween(const QColor &a, const QColor &b) {
 
 } // namespace
 
+QColor Theme::legible(const QColor &color, const QColor &surface, qreal contrast) const {
+    const QColor ground = surface.isValid() ? over(surface, surface.alphaF(), background()) : background();
+    return contrastBetween(color, ground) >= contrast ? color : quiet(0.8, surface, contrast);
+}
+
 QColor Theme::quiet(qreal strength, const QColor &surface, qreal contrast) const {
     const QColor base = background();
     const QColor ground = surface.isValid() ? over(surface, surface.alphaF(), base) : base;

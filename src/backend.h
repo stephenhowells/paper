@@ -34,6 +34,9 @@ class Backend : public QObject {
     // if it is still the one shown.
     Q_PROPERTY(QString listKey READ listKey NOTIFY listChanged)
     Q_PROPERTY(qint64 listFeedId READ listFeedId NOTIFY listChanged)
+    // Another source is chosen but its articles haven't arrived: what is
+    // listed is still the old one's, so actions on "this list" wait.
+    Q_PROPERTY(bool listPending READ listPending NOTIFY listChanged)
     Q_PROPERTY(bool listIsFeed READ listIsFeed NOTIFY listChanged)
     Q_PROPERTY(int listUnread READ listUnread NOTIFY listChanged)
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
@@ -71,6 +74,7 @@ public:
     QString searchText() const { return m_viewPending ? m_pending.search : m_search; }
     bool listIsFeed() const;
     QString listKey() const;
+    bool listPending() const { return m_viewPending; }
     qint64 listFeedId() const { return listIsFeed() ? m_kindId : 0; }
     int listUnread() const;
     QVariantList categories() const;

@@ -43,7 +43,8 @@ Dialog {
         elide: Label.ElideRight
         padding: dialog.padding
         bottomPadding: 0
-        font.pixelSize: Math.round(dialog.ui * 1.6)
+        font.pixelSize: Math.round(dialog.ui * 1.43)
+        font.weight: Font.DemiBold
         background: null
     }
 
@@ -240,7 +241,7 @@ Dialog {
                         textFormat: Text.PlainText
                         text: choice.modelData.url.replace(/^https?:\/\//, "")
                         elide: Text.ElideMiddle
-                        font.pixelSize: Math.round(dialog.ui * 0.82)
+                        font.pixelSize: Math.round(dialog.ui * 0.86)
                         color: theme.quiet(0.5, choice.surface)
                     }
                 }
@@ -252,8 +253,10 @@ Dialog {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: choice.modelData.subscribed ? qsTr("Following") : choice.modelData.type
-                    font.pixelSize: Math.round(dialog.ui * 0.75)
-                    font.letterSpacing: 0.6
+                    // RSS and ATOM as small capitals; "Following" as a word.
+                    font.pixelSize: choice.modelData.subscribed ? Math.round(dialog.ui * 0.86) : Math.round(dialog.ui * 0.78)
+                    font.weight: choice.modelData.subscribed ? Font.Normal : Font.DemiBold
+                    font.letterSpacing: choice.modelData.subscribed ? 0 : 0.6
                     color: theme.quiet(0.45, choice.surface)
                 }
 

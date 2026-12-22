@@ -37,8 +37,9 @@ ApplicationWindow {
     // keyboard from one to the next.
     readonly property int sourcesWidth: Math.round(win.ui * 16)
     readonly property int entriesWidth: Math.round(win.ui * 27)
-    readonly property int fits: win.width >= win.sourcesWidth + win.entriesWidth + win.ui * 30 ? 3
-                              : win.width >= win.entriesWidth + win.ui * 26 ? 2 : 1
+    // Another pane shows only once the reader keeps a full line beside it.
+    readonly property int fits: win.width >= win.sourcesWidth + win.entriesWidth + reader.floorWidth ? 3
+                              : win.width >= win.entriesWidth + reader.floorWidth ? 2 : 1
     readonly property int shown: Math.min(win.panes, win.fits)
     // The leftmost pane shown: the chosen one, moved along to keep the
     // focused pane in view.
@@ -101,7 +102,7 @@ ApplicationWindow {
     }
 
     function askMarkAllRead() {
-        if (backend.entries.count === 0)
+        if (backend.entries.count === 0 || backend.listPending)
             return
         // The answer applies to this list only, even if another is shown by then.
         const key = backend.listKey
@@ -168,7 +169,7 @@ ApplicationWindow {
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
     Shortcut {
         sequence: "Delete"
-        enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed
+        enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed && !backend.listPending
         onActivated: win.askUnsubscribe(backend.listFeedId, backend.listTitle)
     }
     Shortcut { sequence: "Escape"; enabled: !win.typing && backend.searchText !== ""; onActivated: entries.closeSearch() }
@@ -308,7 +309,12 @@ ApplicationWindow {
             border.color: theme.colors.selection
             radius: theme.corner
         }
-        PaperMenuItem { text: qsTr("Mark All as Read"); onTriggered: win.askMarkAllRead() }
+        // Only once the feed clicked is the list shown.
+        PaperMenuItem {
+            text: qsTr("Mark All as Read")
+            enabled: !backend.listPending && backend.listFeedId === feedMenu.feedId
+            onTriggered: win.askMarkAllRead()
+        }
         PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }
 

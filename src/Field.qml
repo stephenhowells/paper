@@ -50,8 +50,10 @@ T.TextField {
         rightPadding: field.floated ? 4 : 0
         text: field.label
         textFormat: Text.PlainText
-        font.pixelSize: field.floated ? Math.round(field.ui * 0.78) : field.ui
-        color: field.activeFocus ? theme.accent : theme.quiet(0.55, theme.background)
+        font.family: field.font.family
+        font.pixelSize: field.floated ? Math.round(field.ui * 0.86) : field.ui
+        font.weight: field.floated ? Font.Medium : Font.Normal
+        color: field.activeFocus ? theme.legible(theme.accent, theme.background) : theme.quiet(0.55, theme.background)
         // The gap: the surface behind the label hides the border under it.
         Rectangle {
             z: -1

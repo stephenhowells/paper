@@ -29,6 +29,9 @@ Item {
     readonly property bool hasArticle: backend.entryIndex >= 0
     // Room at the column's leading side for the action rail.
     readonly property int railSpace: Math.round(ui * 4.4)
+    // The narrowest the reader may be beside other panes: about 55
+    // characters, never fewer, with the rail's room on both sides.
+    readonly property int floorWidth: Math.round(metrics.advanceWidth("abcdefghijklmnopqrstuvwxyz") * 2.07) + railSpace * 2
 
     // An action in the rail: an icon that names itself and its key on hover.
     component RailButton: ToolButton {
@@ -234,9 +237,9 @@ Item {
                       + Math.round(pane.body * 0.5) + "px; font-weight: 600; }"
                       + "h2 { font-size: " + Math.round(pane.body * 1.3) + "px; }"
                       + "h3 { font-size: " + Math.round(pane.body * 1.15) + "px; }"
-                      + "a { color: " + theme.accent + "; text-decoration: none; }"
+                      + "a { color: " + theme.legible(theme.accent, theme.background) + "; text-decoration: underline; }"
                       + "blockquote { margin-left: " + Math.round(pane.body * 1.2) + "px; margin-right: 0; font-style: italic; color: "
-                      + pane.shade(0.3) + "; }"
+                      + theme.quiet(0.7, theme.background) + "; }"
                       + "pre, code, kbd { font-family: monospace; font-size: " + Math.round(pane.body * 0.82) + "px; }"
                       + "pre { margin-bottom: " + pane.body + "px; }"
                       + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55, theme.background) + "; margin-top: 6px; }"
@@ -310,7 +313,7 @@ Item {
         font.family: pane.readingFamily
         font.pixelSize: Math.round(pane.body * 1.05)
         font.italic: true
-        color: theme.quiet(0.35, theme.background, 3)
+        color: theme.quiet(0.35, theme.background)
         text: backend.entries.count > 0 ? qsTr("Press J or Space to start reading.") : ""
     }
 }
