@@ -29,6 +29,10 @@ class Backend : public QObject {
     Q_PROPERTY(int sourceIndex READ sourceIndex NOTIFY listChanged)
     Q_PROPERTY(QString listTitle READ listTitle NOTIFY listChanged)
     Q_PROPERTY(QString searchText READ searchText NOTIFY listChanged)
+    // Names the list shown: a confirmation asked about one list acts only
+    // if it is still the one shown.
+    Q_PROPERTY(QString listKey READ listKey NOTIFY listChanged)
+    Q_PROPERTY(qint64 listFeedId READ listFeedId NOTIFY listChanged)
     Q_PROPERTY(bool listIsFeed READ listIsFeed NOTIFY listChanged)
     Q_PROPERTY(int listUnread READ listUnread NOTIFY listChanged)
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
@@ -63,6 +67,8 @@ public:
     QString listTitle() const;
     QString searchText() const { return m_search; }
     bool listIsFeed() const;
+    QString listKey() const;
+    qint64 listFeedId() const { return listIsFeed() ? m_kindId : 0; }
     int listUnread() const;
     QVariantList categories() const;
 
@@ -82,6 +88,8 @@ public:
     static QString defaultConfigFile();
 
     Q_INVOKABLE void connectToServer(const QString &url, const QString &apiKey);
+    // Drops a connection attempt still waiting on the server.
+    Q_INVOKABLE void cancelSetup();
     Q_INVOKABLE void reload();
     Q_INVOKABLE void selectSource(int row);
     Q_INVOKABLE void search(const QString &text);
@@ -91,7 +99,8 @@ public:
     Q_INVOKABLE bool nextUnread();
     Q_INVOKABLE void toggleRead();
     Q_INVOKABLE void toggleStar();
-    Q_INVOKABLE void markAllRead();
+    // Marks the list named by `listKey` read, if it is still the one shown.
+    Q_INVOKABLE void markAllRead(const QString &listKey);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void openOriginal();
     Q_INVOKABLE void copyLink();
@@ -100,7 +109,7 @@ public:
     // feeds a website links to. Answers with discoverFinished.
     Q_INVOKABLE void discover(const QString &url);
     Q_INVOKABLE void subscribe(const QStringList &urls, qint64 categoryId);
-    Q_INVOKABLE void unsubscribe(int row);
+    Q_INVOKABLE void unsubscribe(qint64 feedId);
     Q_INVOKABLE void importOpml();
     Q_INVOKABLE void exportOpml();
 
@@ -153,8 +162,16 @@ private:
     void refreshNext();
     void writeExport(const QUrl &target);
     void loadIcons(const QList<Source> &rows);
+    // Forgets everything from the previous account, and every answer still
+    // on its way from it.
+    void resetSession();
 
     Miniflux m_client;
+    // The context of every call to the server: replaced with the account,
+    // so a late answer from the old one is never heard.
+    QObject *m_session = new QObject(this);
+    int m_sessionNumber = 0;
+    QPointer<Miniflux> m_probe;
     QString m_configFile;
     QPointer<FilePicker> m_picker;
     ArticleImages *m_ownedImages = nullptr;

@@ -212,6 +212,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignLeft
+                        textFormat: Text.PlainText
                         text: choice.modelData.title
                         elide: Text.ElideRight
                         font.weight: Font.DemiBold
@@ -220,6 +221,7 @@ Dialog {
                     Label {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignLeft
+                        textFormat: Text.PlainText
                         text: choice.modelData.url.replace(/^https?:\/\//, "")
                         elide: Text.ElideMiddle
                         font.pixelSize: Math.round(dialog.ui * 0.82)
@@ -232,6 +234,7 @@ Dialog {
                     anchors.right: parent.right
                     anchors.rightMargin: Math.round(dialog.ui * 0.6)
                     anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
                     text: choice.modelData.subscribed ? qsTr("Following") : choice.modelData.type
                     font.pixelSize: Math.round(dialog.ui * 0.75)
                     font.letterSpacing: 0.6
@@ -274,6 +277,7 @@ Dialog {
             Layout.fillWidth: true
             Layout.preferredWidth: Math.round(dialog.ui * 28)
             visible: text !== ""
+            textFormat: Text.PlainText
             text: dialog.busy ? (dialog.picking ? qsTr("Subscribing…") : qsTr("Looking for feeds…")) : dialog.error
             wrapMode: Text.Wrap
             color: dialog.busy ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.6) : theme.colors.red

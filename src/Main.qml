@@ -62,15 +62,17 @@ ApplicationWindow {
     function askMarkAllRead() {
         if (backend.entries.count === 0)
             return
+        // The answer applies to this list only, even if another is shown by then.
+        const key = backend.listKey
         confirm.ask(qsTr("Mark all as read?"),
                     qsTr("Everything in %1 will be marked as read.").arg(backend.listTitle),
-                    qsTr("Mark All Read"), () => backend.markAllRead())
+                    qsTr("Mark All Read"), () => backend.markAllRead(key))
     }
 
-    function askUnsubscribe(row, title) {
+    function askUnsubscribe(feedId, title) {
         confirm.ask(qsTr("Unsubscribe?"),
                     qsTr("%1 and its articles will be removed from your server.").arg(title),
-                    qsTr("Unsubscribe"), () => backend.unsubscribe(row))
+                    qsTr("Unsubscribe"), () => backend.unsubscribe(feedId))
     }
 
     function changeServer() {
@@ -112,7 +114,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Delete"
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed
-        onActivated: win.askUnsubscribe(backend.sourceIndex, backend.listTitle)
+        onActivated: win.askUnsubscribe(backend.listFeedId, backend.listTitle)
     }
     Shortcut { sequence: "Escape"; enabled: !win.typing && backend.searchText !== ""; onActivated: entries.closeSearch() }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.panes = 1 }
@@ -145,7 +147,7 @@ ApplicationWindow {
                 visible: Layout.preferredWidth > 0
                 focused: win.focusPane === 0
                 onPicked: win.focusPane = 0
-                onFeedMenuRequested: (row, title) => feedMenu.show(row, title)
+                onFeedMenuRequested: (feedId, title) => feedMenu.show(feedId, title)
                 onOptionsRequested: optionsMenu.popup(sources.optionsButton)
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
@@ -176,7 +178,10 @@ ApplicationWindow {
             anchors.fill: parent
             visible: win.setupShown
             canCancel: backend.configured
-            onCancelled: win.changingServer = false
+            onCancelled: {
+                backend.cancelSetup()
+                win.changingServer = false
+            }
         }
 
         Toast {
@@ -201,16 +206,16 @@ ApplicationWindow {
 
     Menu {
         id: feedMenu
-        property int row: -1
+        property var feedId: 0
         property string feedTitle
-        function show(row, title) {
-            feedMenu.row = row
+        function show(feedId, title) {
+            feedMenu.feedId = feedId
             feedMenu.feedTitle = title
             feedMenu.popup()
         }
         Material.roundedScale: theme.radius
         MenuItem { text: qsTr("Mark All as Read"); onTriggered: win.askMarkAllRead() }
-        MenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.row, feedMenu.feedTitle) }
+        MenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }
 
     SubscribeDialog { id: subscribeDialog; objectName: "subscribeDialog" }

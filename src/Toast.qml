@@ -34,6 +34,7 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.min(implicitWidth, toast.width - toast.ui * 2.4)
         elide: Text.ElideRight
+        textFormat: Text.PlainText
         color: toast.error ? theme.colors.red : theme.foreground
     }
 

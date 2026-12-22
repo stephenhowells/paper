@@ -35,18 +35,19 @@ Dialog {
         radius: theme.radius
     }
     onAccepted: if (dialog.action) dialog.action()
+    // Each question starts on its action, whichever button had the keyboard last.
+    onOpened: confirmButton.forceActiveFocus()
 
     // A layout computes its own implicitWidth, so the width goes on a child.
     ColumnLayout {
         spacing: Math.round(dialog.ui * 1.2)
         LayoutMirroring.enabled: dialog.rightToLeft
         LayoutMirroring.childrenInherit: true
-        Keys.onReturnPressed: dialog.accept()
-        Keys.onEnterPressed: dialog.accept()
 
         Label {
             Layout.fillWidth: true
             Layout.preferredWidth: Math.round(dialog.ui * 24)
+            textFormat: Text.PlainText
             text: dialog.message
             wrapMode: Text.Wrap
             color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.75)
@@ -58,9 +59,13 @@ Dialog {
             Item { Layout.fillWidth: true }
             Button {
                 text: qsTr("Cancel")
+                objectName: "cancelButton"
                 flat: true
                 Material.roundedScale: theme.radius
                 onClicked: dialog.reject()
+                // Return answers with the button that has the keyboard.
+                Keys.onReturnPressed: dialog.reject()
+                Keys.onEnterPressed: dialog.reject()
             }
             PrimaryButton {
                 id: confirmButton
@@ -68,6 +73,8 @@ Dialog {
                 text: dialog.confirmText
                 focus: true
                 onClicked: dialog.accept()
+                Keys.onReturnPressed: dialog.accept()
+                Keys.onEnterPressed: dialog.accept()
             }
         }
     }

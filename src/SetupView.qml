@@ -98,6 +98,7 @@ Rectangle {
             objectName: "setupError"
             Layout.fillWidth: true
             visible: text !== ""
+            textFormat: Text.PlainText
             text: backend.setupError
             wrapMode: Text.Wrap
             color: theme.colors.red

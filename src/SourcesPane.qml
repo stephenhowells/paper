@@ -11,7 +11,7 @@ Rectangle {
     property bool focused: false
     readonly property alias optionsButton: options
     signal picked()
-    signal feedMenuRequested(int row, string title)
+    signal feedMenuRequested(var feedId, string title)
     signal optionsRequested()
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
@@ -59,6 +59,7 @@ Rectangle {
             required property bool isFeed
             required property bool isCategory
             required property int kind
+            required property var sourceId
             required property string icon
 
             readonly property bool current: row.index === backend.sourceIndex
@@ -112,6 +113,7 @@ Rectangle {
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: row.gap / 2
+                textFormat: Text.PlainText
                 text: row.title
                 elide: Text.ElideRight
                 font.pixelSize: row.isCategory ? Math.round(pane.ui * 0.78) : pane.ui
@@ -140,7 +142,7 @@ Rectangle {
                     backend.selectSource(row.index)
                     pane.picked()
                     if (button === Qt.RightButton && row.isFeed)
-                        pane.feedMenuRequested(row.index, row.title)
+                        pane.feedMenuRequested(row.sourceId, row.title)
                 }
             }
         }

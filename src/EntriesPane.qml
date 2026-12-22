@@ -82,6 +82,7 @@ Item {
             Layout.preferredHeight: field.implicitHeight
             visible: !pane.searching
             verticalAlignment: Text.AlignBottom
+            textFormat: Text.PlainText
             text: backend.listTitle
             horizontalAlignment: Text.AlignLeft
             elide: Text.ElideRight
@@ -214,6 +215,7 @@ Item {
                     spacing: 6
                     Label {
                         Layout.fillWidth: true
+                        textFormat: Text.PlainText
                         text: row.feed
                         horizontalAlignment: Text.AlignLeft
                         elide: Text.ElideRight
@@ -239,6 +241,7 @@ Item {
 
                 Label {
                     Layout.fillWidth: true
+                    textFormat: Text.PlainText
                     text: row.title
                     horizontalAlignment: Text.AlignLeft
                     wrapMode: Text.Wrap
@@ -259,6 +262,7 @@ Item {
                     Label {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignTop
+                        textFormat: Text.PlainText
                         text: row.excerpt
                         horizontalAlignment: Text.AlignLeft
                         wrapMode: Text.Wrap

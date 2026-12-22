@@ -141,6 +141,7 @@ Item {
                 Label {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignLeft
+                    textFormat: Text.PlainText
                     text: pane.article.feed ?? ""
                     elide: Text.ElideRight
                     font.pixelSize: Math.round(pane.ui * 0.92)
@@ -153,6 +154,7 @@ Item {
             Label {
                 objectName: "articleTitle"
                 width: parent.width
+                textFormat: Text.PlainText
                 text: pane.article.title ?? ""
                 wrapMode: Text.Wrap
                 font.pixelSize: Math.round(pane.body * 1.6)
@@ -169,6 +171,7 @@ Item {
                 wrapMode: Text.Wrap
                 font.pixelSize: Math.round(pane.ui * 0.9)
                 color: pane.muted
+                textFormat: Text.PlainText
                 text: {
                     void translator.language
                     const parts = []

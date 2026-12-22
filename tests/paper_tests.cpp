@@ -311,6 +311,16 @@ private slots:
         QVERIFY(!backend.configured());
         QVERIFY(!QFile::exists(config));
 
+        // Cancelled while waiting, a key that works is still not kept.
+        server.delayMs = 200;
+        backend.connectToServer(server.url(), "test-key");
+        backend.cancelSetup();
+        QVERIFY(!backend.connecting());
+        QTest::qWait(400);
+        QVERIFY(!backend.configured());
+        QVERIFY(!QFile::exists(config));
+        server.delayMs = 0;
+
         backend.connectToServer("not a url", "key");
         QCOMPARE(backend.setupError(), QString("That doesn't look like a server address."));
 
@@ -331,6 +341,80 @@ private slots:
         Backend again(config);
         QVERIFY(again.configured());
         QCOMPARE(again.serverUrl(), server.url());
+    }
+
+    // A redirect to another server never carries the key there, during
+    // setup or after it.
+    void theKeyStaysWithItsServer() {
+        FakeMiniflux elsewhere;
+        FakeMiniflux server;
+        server.seed();
+        server.redirectTo = elsewhere.url();
+        QTemporaryDir dir;
+        Backend setup(dir.filePath("setup.json"));
+        setup.connectToServer(server.url(), "test-key");
+        QTRY_VERIFY(!setup.connecting());
+        QVERIFY(!setup.configured());
+        QVERIFY(!setup.setupError().isEmpty());
+
+        const QString config = dir.filePath("config.json");
+        write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey}}).toJson());
+        Backend backend(config);
+        QSignalSpy notices(&backend, &Backend::notice);
+        QTRY_VERIFY(notices.size() > 0);
+        QTest::qWait(200);
+        QVERIFY(!server.tokens.isEmpty());
+        QVERIFY(!elsewhere.tokens.contains("test-key"));
+    }
+
+    // Switching servers forgets the old one's articles, and an answer
+    // from it that arrives late changes nothing on the new one.
+    void aNewAccountForgetsTheOldOne() {
+        FakeMiniflux first;
+        first.seed();
+        FakeMiniflux second;
+        QTemporaryDir dir;
+        auto backend = connected(first, dir);
+        QVERIFY(backend);
+        backend->selectEntry(0);
+        backend->selectSource(1);
+        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() > 0);
+
+        // Starred is marked by ids: the ids arrive after the switch.
+        first.delayMs = 300;
+        const int marks = first.requests.filter("PUT /v1/entries").size();
+        backend->markAllRead(backend->listKey());
+        backend->connectToServer(second.url(), "test-key");
+        QTRY_COMPARE(backend->serverUrl(), second.url());
+        QCOMPARE(backend->entries()->rowCount(), 0);
+        QCOMPARE(backend->entryIndex(), -1);
+        QVERIFY(backend->articleHtml().isEmpty());
+        QTest::qWait(600);
+        QCOMPARE(first.requests.filter("PUT /v1/entries").size(), marks);
+        QVERIFY(second.requests.filter("PUT").isEmpty());
+        QCOMPARE(backend->entries()->rowCount(), 0);
+    }
+
+    // A proxy's sign-in page is not Miniflux saying yes.
+    void aSignInPageIsNotAnAnswer() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        const int rows = backend->entries()->rowCount();
+        server.signIn = true;
+        backend->reload();
+        QTRY_VERIFY(!backend->loading());
+        QTRY_VERIFY(notices.size() > 0);
+        QCOMPARE(backend->entries()->rowCount(), rows);
+        QCOMPARE(backend->sources()->rowCount() > 3, true);
+
+        backend->selectEntry(1);
+        const bool starred = backend->entries()->at(1).starred;
+        backend->toggleStar();
+        QTRY_COMPARE(backend->entries()->at(1).starred, starred);
     }
 
     void sourcesListSmartListsThenCategoriesWithCounts() {
@@ -356,11 +440,11 @@ private slots:
         QCOMPARE(backend->categories().size(), 3);
         // Feeds with an icon show it; the others are drawn as their initial.
         const QModelIndex margin = backend->sources()->index(backend->sources()->find(Source::Feed, 10));
-        QTRY_COMPARE(margin.data(SourceModel::IconRole).toString(), QString("image://article/icon-10"));
+        QTRY_COMPARE(margin.data(SourceModel::IconRole).toString(), QString("image://article/icon-0-10"));
         QCOMPARE(backend->sources()->index(4).data(SourceModel::IconRole).toString(), QString());
         const int marginEntry = backend->entries()->find(101);
         QCOMPARE(backend->entries()->index(marginEntry).data(EntryModel::FeedIconRole).toString(),
-                 QString("image://article/icon-10"));
+                 QString("image://article/icon-0-10"));
         QCOMPARE(backend->listTitle(), QString("Unread"));
         QCOMPARE(backend->entries()->rowCount(), 9);
     }
@@ -502,7 +586,20 @@ private slots:
         // A feed in one call.
         backend->selectSource(backend->sources()->find(Source::Feed, 20));
         QTRY_VERIFY(!backend->loading());
-        backend->markAllRead();
+
+        // Asked about one list, answered once another shows: nothing happens.
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        const QString feedList = backend->listKey();
+        backend->selectSource(0);
+        backend->markAllRead(feedList);
+        QCOMPARE(notices.size(), 1);
+        QVERIFY(notices[0][1].toBool());
+        QTRY_VERIFY(!backend->loading());
+        QVERIFY(server.requests.filter("mark-all-as-read").isEmpty());
+
+        backend->selectSource(backend->sources()->find(Source::Feed, 20));
+        QTRY_VERIFY(!backend->loading());
+        backend->markAllRead(backend->listKey());
         QTRY_VERIFY(server.requests.contains("PUT /v1/feeds/20/mark-all-as-read"));
         QTRY_COMPARE(backend->sources()->at(backend->sources()->find(Source::Feed, 20)).unread, 0);
         QCOMPARE(backend->sources()->at(0).unread, 6);
@@ -510,7 +607,7 @@ private slots:
         // Starred by the ids of its unread articles: the others stay unread.
         backend->selectSource(1);
         QTRY_VERIFY(!backend->loading());
-        backend->markAllRead();
+        backend->markAllRead(backend->listKey());
         QTRY_COMPARE(backend->sources()->at(1).unread, 0);
         QVERIFY(server.requests.filter("/v1/entries/ids?").value(0).contains("starred=true&status=unread"));
         QTRY_COMPARE(backend->sources()->at(0).unread, 4);
@@ -598,8 +695,7 @@ private slots:
                  QString("Couldn't subscribe to https://broken.example/x: parser: unable to detect feed format"));
         QCOMPARE(finished[1][1].toStringList(), QStringList{"https://ok.example/feed"});
 
-        const int row = backend->sources()->find(Source::Feed, 10);
-        backend->unsubscribe(row);
+        backend->unsubscribe(10);
         QTRY_COMPARE(backend->sources()->find(Source::Feed, 10), -1);
         QVERIFY(server.requests.contains("DELETE /v1/feeds/10"));
     }
@@ -924,7 +1020,22 @@ private slots:
         QTRY_VERIFY(confirm->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!confirm->property("visible").toBool());
-        QVERIFY(!server.requests.filter("mark-all-as-read").size());
+        // So does Return on Cancel, and Return on the action answers yes.
+        QTest::keyClick(window, Qt::Key_A);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTRY_COMPARE(window->activeFocusItem()->objectName(), QString("cancelButton"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QTest::qWait(100);
+        QVERIFY(server.requests.filter("mark-all-as-read").isEmpty());
+        QVERIFY(server.requests.filter("entries/ids").isEmpty());
+        QTest::keyClick(window, Qt::Key_A);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!server.requests.filter("mark-all-as-read").isEmpty()
+                    || !server.requests.filter("entries/ids").isEmpty());
+        QTRY_VERIFY(!confirm->property("visible").toBool());
 
         auto *subscribe = window->findChild<QObject *>("subscribeDialog");
         QTest::keyClick(window, Qt::Key_N);

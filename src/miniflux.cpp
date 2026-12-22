@@ -107,7 +107,11 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
                     bool authenticated, QObject *context, Callback done) {
     QNetworkRequest request(url);
     request.setTransferTimeout(TransferTimeout);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    // Qt carries every header across a redirect, so a request with the key
+    // only follows one on the same server. Images may move between hosts.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         authenticated ? QNetworkRequest::SameOriginRedirectPolicy
+                                       : QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, "Paper/0.1 (+Miniflux client)");
     if (authenticated) {
         if (!hasServer()) {
@@ -127,7 +131,7 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
                                             : m_network.sendCustomRequest(request, verb, body);
     // A reply whose context is gone still finishes, and is still freed.
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
-    connect(reply, &QNetworkReply::finished, context, [reply, done = std::move(done)] {
+    connect(reply, &QNetworkReply::finished, context, [reply, authenticated, done = std::move(done)] {
         Reply result;
         result.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         result.body = reply->readAll();
@@ -145,6 +149,11 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
             // Miniflux explains its refusals in error_message.
             const QString message = result.json.object().value("error_message").toString();
             result.error = !message.isEmpty() ? message : tr("The server answered with error %1.").arg(result.status);
+        } else if (authenticated && !result.body.isEmpty() && result.json.isNull()
+                   && !reply->header(QNetworkRequest::ContentTypeHeader).toString().contains("xml")) {
+            // Miniflux answers in JSON, or XML for an export. Anything else,
+            // such as a proxy's sign-in page, is not an answer to trust.
+            result.error = tr("The server's answer didn't come from Miniflux.");
         }
         done(result);
     });

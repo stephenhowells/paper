@@ -14,6 +14,7 @@
 #include <QRegularExpression>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
 
@@ -39,6 +40,14 @@ public:
     // Refuses writes with a server error, to test that actions are undone.
     bool failWrites = false;
     QHash<QString, QByteArray> files;
+    // Sends every API call on to another server, as a moved or hijacked one.
+    QString redirectTo;
+    // Answers every API call with a sign-in page, as a proxy in front would.
+    bool signIn = false;
+    // Holds every answer back this long, to test what arrives late.
+    int delayMs = 0;
+    // The key each request carried, empty when none.
+    QList<QByteArray> tokens;
 
     explicit FakeMiniflux(QObject *parent = nullptr) : QObject(parent) {
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
@@ -130,10 +139,18 @@ private:
         const QUrl url(QString::fromUtf8(requestLine.value(1)));
         const QString method = QString::fromUtf8(requestLine.value(0));
         requests << method + " " + url.toString();
+        tokens << token;
         int status = 200;
         QByteArray response;
         QByteArray type = "application/json";
-        if (url.path().startsWith("/img/")) {
+        QByteArray extra;
+        if (!redirectTo.isEmpty() && url.path().startsWith("/v1/")) {
+            status = 302;
+            extra = "Location: " + redirectTo.toUtf8() + url.toEncoded() + "\r\n";
+        } else if (signIn && url.path().startsWith("/v1/")) {
+            response = "<!doctype html><title>Sign in</title><form>…</form>";
+            type = "text/html";
+        } else if (url.path().startsWith("/img/")) {
             // Any picture not set by the test is a small grey square.
             response = files.value(url.path(), placeholder());
             type = "image/png";
@@ -144,10 +161,13 @@ private:
         } else {
             answer(method, url, body, &status, &response, &type);
         }
-        socket->write("HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: " + type
-                      + "\r\nContent-Length: " + QByteArray::number(response.size())
-                      + "\r\nConnection: close\r\n\r\n" + response);
-        socket->disconnectFromHost();
+        const QByteArray message = "HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: " + type
+                                   + "\r\nContent-Length: " + QByteArray::number(response.size()) + "\r\n" + extra
+                                   + "Connection: close\r\n\r\n" + response;
+        QTimer::singleShot(delayMs, socket, [socket, message] {
+            socket->write(message);
+            socket->disconnectFromHost();
+        });
     }
 
     static QByteArray placeholder() {

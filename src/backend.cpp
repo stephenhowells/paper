@@ -30,6 +30,14 @@ QByteArray json(const QJsonObject &object) {
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
+// A reply that answered, but not in the shape Miniflux gives: a proxy's
+// sign-in page, say. It counts as a failure, so nothing is changed by it.
+Miniflux::Reply expect(Miniflux::Reply reply, bool shaped) {
+    if (reply.ok() && !shaped)
+        reply.error = Backend::tr("The server's answer didn't come from Miniflux.");
+    return reply;
+}
+
 // Waits for several calls and runs `done` once the last has answered.
 struct Join {
     int pending = 0;
@@ -59,7 +67,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
                 emit notice(tr("Couldn't read %1: %2").arg(url.fileName(), file.errorString()), true);
                 return;
             }
-            m_client.post("/import", file.readAll(), this, [this](const Miniflux::Reply &reply) {
+            m_client.post("/import", file.readAll(), m_session, [this](const Miniflux::Reply &reply) {
                 if (!check(reply, tr("Couldn't import the subscriptions")))
                     return;
                 emit notice(tr("Subscriptions imported."), false);
@@ -98,20 +106,24 @@ QString Backend::saveConfig(const QString &url, const QString &apiKey) const {
     const QFileInfo info(m_configFile);
     if (!QDir().mkpath(info.absolutePath()))
         return tr("Couldn't create %1.").arg(info.absolutePath());
-    QFile::setPermissions(info.absolutePath(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    const QString unprotected = tr("Couldn't keep %1 private, so the key wasn't saved.");
+    if (!QFile::setPermissions(info.absolutePath(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
+        return unprotected.arg(info.absolutePath());
     if (!info.exists()) {
         QFile placeholder(m_configFile);
         if (!placeholder.open(QIODevice::WriteOnly))
             return tr("Couldn't save %1: %2").arg(m_configFile, placeholder.errorString());
     }
-    QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner);
+    if (!QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner))
+        return unprotected.arg(m_configFile);
 
     QSaveFile file(m_configFile);
     file.setDirectWriteFallback(false);
     QJsonObject config{{"server", url}, {"api_key", apiKey}};
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(config).toJson()) < 0 || !file.commit())
         return tr("Couldn't save %1: %2").arg(m_configFile, file.errorString());
-    QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner);
+    if (!QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner))
+        return unprotected.arg(m_configFile);
     return {};
 }
 
@@ -129,10 +141,13 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
     setConnecting(true);
 
     // The key is tried on a client of its own, so a typo never replaces a
-    // server that works.
+    // server that works. The probe is its own context: cancelling deletes
+    // it, and its answer with it.
+    delete m_probe;
     auto *probe = new Miniflux(this);
+    m_probe = probe;
     probe->setServer(server.toString(), apiKey);
-    probe->get("/me", {}, this, [this, probe, server, apiKey](const Miniflux::Reply &reply) {
+    probe->get("/me", {}, probe, [this, probe, server, apiKey](const Miniflux::Reply &reply) {
         probe->deleteLater();
         setConnecting(false);
         if (!reply.ok()) {
@@ -147,23 +162,65 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
             setSetupError(error);
             return;
         }
+        resetSession();
         m_client.setServer(server.toString(), apiKey);
         m_userId = reply.json.object().value("id").toInteger();
         m_configured = true;
         emit configuredChanged();
-        m_kind = Source::Unread;
-        m_kindId = 0;
-        m_search.clear();
-        m_sources.setRows({});
         reload();
     });
+}
+
+void Backend::cancelSetup() {
+    delete m_probe;
+    setConnecting(false);
+    setSetupError({});
+}
+
+void Backend::resetSession() {
+    delete m_session;
+    m_session = new QObject(this);
+    ++m_sessionNumber;
+    ++m_listGeneration;
+    ++m_sourceGeneration;
+    ++m_discoverGeneration;
+
+    m_userId = 0;
+    m_kind = Source::Unread;
+    m_kindId = 0;
+    m_sourceIndex = 0;
+    m_search.clear();
+    m_total = 0;
+    m_refreshQueue.clear();
+    m_refreshFailures.clear();
+    m_refreshRunning = 0;
+    m_icons.clear();
+    m_iconRequests.clear();
+    m_feedUrls.clear();
+    m_categories.clear();
+    if (m_fetchingContent) {
+        m_fetchingContent = false;
+        emit fetchingContentChanged();
+    }
+    setLoading(false);
+    setRefreshing(false);
+    clearArticle();
+    m_entries.reset({});
+    m_sources.setRows({});
+    if (m_offline) {
+        m_offline = false;
+        emit offlineChanged();
+    }
+    emit categoriesChanged();
+    emit listChanged();
+    emit articleChanged();
 }
 
 void Backend::reload() {
     if (!m_configured)
         return;
     if (m_userId == 0) {
-        m_client.get("/me", {}, this, [this](const Miniflux::Reply &reply) {
+        m_client.get("/me", {}, m_session, [this](const Miniflux::Reply &reply) {
             if (check(reply, tr("Couldn't reach the server")))
                 m_userId = reply.json.object().value("id").toInteger();
         });
@@ -229,15 +286,17 @@ void Backend::loadSources(std::function<void()> then) {
     auto today = std::make_shared<int>(0);
     auto failed = std::make_shared<bool>(false);
 
-    auto collect = [this, join, failed](auto apply) {
-        return [this, join, failed, apply](const Miniflux::Reply &reply) {
-            if (check(reply, *failed ? QString() : tr("Couldn't load the subscriptions")))
+    auto collect = [this, join, failed](auto apply, auto shaped) {
+        return [this, join, failed, apply, shaped](const Miniflux::Reply &reply) {
+            if (check(expect(reply, shaped(reply.json)), *failed ? QString() : tr("Couldn't load the subscriptions")))
                 apply(reply);
             else
                 *failed = true;
             join->finishOne();
         };
     };
+    const auto isArray = [](const QJsonDocument &json) { return json.isArray(); };
+    const auto hasTotal = [](const QJsonDocument &json) { return json.object().value("total").isDouble(); };
     join->pending = 5;
     join->done = [=, this] {
         // A caller waiting on the load hears about it either way.
@@ -311,22 +370,22 @@ void Backend::loadSources(std::function<void()> then) {
             then();
     };
 
-    m_client.get("/categories", {}, this, collect([categories](const Miniflux::Reply &reply) {
+    m_client.get("/categories", {}, m_session, collect([categories](const Miniflux::Reply &reply) {
         *categories = reply.json.array();
-    }));
-    m_client.get("/feeds", {}, this, collect([feeds](const Miniflux::Reply &reply) { *feeds = reply.json.array(); }));
-    m_client.get("/feeds/counters", {}, this, collect([counters](const Miniflux::Reply &reply) {
+    }, isArray));
+    m_client.get("/feeds", {}, m_session, collect([feeds](const Miniflux::Reply &reply) { *feeds = reply.json.array(); }, isArray));
+    m_client.get("/feeds/counters", {}, m_session, collect([counters](const Miniflux::Reply &reply) {
         *counters = reply.json.object();
-    }));
-    m_client.get("/entries", QUrlQuery{{"starred", "true"}, {"status", "unread"}, {"limit", "1"}}, this,
+    }, [](const QJsonDocument &json) { return json.isObject(); }));
+    m_client.get("/entries", QUrlQuery{{"starred", "true"}, {"status", "unread"}, {"limit", "1"}}, m_session,
                  collect([starred](const Miniflux::Reply &reply) {
                      *starred = reply.json.object().value("total").toInt();
-                 }));
+                 }, hasTotal));
     m_client.get("/entries",
                  QUrlQuery{{"status", "unread"}, {"published_after", QString::number(todayStart())}, {"limit", "1"}},
-                 this, collect([today](const Miniflux::Reply &reply) {
+                 m_session, collect([today](const Miniflux::Reply &reply) {
                      *today = reply.json.object().value("total").toInt();
-                 }));
+                 }, hasTotal));
 }
 
 const Source *Backend::currentSource() const {
@@ -349,6 +408,10 @@ QString Backend::listTitle() const {
 int Backend::listUnread() const {
     const Source *source = m_search.isEmpty() ? currentSource() : nullptr;
     return source ? source->unread : 0;
+}
+
+QString Backend::listKey() const {
+    return QStringLiteral("%1:%2:%3:%4").arg(m_sessionNumber).arg(int(m_kind)).arg(m_kindId).arg(m_search);
 }
 
 bool Backend::listIsFeed() const {
@@ -386,13 +449,13 @@ void Backend::loadEntries(bool reset) {
     query.addQueryItem("limit", QString::number(PageSize));
     query.addQueryItem("offset", QString::number(reset ? 0 : m_entries.rowCount()));
     setLoading(true);
-    m_client.get("/entries", query, this, [this, generation, reset](const Miniflux::Reply &reply) {
+    m_client.get("/entries", query, m_session, [this, generation, reset](const Miniflux::Reply &reply) {
         if (generation != m_listGeneration)
             return;
         setLoading(false);
-        if (!check(reply, tr("Couldn't load the articles")))
-            return;
         const QJsonObject object = reply.json.object();
+        if (!check(expect(reply, object.value("total").isDouble()), tr("Couldn't load the articles")))
+            return;
         QList<Entry> page;
         for (const QJsonValue &value : object.value("entries").toArray()) {
             page.append(Entry::fromJson(value.toObject()));
@@ -537,7 +600,7 @@ void Backend::setUnread(int row, bool unread) {
     if (row == m_entryIndex)
         emit articleChanged();
     const qint64 id = entry.id;
-    m_client.put("/entries", json({{"entry_ids", QJsonArray{id}}, {"status", unread ? "unread" : "read"}}), this,
+    m_client.put("/entries", json({{"entry_ids", QJsonArray{id}}, {"status", unread ? "unread" : "read"}}), m_session,
                  [this, id, unread](const Miniflux::Reply &reply) {
                      if (check(reply, unread ? tr("Couldn't mark as unread") : tr("Couldn't mark as read")))
                          return;
@@ -566,7 +629,7 @@ void Backend::toggleStar() {
     adjustCounts(entry, 0, starred ? 1 : -1);
     emit articleChanged();
     const qint64 id = entry.id;
-    m_client.put("/entries", json({{"entry_ids", QJsonArray{id}}, {"starred", starred}}), this,
+    m_client.put("/entries", json({{"entry_ids", QJsonArray{id}}, {"starred", starred}}), m_session,
                  [this, id, starred](const Miniflux::Reply &reply) {
                      if (check(reply, starred ? tr("Couldn't star the article") : tr("Couldn't unstar the article")))
                          return;
@@ -582,21 +645,30 @@ void Backend::toggleStar() {
 
 // Miniflux marks a feed, a category or everything read in one call; the
 // other lists (Starred, Today, a search) by the ids of their unread entries.
-void Backend::markAllRead() {
-    const auto done = [this](const Miniflux::Reply &reply) {
+void Backend::markAllRead(const QString &key) {
+    if (key != listKey()) {
+        emit notice(tr("The list changed, so nothing was marked."), true);
+        return;
+    }
+    // Only the list that was confirmed shows the change; any other reloads.
+    const auto done = [this, key](const Miniflux::Reply &reply) {
         if (!check(reply, tr("Couldn't mark everything as read")))
             return;
-        for (int row = 0; row < m_entries.rowCount(); ++row)
-            m_entries.setUnread(row, false);
-        emit articleChanged();
+        if (key == listKey()) {
+            for (int row = 0; row < m_entries.rowCount(); ++row)
+                m_entries.setUnread(row, false);
+            emit articleChanged();
+        } else {
+            loadEntries(true);
+        }
         loadSources();
     };
     if (m_search.isEmpty() && m_kind == Source::Feed) {
-        m_client.put(QStringLiteral("/feeds/%1/mark-all-as-read").arg(m_kindId), {}, this, done);
+        m_client.put(QStringLiteral("/feeds/%1/mark-all-as-read").arg(m_kindId), {}, m_session, done);
     } else if (m_search.isEmpty() && m_kind == Source::Category) {
-        m_client.put(QStringLiteral("/categories/%1/mark-all-as-read").arg(m_kindId), {}, this, done);
+        m_client.put(QStringLiteral("/categories/%1/mark-all-as-read").arg(m_kindId), {}, m_session, done);
     } else if (m_search.isEmpty() && m_kind == Source::Unread && m_userId != 0) {
-        m_client.put(QStringLiteral("/users/%1/mark-all-as-read").arg(m_userId), {}, this, done);
+        m_client.put(QStringLiteral("/users/%1/mark-all-as-read").arg(m_userId), {}, m_session, done);
     } else {
         QUrlQuery query = entryQuery();
         query.removeAllQueryItems("status");
@@ -607,15 +679,18 @@ void Backend::markAllRead() {
             query.removeAllQueryItems("published_after");
         }
         query.addQueryItem("limit", "10000");
-        m_client.get("/entries/ids", query, this, [this, done](const Miniflux::Reply &reply) {
+        m_client.get("/entries/ids", query, m_session, [this, done](const Miniflux::Reply &reply) {
             if (!check(reply, tr("Couldn't mark everything as read")))
+                return;
+            if (!check(expect(reply, reply.json.object().contains("entry_ids")),
+                       tr("Couldn't mark everything as read")))
                 return;
             const QJsonArray ids = reply.json.object().value("entry_ids").toArray();
             if (ids.isEmpty()) {
                 done(reply);
                 return;
             }
-            m_client.put("/entries", json({{"entry_ids", ids}, {"status", "read"}}), this, done);
+            m_client.put("/entries", json({{"entry_ids", ids}, {"status", "read"}}), m_session, done);
         });
     }
 }
@@ -661,7 +736,7 @@ void Backend::refreshNext() {
     }
     const qint64 id = m_refreshQueue.takeFirst();
     ++m_refreshRunning;
-    m_client.put(QStringLiteral("/feeds/%1/refresh").arg(id), {}, this, [this, id](const Miniflux::Reply &reply) {
+    m_client.put(QStringLiteral("/feeds/%1/refresh").arg(id), {}, m_session, [this, id](const Miniflux::Reply &reply) {
         --m_refreshRunning;
         if (!check(reply, {})) {
             const int row = m_sources.find(Source::Feed, id);
@@ -676,8 +751,15 @@ void Backend::refreshNext() {
 
 void Backend::openOriginal() {
     const QVariantMap entry = article();
-    if (!entry.isEmpty())
-        QDesktopServices::openUrl(QUrl(entry.value("url").toString()));
+    if (entry.isEmpty())
+        return;
+    // Only a web page: a feed can name any URL, and the desktop opens any.
+    const QUrl url(entry.value("url").toString(), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http")) {
+        emit notice(tr("This article has no web page to open."), true);
+        return;
+    }
+    QDesktopServices::openUrl(url);
 }
 
 void Backend::copyLink() {
@@ -694,7 +776,7 @@ void Backend::fetchFullContent() {
     const qint64 id = m_entries.at(m_entryIndex).id;
     m_fetchingContent = true;
     emit fetchingContentChanged();
-    m_client.get(QStringLiteral("/entries/%1/fetch-content").arg(id), {}, this, [this, id](const Miniflux::Reply &reply) {
+    m_client.get(QStringLiteral("/entries/%1/fetch-content").arg(id), {}, m_session, [this, id](const Miniflux::Reply &reply) {
         m_fetchingContent = false;
         emit fetchingContentChanged();
         if (!check(reply, tr("Couldn't fetch the full article")))
@@ -717,7 +799,7 @@ void Backend::discover(const QString &url) {
         return;
     }
     const QString target = address.contains("://") ? address : "https://" + address;
-    m_client.post("/discover", json({{"url", target}}), this, [this, generation, target](const Miniflux::Reply &reply) {
+    m_client.post("/discover", json({{"url", target}}), m_session, [this, generation, target](const Miniflux::Reply &reply) {
         // A newer search, or the dialog closing, made this one moot.
         if (generation != m_discoverGeneration)
             return;
@@ -772,7 +854,7 @@ void Backend::subscribe(const QStringList &urls, qint64 categoryId) {
         QJsonObject body{{"feed_url", url}};
         if (categoryId > 0)
             body.insert("category_id", categoryId);
-        m_client.post("/feeds", json(body), this, [this, url, join, added, failures, lastId](const Miniflux::Reply &reply) {
+        m_client.post("/feeds", json(body), m_session, [this, url, join, added, failures, lastId](const Miniflux::Reply &reply) {
             check(reply, {});
             if (reply.ok()) {
                 added->append(url);
@@ -786,11 +868,14 @@ void Backend::subscribe(const QStringList &urls, qint64 categoryId) {
     }
 }
 
-void Backend::unsubscribe(int row) {
-    if (row < 0 || row >= m_sources.rowCount() || m_sources.at(row).kind != Source::Feed)
+void Backend::unsubscribe(qint64 feedId) {
+    const int row = m_sources.find(Source::Feed, feedId);
+    if (row < 0) {
+        emit notice(tr("That feed is no longer listed."), true);
         return;
+    }
     const Source source = m_sources.at(row);
-    m_client.remove(QStringLiteral("/feeds/%1").arg(source.id), this, [this, source](const Miniflux::Reply &reply) {
+    m_client.remove(QStringLiteral("/feeds/%1").arg(source.id), m_session, [this, source](const Miniflux::Reply &reply) {
         if (!check(reply, tr("Couldn't unsubscribe from %1").arg(source.title)))
             return;
         emit notice(tr("Unsubscribed from %1.").arg(source.title), false);
@@ -815,8 +900,8 @@ void Backend::exportOpml() {
 }
 
 void Backend::writeExport(const QUrl &target) {
-    m_client.get("/export", {}, this, [this, target](const Miniflux::Reply &reply) {
-        if (!check(reply, tr("Couldn't export the subscriptions")))
+    m_client.get("/export", {}, m_session, [this, target](const Miniflux::Reply &reply) {
+        if (!check(expect(reply, reply.body.contains("<opml")), tr("Couldn't export the subscriptions")))
             return;
         QSaveFile file(target.toLocalFile());
         file.setDirectWriteFallback(false);
@@ -836,7 +921,7 @@ void Backend::loadIcons(const QList<Source> &rows) {
             continue;
         const qint64 id = source.id;
         m_iconRequests.insert(id);
-        m_client.get(QStringLiteral("/feeds/%1/icon").arg(id), {}, this, [this, id](const Miniflux::Reply &reply) {
+        m_client.get(QStringLiteral("/feeds/%1/icon").arg(id), {}, m_session, [this, id](const Miniflux::Reply &reply) {
             if (!reply.ok()) {
                 // Unreachable: try again with the next load.
                 if (reply.unreachable)
@@ -849,7 +934,8 @@ void Backend::loadIcons(const QList<Source> &rows) {
             const QByteArray bytes = comma < 0 ? QByteArray() : QByteArray::fromBase64(data.mid(comma + 7).toLatin1());
             if (bytes.isEmpty() || QImage::fromData(bytes).isNull() || !m_images)
                 return;
-            const QString key = QStringLiteral("icon-%1").arg(id);
+            // Feed ids repeat between servers, so the key names the session.
+            const QString key = QStringLiteral("icon-%1-%2").arg(m_sessionNumber).arg(id);
             m_images->insertIcon(key, bytes);
             const QString url = "image://article/" + key;
             m_icons.insert(id, url);
@@ -882,7 +968,7 @@ void Backend::showArticle() {
         if (m_imageRequests.contains(url))
             continue;
         m_imageRequests.insert(url);
-        m_client.fetch(url, this, [this, url](const Miniflux::Reply &reply) {
+        m_client.fetch(url, m_session, [this, url](const Miniflux::Reply &reply) {
             m_imageRequests.remove(url);
             if (!reply.ok())
                 return;
