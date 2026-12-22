@@ -16,7 +16,7 @@ Item {
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property int body: Math.round(theme.textSize * 1.5)
     readonly property color fg: theme.foreground
-    readonly property color muted: theme.quiet(0.55)
+    readonly property color muted: theme.quiet(0.55, theme.background)
     // The rail's buttons are controls: 3:1 is enough, and they stay quieter.
     readonly property color idle: theme.quiet(0.45, theme.background, 3)
     readonly property string readingFamily: "Serif"
@@ -231,7 +231,7 @@ Item {
                       + pane.shade(0.3) + "; }"
                       + "pre, code, kbd { font-family: monospace; font-size: " + Math.round(pane.body * 0.82) + "px; }"
                       + "pre { margin-bottom: " + pane.body + "px; }"
-                      + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55) + "; margin-top: 6px; }"
+                      + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55, theme.background) + "; margin-top: 6px; }"
                       + "hr { color: " + pane.shade(0.8) + "; }"
                       + "</style></head><body>" + backend.articleHtml + "</body></html>"
                 onLinkActivated: (link) => Qt.openUrlExternally(link)

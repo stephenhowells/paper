@@ -18,7 +18,7 @@ Item {
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property color fg: theme.foreground
-    readonly property color muted: theme.quiet(0.5)
+    readonly property color muted: theme.quiet(0.5, theme.background)
     readonly property color selection: theme.colors.selection
     // Moves on when the window comes forward or the list reloads, so "5 min"
     // stays true without a timer ticking in the background.
@@ -99,17 +99,12 @@ Item {
             font.weight: Font.Bold
         }
 
-        TextField {
+        Field {
             id: field
             objectName: "searchField"
-            // Material cuts the outline's gap for the floating label on the
-            // field's alignment side, while an Arabic label aligns itself
-            // right; a set alignment (mirrored in Arabic) keeps them together.
-            horizontalAlignment: TextInput.AlignLeft
             Layout.fillWidth: true
             visible: pane.searching
-            placeholderText: qsTr("Search all articles")
-            Material.roundedScale: theme.corner
+            label: qsTr("Search all articles")
             onAccepted: {
                 backend.search(field.text)
                 if (field.text.trim() === "")
@@ -168,7 +163,7 @@ Item {
             readonly property bool current: row.index === backend.entryIndex
             // What the row's text sits on, so quiet text keeps its contrast.
             readonly property color surface: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
-                                                         : "transparent"
+                                                         : theme.background
             readonly property real pad: Math.round(pane.ui * 0.95)
             readonly property int iconSize: Math.round(pane.ui * 1.35)
             readonly property bool hasThumb: row.thumbnail !== "" && thumb.status !== Image.Error

@@ -51,36 +51,26 @@ Rectangle {
             Layout.bottomMargin: setup.ui
             text: qsTr("Connect to your Miniflux server to start reading.")
             wrapMode: Text.Wrap
-            color: theme.quiet(0.6)
+            color: theme.quiet(0.6, theme.background)
         }
 
-        TextField {
+        Field {
             id: address
             objectName: "serverField"
-            // Material cuts the outline's gap for the floating label on the
-            // field's alignment side, while an Arabic label aligns itself
-            // right; a set alignment (mirrored in Arabic) keeps them together.
-            horizontalAlignment: TextInput.AlignLeft
             Layout.fillWidth: true
-            placeholderText: qsTr("Server address")
+            label: qsTr("Server address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
-            Material.roundedScale: theme.corner
             enabled: !backend.connecting
             onAccepted: key.forceActiveFocus()
             Keys.onEscapePressed: if (setup.canCancel) setup.cancelled()
         }
 
-        TextField {
+        Field {
             id: key
             objectName: "keyField"
-            // Material cuts the outline's gap for the floating label on the
-            // field's alignment side, while an Arabic label aligns itself
-            // right; a set alignment (mirrored in Arabic) keeps them together.
-            horizontalAlignment: TextInput.AlignLeft
             Layout.fillWidth: true
-            placeholderText: qsTr("API key")
+            label: qsTr("API key")
             echoMode: TextInput.Password
-            Material.roundedScale: theme.corner
             enabled: !backend.connecting
             onAccepted: setup.submit()
             Keys.onEscapePressed: if (setup.canCancel) setup.cancelled()
@@ -91,7 +81,7 @@ Rectangle {
             text: qsTr("Create a key in Miniflux under Settings, API Keys.")
             wrapMode: Text.Wrap
             font.pixelSize: Math.round(setup.ui * 0.86)
-            color: theme.quiet(0.5)
+            color: theme.quiet(0.5, theme.background)
         }
 
         Label {

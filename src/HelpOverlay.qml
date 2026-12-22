@@ -21,6 +21,7 @@ Popup {
     readonly property real room: (parent ? parent.width : 1280) - ui * 2
     width: Math.min(implicitWidth, room)
     height: Math.min(implicitHeight, (parent ? parent.height : 800) - ui * 2)
+    onOpened: scroller.contentY = 0
     background: Rectangle {
         color: theme.background
         border.color: theme.colors.selection
@@ -35,6 +36,22 @@ Popup {
         contentHeight: content.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
         clip: true
+        focus: true
+        // The keys that scroll the sheet when it doesn't fit.
+        function scrollBy(dy) {
+            scroller.contentY = Math.max(0, Math.min(scroller.contentHeight - scroller.height, scroller.contentY + dy))
+        }
+        Keys.onDownPressed: scroller.scrollBy(help.ui * 2)
+        Keys.onUpPressed: scroller.scrollBy(-help.ui * 2)
+        Keys.onPressed: (event) => {
+            if (event.key === Qt.Key_PageDown || event.key === Qt.Key_Space || event.key === Qt.Key_J) {
+                scroller.scrollBy(event.key === Qt.Key_J ? help.ui * 2 : scroller.height * 0.85)
+                event.accepted = true
+            } else if (event.key === Qt.Key_PageUp || event.key === Qt.Key_K) {
+                scroller.scrollBy(event.key === Qt.Key_K ? -help.ui * 2 : -scroller.height * 0.85)
+                event.accepted = true
+            }
+        }
         ScrollBar.vertical: ScrollBar {}
 
         ColumnLayout {

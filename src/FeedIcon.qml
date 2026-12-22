@@ -26,7 +26,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         visible: !feedIcon.loaded
-        radius: Math.min(4, theme.radius)
+        radius: Math.min(4, theme.corner)
         color: Qt.rgba(feedIcon.tint.r, feedIcon.tint.g, feedIcon.tint.b, 0.2 * feedIcon.dim)
 
         Label {

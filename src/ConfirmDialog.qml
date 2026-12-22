@@ -60,7 +60,7 @@ Dialog {
             textFormat: Text.PlainText
             text: dialog.message
             wrapMode: Text.Wrap
-            color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.75)
+            color: theme.quiet(0.75, theme.background)
         }
 
         RowLayout {

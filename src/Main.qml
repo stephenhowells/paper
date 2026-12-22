@@ -110,6 +110,17 @@ ApplicationWindow {
                     qsTr("Unsubscribe"), () => backend.unsubscribe(feedId))
     }
 
+    // The menu opens upward from the ⋯ at the foot of the sources. With the
+    // sources hidden it opens from the window's corner instead.
+    function openOptions() {
+        if (sources.visible)
+            optionsMenu.popup(sources.optionsButton,
+                              win.rightToLeft ? 0 : sources.optionsButton.width - optionsMenu.implicitWidth,
+                              -optionsMenu.implicitHeight - 4)
+        else
+            optionsMenu.popup(Math.round(win.ui), win.height - optionsMenu.implicitHeight - Math.round(win.ui))
+    }
+
     function changeServer() {
         win.changingServer = true
     }
@@ -145,7 +156,7 @@ ApplicationWindow {
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.askMarkAllRead() }
     Shortcut { sequence: "/"; enabled: !win.typing; onActivated: { win.panes = Math.max(win.panes, 2); entries.openSearch() } }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: subscribeDialog.open() }
-    Shortcut { sequence: "O"; enabled: !win.typing; onActivated: optionsMenu.popup(sources.optionsButton) }
+    Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
     Shortcut {
         sequence: "Delete"
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed
@@ -189,7 +200,7 @@ ApplicationWindow {
                 focused: win.focusPane === 0
                 onPicked: win.focusPane = 0
                 onFeedMenuRequested: (feedId, title) => feedMenu.show(feedId, title)
-                onOptionsRequested: optionsMenu.popup(sources.optionsButton)
+                onOptionsRequested: win.openOptions()
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
 
@@ -241,16 +252,31 @@ ApplicationWindow {
         }
     }
 
+    // Rows a little tighter than Material's 48 px, closer to the text.
+    component PaperMenuItem: MenuItem {
+        implicitHeight: Math.round(win.ui * 2.4)
+    }
+
     Menu {
         id: optionsMenu
         objectName: "optionsMenu"
         Material.roundedScale: theme.corner
-        MenuItem { text: qsTr("Subscribe…"); onTriggered: subscribeDialog.open() }
-        MenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
-        MenuItem { text: qsTr("Export Subscriptions…"); onTriggered: backend.exportOpml() }
+        topPadding: Math.round(win.ui * 0.35)
+        bottomPadding: Math.round(win.ui * 0.35)
+        // An opaque surface of its own: Material draws the menu's inside an
+        // elevation effect, which the software renderer leaves out.
+        background: Rectangle {
+            implicitWidth: Math.round(win.ui * 14)
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.corner
+        }
+        PaperMenuItem { text: qsTr("Subscribe…"); onTriggered: subscribeDialog.open() }
+        PaperMenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
+        PaperMenuItem { text: qsTr("Export Subscriptions…"); onTriggered: backend.exportOpml() }
         MenuSeparator {}
-        MenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
-        MenuItem { text: qsTr("Keyboard Shortcuts"); onTriggered: help.open() }
+        PaperMenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
+        PaperMenuItem { text: qsTr("Keyboard Shortcuts"); onTriggered: help.open() }
     }
 
     Menu {
@@ -263,8 +289,18 @@ ApplicationWindow {
             feedMenu.popup()
         }
         Material.roundedScale: theme.corner
-        MenuItem { text: qsTr("Mark All as Read"); onTriggered: win.askMarkAllRead() }
-        MenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
+        topPadding: Math.round(win.ui * 0.35)
+        bottomPadding: Math.round(win.ui * 0.35)
+        // An opaque surface of its own: Material draws the menu's inside an
+        // elevation effect, which the software renderer leaves out.
+        background: Rectangle {
+            implicitWidth: Math.round(win.ui * 14)
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.corner
+        }
+        PaperMenuItem { text: qsTr("Mark All as Read"); onTriggered: win.askMarkAllRead() }
+        PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }
 
     SubscribeDialog { id: subscribeDialog; objectName: "subscribeDialog" }

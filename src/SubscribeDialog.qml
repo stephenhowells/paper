@@ -126,20 +126,15 @@ Dialog {
         LayoutMirroring.enabled: dialog.rightToLeft
         LayoutMirroring.childrenInherit: true
 
-        TextField {
+        Field {
             id: address
             objectName: "subscribeField"
-            // Material cuts the outline's gap for the floating label on the
-            // field's alignment side, while an Arabic label aligns itself
-            // right; a set alignment (mirrored in Arabic) keeps them together.
-            horizontalAlignment: TextInput.AlignLeft
             // A layout computes its own implicitWidth, so the width goes on a child.
             Layout.fillWidth: true
             Layout.preferredWidth: Math.round(dialog.ui * 28)
-            placeholderText: qsTr("Feed or website address")
+            label: qsTr("Feed or website address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
             enabled: !dialog.busy
-            Material.roundedScale: theme.corner
             onAccepted: dialog.find()
             // A changed address needs a new search.
             onTextEdited: if (dialog.picking) { dialog.feeds = []; dialog.error = "" }
@@ -152,7 +147,7 @@ Dialog {
             text: qsTr("Paste a feed, or any page of a website, and Paper finds its feeds.")
             wrapMode: Text.Wrap
             font.pixelSize: Math.round(dialog.ui * 0.86)
-            color: theme.quiet(0.5)
+            color: theme.quiet(0.5, theme.background)
         }
 
         // The feeds found, each with a tick.
@@ -160,7 +155,9 @@ Dialog {
             id: choices
             objectName: "feedChoices"
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, Math.round(dialog.ui * 15))
+            // Short windows keep the buttons in view; the list scrolls instead.
+            Layout.preferredHeight: Math.min(contentHeight, Math.round(dialog.ui * 15),
+                                             Math.max(Math.round(dialog.ui * 4), (dialog.parent ? dialog.parent.height : 800) - Math.round(dialog.ui * 21)))
             visible: dialog.picking
             clip: true
             model: dialog.feeds
@@ -184,6 +181,7 @@ Dialog {
                 required property var modelData
                 readonly property bool ticked: !!dialog.chosen[modelData.url] || modelData.subscribed
                 readonly property bool current: choices.activeFocus && ListView.isCurrentItem
+                readonly property color surface: choice.current ? theme.colors.selection : theme.background
 
                 width: ListView.view.width
                 height: Math.round(texts.implicitHeight + dialog.ui * 1.1)
@@ -234,7 +232,7 @@ Dialog {
                         text: choice.modelData.title
                         elide: Text.ElideRight
                         font.weight: Font.DemiBold
-                        color: choice.modelData.subscribed ? theme.quiet(0.5) : dialog.fg
+                        color: choice.modelData.subscribed ? theme.quiet(0.5, choice.surface) : dialog.fg
                     }
                     Label {
                         Layout.fillWidth: true
@@ -243,7 +241,7 @@ Dialog {
                         text: choice.modelData.url.replace(/^https?:\/\//, "")
                         elide: Text.ElideMiddle
                         font.pixelSize: Math.round(dialog.ui * 0.82)
-                        color: theme.quiet(0.5)
+                        color: theme.quiet(0.5, choice.surface)
                     }
                 }
 
@@ -256,7 +254,7 @@ Dialog {
                     text: choice.modelData.subscribed ? qsTr("Following") : choice.modelData.type
                     font.pixelSize: Math.round(dialog.ui * 0.75)
                     font.letterSpacing: 0.6
-                    color: theme.quiet(0.45)
+                    color: theme.quiet(0.45, choice.surface)
                 }
 
                 HoverHandler { id: hover }
@@ -275,7 +273,7 @@ Dialog {
             spacing: Math.round(dialog.ui * 0.8)
             Label {
                 text: qsTr("Category")
-                color: theme.quiet(0.6)
+                color: theme.quiet(0.6, theme.background)
             }
             ComboBox {
                 id: category
@@ -286,6 +284,33 @@ Dialog {
                 valueRole: "id"
                 enabled: !dialog.busy
                 Material.roundedScale: theme.corner
+                // The same frame as the address field above it.
+                background: Rectangle {
+                    implicitHeight: Math.round(dialog.ui * 3)
+                    radius: theme.corner
+                    color: "transparent"
+                    border.width: category.activeFocus ? 2 : 1
+                    border.color: category.activeFocus ? theme.accent : theme.quiet(0.35, theme.background, 3)
+                }
+                // Category names come from the server: never read as markup.
+                delegate: ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    highlighted: category.highlightedIndex === index
+                    contentItem: Label {
+                        text: modelData.title
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignLeft
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                popup.background: Rectangle {
+                    color: theme.background
+                    border.color: theme.colors.selection
+                    radius: theme.corner
+                }
             }
         }
 
@@ -295,9 +320,11 @@ Dialog {
             Layout.preferredWidth: Math.round(dialog.ui * 28)
             visible: text !== ""
             textFormat: Text.PlainText
+            maximumLineCount: 4
+            elide: Text.ElideRight
             text: dialog.busy ? (dialog.picking ? qsTr("Subscribing…") : qsTr("Looking for feeds…")) : dialog.error
             wrapMode: Text.Wrap
-            color: dialog.busy ? theme.quiet(0.6) : theme.colors.red
+            color: dialog.busy ? theme.quiet(0.6, theme.background) : theme.colors.red
         }
 
         RowLayout {
