@@ -1385,8 +1385,8 @@ private slots:
     }
 
     // A wheel's notch scrolls a few lines even though Wayland also reports it
-    // as 15 px, which is all Qt would scroll; a touchpad's gesture still
-    // scrolls by the distance the fingers moved.
+    // as 15 px, which is all Qt would scroll; a touchpad's gesture goes
+    // further than the fingers, and on after them.
     void windowScrollsANotchAtATime() {
         FakeMiniflux server;
         server.seed();
@@ -1413,15 +1413,20 @@ private slots:
         wheel({0, -15}, {0, -120}, Qt::NoScrollPhase);
         QTRY_COMPARE(list->property("contentY").toReal(), notch * 3);
 
-        // Five small moves of the fingers, 50 px in all.
+        // A touchpad, as Wayland reports it: phased, with the angle twelve
+        // times the pixels. Five moves of 6 px go 2.5 times as far as the
+        // fingers did, and none of them counts as a notch.
+        const qreal before = list->property("contentY").toReal();
         wheel({0, 0}, {0, 0}, Qt::ScrollBegin);
         for (int i = 0; i < 5; ++i) {
-            wheel({0, -10}, {0, -40}, Qt::ScrollUpdate);
+            wheel({0, -6}, {0, -72}, Qt::ScrollUpdate);
             QTest::qWait(16);
         }
-        QTRY_VERIFY(list->property("contentY").toReal() > notch * 3 + 20);
-        QVERIFY(list->property("contentY").toReal() <= notch * 3 + 50);
+        QCOMPARE(list->property("contentY").toReal(), before + 75);
+        // Lifted while still moving, the page carries on.
         wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
+        QTRY_VERIFY(list->property("contentY").toReal() > before + 75 + 20);
+        QTRY_VERIFY(!list->property("moving").toBool());
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
