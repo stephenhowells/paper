@@ -32,7 +32,21 @@ build() {
 }
 
 check() {
-  dbus-run-session -- ctest --test-dir build --output-on-failure
+  # A session bus of the tests' own, with nothing to start: on a desktop the
+  # usual one would wake its portals and keyring for the tests.
+  cat > bus.conf <<'EOF'
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+  dbus-run-session --config-file=bus.conf -- ctest --test-dir build --output-on-failure
 }
 
 package() {
