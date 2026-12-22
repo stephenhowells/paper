@@ -10,12 +10,12 @@ Button {
     id: button
 
     highlighted: true
-    Material.roundedScale: theme.radius
+    Material.roundedScale: theme.corner
 
     background: Rectangle {
         implicitWidth: 88
         implicitHeight: 40
-        radius: Math.min(6, theme.radius)
+        radius: theme.corner
         color: !button.enabled ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.4)
              : button.down ? Qt.darker(theme.accent, 1.15)
              : button.hovered ? Qt.lighter(theme.accent, 1.08) : theme.accent

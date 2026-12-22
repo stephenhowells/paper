@@ -109,7 +109,7 @@ Item {
             Layout.fillWidth: true
             visible: pane.searching
             placeholderText: qsTr("Search all articles")
-            Material.roundedScale: theme.radius
+            Material.roundedScale: theme.corner
             onAccepted: {
                 backend.search(field.text)
                 if (field.text.trim() === "")
@@ -181,7 +181,7 @@ Item {
                 anchors.fill: parent
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
-                radius: Math.min(6, theme.radius)
+                radius: theme.corner
                 color: row.current ? row.surface : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.045) : "transparent"
                 Behavior on color { ColorAnimation { duration: 90 } }
             }
@@ -292,7 +292,7 @@ Item {
                         visible: row.hasThumb
                         // Pictures are content, not chrome, so they keep soft
                         // corners even when the theme's windows are square.
-                        readonly property int radius: Math.max(6, Math.min(10, theme.radius))
+                        readonly property int radius: Math.max(6, theme.corner)
 
                         // A quiet tile until the picture arrives.
                         Rectangle {

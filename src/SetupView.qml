@@ -64,7 +64,7 @@ Rectangle {
             Layout.fillWidth: true
             placeholderText: qsTr("Server address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
-            Material.roundedScale: theme.radius
+            Material.roundedScale: theme.corner
             enabled: !backend.connecting
             onAccepted: key.forceActiveFocus()
             Keys.onEscapePressed: if (setup.canCancel) setup.cancelled()
@@ -80,7 +80,7 @@ Rectangle {
             Layout.fillWidth: true
             placeholderText: qsTr("API key")
             echoMode: TextInput.Password
-            Material.roundedScale: theme.radius
+            Material.roundedScale: theme.corner
             enabled: !backend.connecting
             onAccepted: setup.submit()
             Keys.onEscapePressed: if (setup.canCancel) setup.cancelled()
@@ -113,7 +113,7 @@ Rectangle {
                 visible: setup.canCancel
                 text: qsTr("Cancel")
                 flat: true
-                Material.roundedScale: theme.radius
+                Material.roundedScale: theme.corner
                 onClicked: setup.cancelled()
             }
 

@@ -28,11 +28,21 @@ Dialog {
     modal: true
     focus: true
     padding: Math.round(ui * 1.6)
-    Material.roundedScale: theme.radius
+    Material.roundedScale: theme.corner
     background: Rectangle {
         color: theme.background
         border.color: theme.colors.selection
-        radius: theme.radius
+        radius: theme.corner
+    }
+    // Material's title paints a strip of its own over the frame; this one
+    // leaves the border and corners whole.
+    header: Label {
+        text: dialog.title
+        elide: Label.ElideRight
+        padding: dialog.padding
+        bottomPadding: 0
+        font.pixelSize: Math.round(dialog.ui * 1.6)
+        background: null
     }
     onAccepted: if (dialog.action) dialog.action()
     // Each question starts on its action, whichever button had the keyboard last.
@@ -61,7 +71,7 @@ Dialog {
                 text: qsTr("Cancel")
                 objectName: "cancelButton"
                 flat: true
-                Material.roundedScale: theme.radius
+                Material.roundedScale: theme.corner
                 onClicked: dialog.reject()
                 // Return answers with the button that has the keyboard.
                 Keys.onReturnPressed: dialog.reject()

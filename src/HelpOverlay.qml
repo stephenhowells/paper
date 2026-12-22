@@ -24,7 +24,7 @@ Popup {
     background: Rectangle {
         color: theme.background
         border.color: theme.colors.selection
-        radius: theme.radius
+        radius: theme.corner
     }
 
     contentItem: Flickable {
@@ -106,7 +106,7 @@ Popup {
                                             required property string modelData
                                             width: Math.max(height, cap.implicitWidth + Math.round(help.ui * 0.8))
                                             height: Math.round(help.ui * 1.7)
-                                            radius: Math.min(4, theme.radius)
+                                            radius: theme.corner
                                             color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.06)
                                             border.color: Qt.rgba(help.fg.r, help.fg.g, help.fg.b, 0.14)
                                             Label {

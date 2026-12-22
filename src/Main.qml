@@ -244,7 +244,7 @@ ApplicationWindow {
     Menu {
         id: optionsMenu
         objectName: "optionsMenu"
-        Material.roundedScale: theme.radius
+        Material.roundedScale: theme.corner
         MenuItem { text: qsTr("Subscribe…"); onTriggered: subscribeDialog.open() }
         MenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
         MenuItem { text: qsTr("Export Subscriptions…"); onTriggered: backend.exportOpml() }
@@ -262,7 +262,7 @@ ApplicationWindow {
             feedMenu.feedTitle = title
             feedMenu.popup()
         }
-        Material.roundedScale: theme.radius
+        Material.roundedScale: theme.corner
         MenuItem { text: qsTr("Mark All as Read"); onTriggered: win.askMarkAllRead() }
         MenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }

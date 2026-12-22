@@ -21,7 +21,7 @@ Rectangle {
     objectName: "toast"
     width: Math.min(label.implicitWidth + ui * 2.4, (parent ? parent.width : 600) - 48)
     height: label.implicitHeight + ui * 1.2
-    radius: Math.min(theme.radius, height / 2)
+    radius: Math.min(theme.corner, height / 2)
     color: theme.light ? Qt.darker(theme.background, 1.08) : Qt.lighter(theme.background, 1.6)
     border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
     opacity: toast.shown ? 1 : 0

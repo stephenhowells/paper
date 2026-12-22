@@ -845,6 +845,8 @@ private slots:
         QCOMPARE(theme.accentForeground(), QColor("black"));
         QVERIFY(!theme.light());
         QCOMPARE(theme.radius(), 0);
+        // Square windows still get a gently rounded box.
+        QCOMPARE(theme.corner(), 6);
     }
 
     void themeReadsThePalette() {
@@ -919,6 +921,7 @@ private slots:
         QCOMPARE(lines(hypr.filePath("calls")), 2);
         hyprland->write("oaded>>\n");
         QTRY_COMPARE(theme.radius(), 10);
+        QCOMPARE(theme.corner(), 10);
         QCOMPARE(lines(hypr.filePath("calls")), 3);
     }
 

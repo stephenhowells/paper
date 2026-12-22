@@ -74,7 +74,7 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 anchors.topMargin: row.gap
-                radius: Math.min(4, theme.radius)
+                radius: theme.corner
                 color: row.current ? row.surface : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05) : "transparent"
                 Behavior on color { ColorAnimation { duration: 90 } }
             }
@@ -185,7 +185,7 @@ Rectangle {
             text: "⋯"
             font.pixelSize: Math.round(pane.ui * 1.3)
             Material.foreground: pane.muted
-            Material.roundedScale: theme.radius
+            Material.roundedScale: theme.corner
             focusPolicy: Qt.NoFocus
             ToolTip.visible: hovered
             ToolTip.delay: 600

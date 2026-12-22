@@ -30,11 +30,21 @@ Dialog {
     focus: true
     padding: Math.round(ui * 1.6)
     title: qsTr("Subscribe")
-    Material.roundedScale: theme.radius
+    Material.roundedScale: theme.corner
     background: Rectangle {
         color: theme.background
         border.color: theme.colors.selection
-        radius: theme.radius
+        radius: theme.corner
+    }
+    // Material's title paints a strip of its own over the frame; this one
+    // leaves the border and corners whole.
+    header: Label {
+        text: dialog.title
+        elide: Label.ElideRight
+        padding: dialog.padding
+        bottomPadding: 0
+        font.pixelSize: Math.round(dialog.ui * 1.6)
+        background: null
     }
 
     function find() {
@@ -129,7 +139,7 @@ Dialog {
             placeholderText: qsTr("Feed or website address")
             inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
             enabled: !dialog.busy
-            Material.roundedScale: theme.radius
+            Material.roundedScale: theme.corner
             onAccepted: dialog.find()
             // A changed address needs a new search.
             onTextEdited: if (dialog.picking) { dialog.feeds = []; dialog.error = "" }
@@ -180,7 +190,7 @@ Dialog {
 
                 Rectangle {
                     anchors.fill: parent
-                    radius: Math.min(6, theme.radius)
+                    radius: theme.corner
                     color: choice.current ? theme.colors.selection
                          : hover.hovered && !choice.modelData.subscribed ? Qt.rgba(dialog.fg.r, dialog.fg.g, dialog.fg.b, 0.05)
                          : "transparent"
@@ -275,7 +285,7 @@ Dialog {
                 textRole: "title"
                 valueRole: "id"
                 enabled: !dialog.busy
-                Material.roundedScale: theme.radius
+                Material.roundedScale: theme.corner
             }
         }
 
@@ -299,7 +309,7 @@ Dialog {
                 text: qsTr("Cancel")
                 flat: true
                 focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
+                Material.roundedScale: theme.corner
                 onClicked: dialog.close()
             }
             PrimaryButton {

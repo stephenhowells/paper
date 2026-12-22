@@ -34,7 +34,7 @@ Item {
         implicitWidth: Math.round(pane.ui * 2.6)
         implicitHeight: implicitWidth
         focusPolicy: Qt.NoFocus
-        Material.roundedScale: theme.radius
+        Material.roundedScale: theme.corner
         ToolTip.visible: hovered
         ToolTip.delay: 400
         ToolTip.text: button.tip

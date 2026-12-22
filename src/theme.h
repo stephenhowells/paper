@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include <QColor>
 #include <QFileSystemWatcher>
 #include <QHash>
@@ -20,6 +22,10 @@ class Theme : public QObject {
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
+    // The one corner every box in Paper shares: dialogs, menus, fields,
+    // buttons, selected rows and thumbnails. It follows the desktop's
+    // rounding, kept between 6 and 10 so a box never looks square or soft.
+    Q_PROPERTY(int corner READ corner NOTIFY changed)
     // The desktop's text size in px, as `omarchy display text size` sets it
     // (12 by default). Paper is mostly text, so all of its type scales from it.
     Q_PROPERTY(int textSize READ textSize NOTIFY changed)
@@ -37,6 +43,7 @@ public:
     QVariantMap colors() const;
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
+    int corner() const { return std::clamp(m_radius, 6, 10); }
     int textSize() const { return m_textSize; }
 
     // The foreground at `strength` over `surface` (the background when
