@@ -70,8 +70,6 @@ ApplicationWindow {
     // Relative times ("5 min") move on when the window comes forward.
     onActiveChanged: if (win.active) entries.now = new Date()
     onPanesChanged: win.focusPane = Math.max(win.focusPane, 3 - win.panes)
-    // Gone to another pane meanwhile: the list no longer takes you there.
-    onFocusPaneChanged: win.listAwaited = false
 
     function paneShown(pane) {
         return pane >= win.firstPane && pane < win.firstPane + win.shown
@@ -99,30 +97,6 @@ ApplicationWindow {
             if (win.shown === 1 && win.panes > 1 && win.focusPane === 2 && backend.entryIndex < 0)
                 win.focusPane = 1
         }
-    }
-
-    // One pane at a time, a source clicked slides its list in once its
-    // articles are there, so the last list's never shows under the new
-    // name. A slow server gets a moment, then an empty pane that fills.
-    property bool listAwaited: false
-    function showChosenList() {
-        win.listAwaited = backend.listPending
-        if (win.listAwaited)
-            listWait.restart()
-        else
-            win.focusPane = 1
-    }
-    function listArrived() {
-        if (!win.listAwaited)
-            return
-        win.listAwaited = false
-        listWait.stop()
-        win.focusPane = 1
-    }
-    Timer { id: listWait; interval: 300; onTriggered: win.listArrived() }
-    Connections {
-        target: backend
-        function onListChanged() { if (!backend.listPending) win.listArrived() }
     }
 
     function moveFocus(step) {
@@ -432,7 +406,7 @@ ApplicationWindow {
                 focused: win.focusPane === 0
                 onPicked: win.focusPane = 0
                 // One pane at a time, a source clicked shows its articles.
-                onChosen: if (win.shown === 1) win.showChosenList()
+                onChosen: if (win.shown === 1) win.focusPane = 1
                 onFeedMenuRequested: (feedId, title, categoryId, fullText, at) => feedMenu.show(feedId, title, categoryId, fullText, at)
                 onCategoryMenuRequested: (categoryId, title, empty, at) => categoryMenu.show(categoryId, title, empty, at)
                 onNewCategoryRequested: win.newCategory()
@@ -448,7 +422,10 @@ ApplicationWindow {
                 Layout.fillWidth: win.paneShown(1) && !win.paneShown(2)
                 visible: Layout.preferredWidth > 0
                 focused: win.focusPane === 1
-                hideStale: win.shown === 1
+                // One pane at a time, the list clears as the sources come
+                // in, so a source chosen there slides in without the last
+                // list's rows, and fills as its own arrive.
+                hideRows: win.shown === 1 && (win.focusPane === 0 || backend.listPending)
                 onPicked: win.focusPane = 1
                 onOpened: if (!win.paneShown(2)) win.focusPane = 2
                 onSearchFinished: {

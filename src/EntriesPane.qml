@@ -11,9 +11,8 @@ Item {
 
     property bool focused: false
     property bool searching: false
-    // The rows of the list before are left out while the next loads, for
-    // a pane that comes in on its own and shouldn't show them.
-    property bool hideStale: false
+    // The rows are left out, faded, while they may be another list's.
+    property bool hideRows: false
     signal picked()
     // An article was clicked, to be read.
     signal opened()
@@ -133,7 +132,7 @@ Item {
     ListView {
         id: list
         objectName: "entryList"
-        opacity: pane.hideStale && backend.listPending ? 0 : 1
+        opacity: pane.hideRows ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
         anchors.left: parent.left
         anchors.right: parent.right
