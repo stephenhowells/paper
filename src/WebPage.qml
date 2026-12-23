@@ -12,12 +12,30 @@ Item {
     // The keyboard is in the page, so the keys that move around in it are its own.
     readonly property bool focused: view.activeFocus
     readonly property url current: view.url
-    readonly property bool loading: view.loading
+    // Still coming in, as far as anyone looking can tell. A page that has
+    // drawn can stay loading for as long as one of its requests hangs (an
+    // advert, an analytics call), so a page at 100%, or one stalled for two
+    // seconds, counts as done.
+    readonly property bool loading: view.loading && view.loadProgress < 100 && !stall.stalled
     readonly property int progress: view.loadProgress
 
     // Scrolls by part of the page's height (Space, Shift+Space).
     function scroll(fraction) {
         view.runJavaScript("window.scrollBy({ top: window.innerHeight * " + fraction + ", behavior: 'smooth' })")
+    }
+
+    Timer {
+        id: stall
+        property bool stalled: false
+        interval: 2000
+        onTriggered: stalled = true
+    }
+    Connections {
+        target: view
+        function onLoadProgressChanged() {
+            stall.stalled = false
+            stall.restart()
+        }
     }
 
     WebEngineProfilePrototype {
