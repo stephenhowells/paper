@@ -302,8 +302,17 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
             const QUrl src = imageSource(token, base);
             if (!src.isValid())
                 return;
+            bool ok = false;
+            const int width = token.attribute("width").toInt(&ok);
+            const int w = ok ? width : 0;
+            const int height = token.attribute("height").toInt(&ok);
+            const int h = ok ? height : 0;
+            // A tracking pixel shows nothing, so it holds no place either.
+            if ((w > 0 && w <= 2) || (h > 0 && h <= 2))
+                return;
             out += Marker + QString::number(result.images.size()) + Marker;
             result.images.append(src);
+            result.hints.append(QSize(std::max(0, w), std::max(0, h)));
             return;
         }
 
@@ -349,8 +358,7 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
     return result;
 }
 
-QString ArticleHtml::render(const Sanitized &article, const QHash<QUrl, QSize> &sizes, int maxWidth,
-                            const std::function<QString(const QUrl &)> &source) {
+QString ArticleHtml::render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture) {
     QString out;
     out.reserve(article.html.size() + article.images.size() * 80);
     const QString &html = article.html;
@@ -367,19 +375,22 @@ QString ArticleHtml::render(const Sanitized &article, const QHash<QUrl, QSize> &
         i = end + 1;
         if (index < 0 || index >= article.images.size())
             continue;
-        const QUrl &url = article.images[index];
-        const QSize size = sizes.value(url);
-        if (size.isEmpty())
+        const Picture shown = picture(index);
+        if (shown.source.isEmpty() || shown.size.isEmpty())
             continue;
-        // Never wider than the column; small images keep their own size.
-        const int width = std::min(size.width(), std::max(1, maxWidth));
-        const int height = std::max(1, int(qint64(size.height()) * width / size.width()));
+        const QSize size = fit(shown.size, maxWidth);
         out += QStringLiteral("<img src=\"%1\" width=\"%2\" height=\"%3\">")
-                   .arg(escapeAttribute(source(url)))
-                   .arg(width)
-                   .arg(height);
+                   .arg(escapeAttribute(shown.source))
+                   .arg(size.width())
+                   .arg(size.height());
     }
     return out;
+}
+
+QSize ArticleHtml::fit(const QSize &size, int maxWidth) {
+    // Never wider than the column; small images keep their own size.
+    const int width = std::min(size.width(), std::max(1, maxWidth));
+    return QSize(width, std::max(1, int(qint64(size.height()) * width / std::max(1, size.width()))));
 }
 
 QString ArticleHtml::excerpt(const QString &html, int length) {

@@ -2,6 +2,7 @@
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
@@ -14,6 +15,10 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QQuickTextDocument>
+#include <QRegularExpression>
+#include <QTextDocument>
+#include <QThreadPool>
 #include <QTimer>
 
 namespace {
@@ -22,6 +27,9 @@ constexpr int PageSize = 50;
 // Pictures fetched ahead: the first few of each article listed, a few at
 // a time, so they never crowd out the article being read.
 constexpr int PrefetchPerArticle = 6;
+// Pictures are kept no wider than this, sharp in the widest reading column
+// on a high-density screen.
+constexpr int DecodedWidth = 2400;
 constexpr int PrefetchParallel = 3;
 // Feeds refreshed at once: enough to be quick, few enough to be polite.
 constexpr int RefreshParallel = 4;
@@ -1029,6 +1037,18 @@ void Backend::showWhole(QQuickItem *text, const QString &html) const {
     text->setProperty("text", html);
     // Set by the text itself as it takes a long text, so cleared after.
     text->setFlag(QQuickItem::ItemObservesViewport, false);
+    // Every picture goes into the text with it, ready to draw. Left for the
+    // text to load, a picture shows as Qt's file icon, stretched, until it
+    // has been decoded.
+    auto *document = text->property("textDocument").value<QQuickTextDocument *>();
+    if (!document || !m_images)
+        return;
+    static const QRegularExpression sources(QStringLiteral("src=\"(image://article/([^\"]+))\""));
+    for (auto it = sources.globalMatch(html); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        document->textDocument()->addResource(QTextDocument::ImageResource, QUrl(match.captured(1)),
+                                              m_images->requestImage(match.captured(2), nullptr, {}));
+    }
 }
 
 QString Backend::originalUrl() {
@@ -1308,25 +1328,44 @@ void Backend::showArticle() {
         if (m_imageRequests.contains(url))
             continue;
         m_imageRequests.insert(url);
+        m_imageFailed.remove(url);
         m_client.fetch(url, m_session, [this, url](const Miniflux::Reply &reply) {
-            m_imageRequests.remove(url);
-            if (!reply.ok())
+            if (!reply.ok()) {
+                imageDecoded(url, {});
                 return;
-            QByteArray data = reply.body;
-            QBuffer buffer(&data);
-            QImageReader reader(&buffer);
-            reader.setAutoTransform(true);
-            QSize size = reader.size();
-            if (reader.transformation() & QImageIOHandler::TransformationRotate90)
-                size.transpose();
-            if (size.isEmpty() || !m_images)
-                return;
-            m_images->insert(imageKey(url), reply.body);
-            m_imageSizes.insert(url, size);
-            if (m_sanitized.images.contains(url))
-                renderArticle();
+            }
+            // Decoded on another thread, so a large photo never stalls the
+            // window, and handed over ready to draw.
+            QPointer<Backend> self(this);
+            QThreadPool::globalInstance()->start([self, url, data = reply.body] {
+                const QImage image = ArticleImages::decode(data, DecodedWidth);
+                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, url, image] {
+                    if (self)
+                        self->imageDecoded(url, image);
+                }, Qt::QueuedConnection);
+            });
         });
     }
+    renderArticle();
+}
+
+void Backend::imageDecoded(const QUrl &url, const QImage &image) {
+    m_imageRequests.remove(url);
+    if (image.isNull() || !m_images)
+        m_imageFailed.insert(url);
+    else {
+        m_images->insert(imageKey(url), image);
+        m_imageSizes.insert(url, image.size());
+    }
+    if (m_sanitized.images.contains(url))
+        renderArticle();
+}
+
+void Backend::setPlaceholder(const QVariantMap &placeholder) {
+    if (placeholder == m_placeholder)
+        return;
+    m_placeholder = placeholder;
+    emit placeholderChanged();
     renderArticle();
 }
 
@@ -1358,8 +1397,27 @@ void Backend::prefetchNext() {
 void Backend::renderArticle() {
     if (m_entryIndex < 0)
         return;
-    const QString html = ArticleHtml::render(m_sanitized, m_imageSizes, m_imageWidth, [](const QUrl &url) {
-        return "image://article/" + imageKey(url);
+    const auto hex = [this](const char *key) {
+        return m_placeholder.value(key).value<QColor>().name(QColor::HexArgb).mid(1);
+    };
+    const QString html = ArticleHtml::render(m_sanitized, m_imageWidth, [&](int index) -> ArticleHtml::Picture {
+        const QUrl &url = m_sanitized.images.at(index);
+        if (m_imageSizes.contains(url))
+            return {"image://article/" + imageKey(url), m_imageSizes.value(url)};
+        if (m_imageFailed.contains(url) || !m_imageRequests.contains(url))
+            return {};
+        // A picture on its way holds its place, at the size the feed gives
+        // it, or at a common photo's shape across the column.
+        QSize size = m_sanitized.hints.value(index);
+        if (size.isEmpty())
+            size = QSize(1600, 1000);
+        const QSize shown = ArticleHtml::fit(size, m_imageWidth);
+        return {QStringLiteral("image://article/placeholder/%1x%2/%3/%4/%5")
+                    .arg(shown.width())
+                    .arg(shown.height())
+                    .arg(hex("fill"), hex("ink"))
+                    .arg(m_placeholder.value("radius").toInt()),
+                shown};
     });
     if (html != m_articleHtml) {
         m_articleHtml = html;

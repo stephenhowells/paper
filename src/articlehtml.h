@@ -20,14 +20,24 @@ public:
         // Safe HTML, with each image left as a marker that render() fills in.
         QString html;
         QList<QUrl> images;
+        // Each image's width and height as the feed gives them, or 0.
+        QList<QSize> hints;
+    };
+
+    // What to draw for an image: a source and its full size, or nothing.
+    struct Picture {
+        QString source;
+        QSize size;
     };
 
     static Sanitized sanitize(const QString &html, const QUrl &base = {});
 
-    // The sanitized HTML with every image whose size is known drawn at most
-    // maxWidth wide, through source(url). Images not loaded yet are left out.
-    static QString render(const Sanitized &article, const QHash<QUrl, QSize> &sizes, int maxWidth,
-                          const std::function<QString(const QUrl &)> &source);
+    // The sanitized HTML with each image as picture(index) has it, drawn at
+    // most maxWidth wide; an image with no source or size is left out.
+    static QString render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture);
+
+    // A size at most maxWidth wide, small ones as they are.
+    static QSize fit(const QSize &size, int maxWidth);
 
     // The article as plain text, whitespace collapsed, cut at a word near length.
     static QString excerpt(const QString &html, int length = 220);

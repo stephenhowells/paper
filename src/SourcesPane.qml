@@ -194,9 +194,6 @@ Rectangle {
             Material.foreground: pane.muted
             Material.roundedScale: theme.corner
             focusPolicy: Qt.NoFocus
-            ToolTip.visible: hovered
-            ToolTip.delay: 600
-            ToolTip.text: qsTr("Menu (O)")
             onClicked: pane.optionsRequested()
         }
     }

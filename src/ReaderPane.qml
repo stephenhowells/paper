@@ -473,17 +473,23 @@ Item {
 
     HoverHandler { id: paneHover }
 
-    Label {
+    // Nothing open: someone reading in a wingback chair, faint as a watermark.
+    Image {
         objectName: "emptyReader"
         anchors.centerIn: parent
-        width: Math.min(parent.width - 48, pane.ui * 22)
+        width: Math.round(Math.min(parent.width * 0.5, parent.height * 0.5, pane.ui * 17))
+        height: width
         visible: !pane.hasArticle
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.Wrap
-        font.family: pane.readingFamily
-        font.pixelSize: Math.round(pane.body * 1.05)
-        font.italic: true
-        color: theme.quiet(0.35, theme.background)
-        text: backend.entries.count > 0 ? qsTr("Press J or Space to start reading.") : ""
+        source: "image://article/art/reading/" + theme.foreground.toString().slice(1)
+        sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+        fillMode: Image.PreserveAspectFit
+        opacity: theme.light ? 0.12 : 0.1
+    }
+
+    // A picture on its way: a faint rounded box with a small picture in lines.
+    Binding {
+        target: backend
+        property: "placeholder"
+        value: ({ fill: pane.shade(0.95), ink: pane.shade(0.78), radius: theme.corner })
     }
 }

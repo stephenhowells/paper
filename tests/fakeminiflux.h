@@ -46,6 +46,8 @@ public:
     bool signIn = false;
     // Holds every answer back this long, to test what arrives late.
     int delayMs = 0;
+    // Never answers for a picture, as one still on its way.
+    bool holdPictures = false;
     // Holds entry updates this long before applying them, as a busy server
     // might: reads meanwhile still see the old state.
     int holdWritesMs = 0;
@@ -169,6 +171,8 @@ private:
             // Each article's original, for the reader's browser.
             response = "<!doctype html><title>Original " + url.path().mid(6).toUtf8() + "</title><p>The original.</p>";
             type = "text/html";
+        } else if (holdPictures && url.path().startsWith("/img/")) {
+            return;
         } else if (url.path().startsWith("/img/")) {
             // Any picture not set by the test is a small grey square.
             response = files.value(url.path(), placeholder());

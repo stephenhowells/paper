@@ -54,6 +54,8 @@ class Backend : public QObject {
     // The article shows the full text fetched from its site, not the feed's.
     Q_PROPERTY(bool showingFullContent READ showingFullContent NOTIFY articleChanged)
     Q_PROPERTY(int imageWidth READ imageWidth WRITE setImageWidth NOTIFY imageWidthChanged)
+    // How a picture on its way is drawn, from the theme: {fill, ink, radius}.
+    Q_PROPERTY(QVariantMap placeholder READ placeholder WRITE setPlaceholder NOTIFY placeholderChanged)
 
 public:
     // Tests pass a temp config file and a fake file picker.
@@ -93,6 +95,8 @@ public:
     bool fetchingContent() const { return m_fetchingContent; }
     bool showingFullContent() const { return m_entryIndex >= 0 && m_fullShown.contains(m_entryId); }
     int imageWidth() const { return m_imageWidth; }
+    QVariantMap placeholder() const { return m_placeholder; }
+    void setPlaceholder(const QVariantMap &placeholder);
     void setImageWidth(int width);
 
     // Where the server address and key are kept, readable by the user only.
@@ -155,6 +159,7 @@ signals:
     void articleHtmlChanged();
     void fetchingContentChanged();
     void imageWidthChanged();
+    void placeholderChanged();
     // Something the user should know: an action done, or one that failed.
     void notice(const QString &text, bool error);
     // Each feed as {title, url, type, subscribed}; or why none were found.
@@ -302,6 +307,10 @@ private:
     void showContent(qint64 id, bool full);
     int m_imageWidth = 680;
     QHash<QUrl, QSize> m_imageSizes;
+    // Pictures that couldn't be fetched or read, left out until tried again.
+    QSet<QUrl> m_imageFailed;
+    QVariantMap m_placeholder;
+    void imageDecoded(const QUrl &url, const QImage &image);
     QSet<QUrl> m_imageRequests;
     QList<QUrl> m_prefetchQueue;
     QSet<QUrl> m_prefetched;

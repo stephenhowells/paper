@@ -18,6 +18,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <QQuickTextDocument>
+#include <QTextDocument>
+
 #include "articlehtml.h"
 #include "backend.h"
 #include "fakeminiflux.h"
@@ -273,14 +276,21 @@ private slots:
                                               QUrl("https://cdn.example/lazy.png")}));
     }
 
+    // Each image is drawn as the backend says, never wider than the column;
+    // the feed's own sizes are kept as hints, and tracking pixels dropped.
     void articleImagesFitTheColumn() {
         const auto article = ArticleHtml::sanitize("<p><img src=\"https://a.example/wide.jpg\">"
                                                    "<img src=\"https://a.example/small.png\">"
-                                                   "<img src=\"https://a.example/pending.png\"></p>");
-        const QHash<QUrl, QSize> sizes{{QUrl("https://a.example/wide.jpg"), QSize(1600, 900)},
-                                       {QUrl("https://a.example/small.png"), QSize(120, 40)}};
-        const QString html = ArticleHtml::render(article, sizes, 600, [](const QUrl &url) {
-            return "image://article/" + url.fileName();
+                                                   "<img src=\"https://a.example/pending.png\" width=\"800\" height=\"400\">"
+                                                   "<img src=\"https://a.example/pixel.gif\" width=\"1\" height=\"1\"></p>");
+        QCOMPARE(article.images.size(), 3);
+        QCOMPARE(article.hints, (QList<QSize>{QSize(0, 0), QSize(0, 0), QSize(800, 400)}));
+        const QString html = ArticleHtml::render(article, 600, [](int index) -> ArticleHtml::Picture {
+            if (index == 0)
+                return {"image://article/wide.jpg", QSize(1600, 900)};
+            if (index == 1)
+                return {"image://article/small.png", QSize(120, 40)};
+            return {};
         });
         QCOMPARE(html, QString("<p><img src=\"image://article/wide.jpg\" width=\"600\" height=\"337\">"
                                "<img src=\"image://article/small.png\" width=\"120\" height=\"40\"></p>"));
@@ -738,6 +748,7 @@ private slots:
         auto backend = connected(server, dir);
         QVERIFY(backend);
         backend->selectEntry(1);
+        QTRY_VERIFY(backend->articleHtml().contains("<img") && !backend->articleHtml().contains("placeholder"));
         const QString html = backend->articleHtml();
         QVERIFY(html.contains("First paragraph"));
 
@@ -952,9 +963,13 @@ private slots:
         QVERIFY(backend);
         server.files.insert(QStringLiteral("/img/%1.png").arg(backend->entries()->at(0).id), png.data());
         backend->setImageWidth(400);
+        backend->setPlaceholder({{"fill", QColor("#202020")}, {"ink", QColor("#404040")}, {"radius", 8}});
         backend->selectEntry(0);
-        QVERIFY(!backend->articleHtml().contains("<img"));
+        // On its way, the picture holds a place across the column.
+        QVERIFY(backend->articleHtml().contains(
+            "src=\"image://article/placeholder/400x250/ff202020/ff404040/8\" width=\"400\" height=\"250\""));
         QTRY_VERIFY(backend->articleHtml().contains("width=\"400\" height=\"200\""));
+        QVERIFY(!backend->articleHtml().contains("placeholder"));
         QVERIFY(backend->articleHtml().contains("src=\"image://article/"));
         backend->setImageWidth(1600);
         QVERIFY(backend->articleHtml().contains("width=\"1200\" height=\"600\""));
@@ -1622,6 +1637,7 @@ private slots:
         FakeMiniflux server;
         server.seed();
         server.fullContent = QString("<p>A paragraph long enough to fill a line or two of the column.</p>").repeated(400);
+        server.holdPictures = true;
         QTemporaryDir dir;
         Window w(dir, &server);
         QVERIFY(w.window);
@@ -1630,7 +1646,19 @@ private slots:
         auto *body = qobject_cast<QQuickItem *>(item(w.window->contentItem(), "articleBody"));
         QVERIFY(body);
 
-        QTest::keyClick(w.window, Qt::Key_J);
+        // Every picture goes into the text with the article, a placeholder
+        // while it is on its way, so the text never loads one itself and
+        // shows a stretched file icon meanwhile. Checked straight away, before
+        // a load the text started itself could finish.
+        backend.selectEntry(0);
+        const QString html = body->property("text").toString();
+        QVERIFY(html.contains("image://article/placeholder/"));
+        auto *document = body->property("textDocument").value<QQuickTextDocument *>()->textDocument();
+        static const QRegularExpression sources(QStringLiteral("src=\"(image://article/[^\"]+)\""));
+        int pictures = 0;
+        for (auto it = sources.globalMatch(html); it.hasNext(); ++pictures)
+            QVERIFY(!document->resource(QTextDocument::ImageResource, QUrl(it.next().captured(1))).value<QImage>().isNull());
+        QVERIFY(pictures > 0);
         QTest::keyClick(w.window, Qt::Key_F);
         QTRY_VERIFY(backend.showingFullContent() && !backend.fetchingContent());
         QVERIFY(body->property("text").toString().size() > 20000);
