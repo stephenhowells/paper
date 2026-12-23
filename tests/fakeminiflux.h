@@ -355,6 +355,12 @@ private:
             *status = 201;
             *response = json(QJsonObject{{"id", newId}, {"title", title}});
         } else if (method == "PUT" && path.startsWith("/v1/categories/")) {
+            for (const auto &category : categories)
+                if (category.first != id && category.second == request.value("title").toString()) {
+                    *status = 400;
+                    *response = R"({"error_message":"This category already exists."})";
+                    return;
+                }
             for (auto &category : categories)
                 if (category.first == id)
                     category.second = request.value("title").toString();

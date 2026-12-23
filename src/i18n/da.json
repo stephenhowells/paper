@@ -55,7 +55,7 @@
   "Couldn't reach the server": "Kunne ikke nå serveren",
   "Couldn't read %1: %2": "Kunne ikke læse %1: %2",
   "Couldn't refresh %1.": "Kunne ikke opdatere %1.",
-  "Couldn't rename the category to %1": "Kunne ikke omdøbe kategorien til %1",
+  "Couldn't rename the category to %1: %2": "Kunne ikke omdøbe kategorien til %1: %2",
   "Couldn't save %1: %2": "Kunne ikke gemme %1: %2",
   "Couldn't star the article": "Kunne ikke stjernemarkere artiklen",
   "Couldn't subscribe to %1: %2": "Kunne ikke abonnere på %1: %2",

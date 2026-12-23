@@ -143,7 +143,8 @@ public:
     // request. Miniflux deletes a category's feeds with it, so only an empty
     // one is deleted.
     Q_INVOKABLE int createCategory(const QString &title);
-    Q_INVOKABLE void renameCategory(qint64 id, const QString &title);
+    // Answered by categoryRenamed with the same request number.
+    Q_INVOKABLE int renameCategory(qint64 id, const QString &title);
     Q_INVOKABLE void deleteCategory(qint64 id);
     Q_INVOKABLE bool categoryEmpty(qint64 id) const;
     Q_INVOKABLE void moveFeed(qint64 feedId, qint64 categoryId);
@@ -174,6 +175,7 @@ signals:
     void articleChanged();
     void articleHtmlChanged();
     void categoryCreated(int request, qint64 id, const QString &error);
+    void categoryRenamed(int request, const QString &error);
     void fetchingContentChanged();
     void imageWidthChanged();
     void placeholderChanged();

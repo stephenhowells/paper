@@ -71,7 +71,7 @@
   "Couldn't reach the server": "تعذّر الوصول إلى الخادم",
   "Couldn't read %1: %2": "تعذّرت قراءة %1: %2",
   "Couldn't refresh %1.": "تعذّر تحديث %1.",
-  "Couldn't rename the category to %1": "تعذّرت إعادة تسمية الفئة إلى %1",
+  "Couldn't rename the category to %1: %2": "تعذّرت إعادة تسمية الفئة إلى %1: %2",
   "Couldn't save %1: %2": "تعذّر حفظ %1: %2",
   "Couldn't star the article": "تعذّر تمييز المقال بنجمة",
   "Couldn't subscribe to %1: %2": "تعذّر الاشتراك في %1: %2",

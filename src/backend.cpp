@@ -1339,17 +1339,35 @@ int Backend::createCategory(const QString &title) {
     return request;
 }
 
-void Backend::renameCategory(qint64 id, const QString &title) {
+int Backend::renameCategory(qint64 id, const QString &title) {
+    const int request = ++m_categoryRequest;
     const QString name = title.trimmed();
     const int row = m_sources.find(Source::Category, id);
-    if (name.isEmpty() || row < 0 || m_sources.at(row).title == name)
-        return;
+    // Nothing to ask the server: answered at once, after the caller has
+    // the request number.
+    const auto answer = [this, request](const QString &error) {
+        QMetaObject::invokeMethod(this, [this, request, error] { emit categoryRenamed(request, error); },
+                                  Qt::QueuedConnection);
+    };
+    if (name.isEmpty()) {
+        answer(tr("Name the category."));
+        return request;
+    }
+    if (row < 0 || m_sources.at(row).title == name) {
+        answer({});
+        return request;
+    }
     m_client.put(QStringLiteral("/categories/%1").arg(id), json(QJsonObject{{"title", name}}), m_session,
-                 [this, name, busy = hold()](const Miniflux::Reply &reply) {
-        if (!check(expect(reply, reply.json.object().value("id").toInteger() > 0), tr("Couldn't rename the category to %1").arg(name)))
+                 [this, request, name, busy = hold()](const Miniflux::Reply &reply) {
+        const Miniflux::Reply result = expect(reply, reply.json.object().value("id").toInteger() > 0);
+        check(result, {});
+        if (!result.ok()) {
+            emit categoryRenamed(request, tr("Couldn't rename the category to %1: %2").arg(name, result.error));
             return;
-        loadSources();
+        }
+        loadSources([this, request] { emit categoryRenamed(request, {}); });
     });
+    return request;
 }
 
 void Backend::deleteCategory(qint64 id) {

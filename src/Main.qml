@@ -144,10 +144,22 @@ ApplicationWindow {
     }
 
     function renameCategory(id, title) {
+        // As a new one: the dialog waits for the server, and keeps the name
+        // typed if it is refused.
         nameDialog.ask(qsTr("Rename Category"), title, qsTr("Rename"), (name) => {
-            backend.renameCategory(id, name)
-            nameDialog.close()
+            nameDialog.busy = true
+            nameDialog.request = backend.renameCategory(id, name)
         })
+    }
+
+    function categoryAnswered(request, error) {
+        if (!nameDialog.visible || request !== nameDialog.request)
+            return
+        nameDialog.busy = false
+        if (error !== "")
+            nameDialog.error = error
+        else
+            nameDialog.close()
     }
 
     function askMarkSourceRead(kind, id, title) {
@@ -317,15 +329,8 @@ ApplicationWindow {
     Connections {
         target: backend
         function onNotice(text, error) { toast.show(text, error) }
-        function onCategoryCreated(request, id, error) {
-            if (!nameDialog.visible || request !== nameDialog.request)
-                return
-            nameDialog.busy = false
-            if (error !== "")
-                nameDialog.error = error
-            else
-                nameDialog.close()
-        }
+        function onCategoryCreated(request, id, error) { win.categoryAnswered(request, error) }
+        function onCategoryRenamed(request, error) { win.categoryAnswered(request, error) }
         // A subscription the dialog no longer waits on still reports failure.
         function onSubscribeFinished(request, error, added) {
             if (error !== "" && (!subscribeDialog.visible || request !== subscribeDialog.request))

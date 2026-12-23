@@ -55,7 +55,7 @@
   "Couldn't reach the server": "Couldn't reach the server",
   "Couldn't read %1: %2": "Couldn't read %1: %2",
   "Couldn't refresh %1.": "Couldn't refresh %1.",
-  "Couldn't rename the category to %1": "Couldn't rename the category to %1",
+  "Couldn't rename the category to %1: %2": "Couldn't rename the category to %1: %2",
   "Couldn't save %1: %2": "Couldn't save %1: %2",
   "Couldn't star the article": "Couldn't star the article",
   "Couldn't subscribe to %1: %2": "Couldn't subscribe to %1: %2",

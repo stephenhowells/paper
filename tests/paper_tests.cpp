@@ -1040,8 +1040,17 @@ private slots:
         QVERIFY(server.requests.filter("DELETE /v1/categories/3").isEmpty());
         QVERIFY(std::any_of(server.feeds.begin(), server.feeds.end(), [](const auto &feed) { return feed.id == 40; }));
 
-        backend->renameCategory(reading, "Later");
-        QTRY_COMPARE(sources.at(sources.find(Source::Category, reading)).title, QString("Later"));
+        QSignalSpy renamed(backend.get(), &Backend::categoryRenamed);
+        const int rename = backend->renameCategory(reading, "Later");
+        QTRY_COMPARE(renamed.size(), 1);
+        QCOMPARE(renamed[0][0].toInt(), rename);
+        QCOMPARE(renamed[0][1].toString(), QString());
+        QCOMPARE(sources.at(sources.find(Source::Category, reading)).title, QString("Later"));
+        // A name taken already is refused, and the answer says why.
+        backend->renameCategory(reading, "Science");
+        QTRY_COMPARE(renamed.size(), 2);
+        QVERIFY2(renamed[1][1].toString().contains("already exists"), qPrintable(renamed[1][1].toString()));
+        QCOMPARE(sources.at(sources.find(Source::Category, reading)).title, QString("Later"));
     }
 
     void fullContentSwitchesWithTheFeedsVersion() {
