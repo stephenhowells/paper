@@ -6,19 +6,19 @@ import QtQuick
 // notch as about 15 px, and Qt's Flickable scrolls by that, so the wheel
 // would crawl.
 //
-// A touchpad's gesture comes in phases. Qt would follow the fingers one to
-// one, which is slow on Omarchy, whose touchpad scroll factor of 0.4 suits
-// browsers that speed scrolling up themselves. So the fingers move the page
-// `gain` times as far, a frame at a time so it moves evenly however the
-// touchpad's reports fall between frames. When they lift, the page carries
-// on at their speed and eases to a stop, as a browser's does; Qt's own
-// fling tops out at 2500 px/s and brakes at a constant rate, which cuts a
-// quick flick short and stops it abruptly.
+// A touchpad scrolls as Chromium does on Wayland, so Paper feels like the
+// browser beside it: the page moves twelve times the touchpad's value (on
+// Omarchy, whose touchpad scroll factor is 0.4, about five times the
+// fingers' travel), a frame at a time, and when the fingers lift it carries
+// on at their speed and slows on Chromium's fling curve. Qt's own handling
+// follows the fingers one to one, and its fling tops out early and brakes
+// at a constant rate.
 MouseArea {
     id: area
     required property Flickable flickable
     property real notch: Math.round(theme.textSize * 1.17 * 6)
-    property real gain: 2.5
+    // Chromium's: a compositor's 10 per wheel click, as 120 px.
+    property real gain: 12
     // Distance the fingers moved since the last frame, in px.
     property real pending: 0
     // Recent moves, [time in ms, px], to tell the fingers' speed at lifting.
@@ -34,6 +34,34 @@ MouseArea {
     anchors.fill: parent
     // Takes only the wheel: clicks, drags and hovers reach what is below.
     acceptedButtons: Qt.NoButton
+
+    // The fingers' speed as they lift, in px/s, worked out as Chromium does:
+    // a least-squares fit of where they were, anchored at their last move
+    // and counting back through the moves of the last 200 ms, pause before
+    // lifting included.
+    function liftSpeed(now) {
+        const moves = area.recent
+        if (moves.length === 0)
+            return 0
+        let elapsed = now - moves[moves.length - 1][0]
+        let n = 1, t = 0, x = 0, tt = 0, st = 0, tx = 0, sx = 0
+        for (let i = moves.length - 1; i >= 0; --i) {
+            // Each move took the time since the one before it.
+            const dt = i > 0 ? moves[i][0] - moves[i - 1][0] : 16
+            elapsed += dt
+            if (elapsed > 200)
+                break
+            t += dt / 1000
+            x += moves[i][1]
+            ++n
+            tt += t * t; st += t; tx += t * x; sx += x
+        }
+        if (n === 1)
+            return 0
+        const det = n * tt - st * st
+        const v = det > 0 ? (n * tx - st * sx) / det : 0
+        return Math.max(-20000, Math.min(20000, v))
+    }
 
     function scrollTo(y) {
         const f = area.flickable
@@ -74,16 +102,7 @@ MouseArea {
         }
         if (wheel.phase === Qt.ScrollEnd || wheel.phase === Qt.ScrollMomentum) {
             area.touching = false
-            // The speed over the last tenth of a second, if the fingers were
-            // still moving when they lifted.
-            const moves = area.recent.filter((m) => now - m[0] <= 100)
-            if (moves.length >= 2 && now - moves[moves.length - 1][0] < 60) {
-                const span = Math.max(16, now - moves[0][0])
-                const distance = moves.reduce((sum, m) => sum + m[1], 0)
-                area.coast = Math.max(-12000, Math.min(12000, distance * 1000 / span))
-                if (Math.abs(area.coast) < 100)
-                    area.coast = 0
-            }
+            area.coast = area.liftSpeed(now)
             area.recent = []
             if (area.coast !== 0)
                 frames.start()
@@ -92,7 +111,7 @@ MouseArea {
         const pixels = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y / 12
         const moved = pixels * area.gain
         area.pending += moved
-        area.recent = area.recent.filter((m) => now - m[0] <= 150).concat([[now, moved]])
+        area.recent = area.recent.filter((m) => now - m[0] <= 200).concat([[now, moved]])
         frames.start()
     }
 
@@ -105,10 +124,11 @@ MouseArea {
             area.pending = 0
             if (area.coast !== 0) {
                 step += area.coast * dt
-                // Eases off by about two thirds every third of a second.
-                area.coast *= Math.exp(-dt / 0.33)
-                if (Math.abs(area.coast) < 20)
-                    area.coast = 0
+                // Chromium's fling curve: a falling exponential, less a
+                // steady 172 px/s, so it comes to a definite stop.
+                const sign = area.coast > 0 ? 1 : -1
+                const speed = (Math.abs(area.coast) + 172) * Math.exp(-3.7 * dt) - 172
+                area.coast = speed > 0 ? sign * speed : 0
             }
             const y = area.scrollTo(f.contentY - step)
             // An end of the page stops it.

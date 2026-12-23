@@ -368,14 +368,16 @@ Item {
         id: sheetFrame
         anchors.fill: parent
         clip: true
-        visible: sheet.x !== sheet.away
+        visible: sheet.position < 1
 
         Rectangle {
             id: sheet
             objectName: "webSheet"
             readonly property int edge: pane.rightToLeft ? -1 : 1
-            readonly property real away: edge * width
-            readonly property bool covering: pane.browsing && sheet.x === 0 && !slide.running
+            // How far out it is, from 0 over the pane to 1 beyond its edge: a
+            // share of the width, so the pane changing width never moves it.
+            property real position: pane.browsing ? sheet.pull / Math.max(1, sheet.width) : 1
+            readonly property bool covering: pane.browsing && sheet.position === 0 && !slide.running
             // How far the fingers have pulled the page toward its edge.
             property real pull: 0
             // Their speed toward the edge, in px/s, over the last few moves.
@@ -383,9 +385,9 @@ Item {
             property double lastMove: 0
             width: parent.width
             height: parent.height
-            x: (pane.browsing ? 0 : away) + edge * pull
+            x: edge * width * position
             color: theme.background
-            Behavior on x {
+            Behavior on position {
                 enabled: !swipe.active
                 NumberAnimation { id: slide; duration: 260; easing.type: Easing.OutCubic }
             }
@@ -395,7 +397,7 @@ Item {
                 width: Math.round(pane.ui * 1.4)
                 height: parent.height
                 x: sheet.edge > 0 ? -width : parent.width
-                visible: sheet.x !== 0
+                visible: sheet.position > 0
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0; color: Qt.rgba(0, 0, 0, sheet.edge > 0 ? 0 : 0.16) }
@@ -413,7 +415,7 @@ Item {
                 Binding {
                     target: web.item
                     property: "url"
-                    value: pane.browsing || sheet.x !== sheet.away ? pane.shownPage : "about:blank"
+                    value: pane.browsing || sheet.position < 1 ? pane.shownPage : "about:blank"
                     when: web.status === Loader.Ready
                 }
             }
@@ -436,6 +438,7 @@ Item {
     Binding { target: swipe; property: "area"; value: sheetFrame }
     Binding { target: swipe; property: "enabled"; value: pane.browsing }
     Binding { target: swipe; property: "direction"; value: sheet.edge }
+    Binding { target: swipe; property: "chromiumScroll"; value: true }
     Connections {
         target: swipe
         function onMoved(distance) {
@@ -473,11 +476,14 @@ Item {
 
     HoverHandler { id: paneHover }
 
-    // Nothing open: someone reading in a wingback chair, faint as a watermark.
+    // Nothing open: someone reading in a wingback chair, faint as a
+    // watermark, in the corner the reading ends in (mirrored, bottom left).
     Image {
         objectName: "emptyReader"
-        anchors.centerIn: parent
-        width: Math.round(Math.min(parent.width * 0.5, parent.height * 0.5, pane.ui * 17))
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Math.round(pane.ui * 2.4)
+        width: Math.round(Math.min(parent.width * 0.4, parent.height * 0.4, pane.ui * 15))
         height: width
         visible: !pane.hasArticle
         source: "image://article/art/reading/" + theme.foreground.toString().slice(1)

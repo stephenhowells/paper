@@ -1,7 +1,95 @@
 #include "swipegesture.h"
 
+#include <QGuiApplication>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QWheelEvent>
+#include <cmath>
+
+namespace {
+
+// Chromium on Wayland reads a compositor's 10 per wheel click as 120 px.
+constexpr qreal ChromiumGain = 12;
+// Chromium's fling curve (ui/events/gestures/fling_curve.cc): the speed
+// falls as e^(-3.7 t), less a steady 172 px/s.
+constexpr qreal FlingGamma = 3.7;
+constexpr qreal FlingBeta = 172;
+
+// The fingers' speed as they lift, in px/s: Chromium's least-squares fit of
+// where they were, anchored at their last move and counting back through
+// the moves of the last 200 ms, the pause before lifting included.
+qreal liftSpeed(const QList<QPair<qint64, qreal>> &moves, qint64 now) {
+    if (moves.isEmpty())
+        return 0;
+    qint64 elapsed = now - moves.last().first;
+    int n = 1;
+    qreal t = 0, x = 0, tt = 0, st = 0, tx = 0, sx = 0;
+    for (qsizetype i = moves.size() - 1; i >= 0; --i) {
+        const qint64 dt = i > 0 ? moves[i].first - moves[i - 1].first : 16;
+        elapsed += dt;
+        if (elapsed > 200)
+            break;
+        t += dt / 1000.0;
+        x += moves[i].second;
+        ++n;
+        tt += t * t;
+        st += t;
+        tx += t * x;
+        sx += x;
+    }
+    const qreal det = n * tt - st * st;
+    if (n == 1 || det <= 0)
+        return 0;
+    return std::clamp((n * tx - st * sx) / det, -20000.0, 20000.0);
+}
+
+} // namespace
+
+SwipeGesture::SwipeGesture(QObject *parent) : QObject(parent) {
+    m_clock.start();
+    m_coast.setInterval(16);
+    m_coast.setTimerType(Qt::PreciseTimer);
+    connect(&m_coast, &QTimer::timeout, this, &SwipeGesture::coastStep);
+}
+
+void SwipeGesture::sendScroll(Qt::ScrollPhase phase, qreal pixels) {
+    if (!m_window)
+        return;
+    // Qt WebEngine scrolls a page by the angle alone: wheelScrollLines lines
+    // of 20 px for every 120.
+    const qreal pxPerAngle = QGuiApplication::styleHints()->wheelScrollLines() * 20 / 120.0;
+    const qreal angle = pixels / pxPerAngle + m_remainder;
+    const int whole = int(std::round(angle));
+    m_remainder = angle - whole;
+    QWheelEvent event(m_position, m_globalPosition, QPoint(0, int(std::round(pixels))), QPoint(0, whole),
+                      Qt::NoButton, m_modifiers, phase, false, Qt::MouseEventSynthesizedBySystem);
+    s_sending = true;
+    QCoreApplication::sendEvent(m_window, &event);
+    s_sending = false;
+}
+
+void SwipeGesture::coastStep() {
+    const qint64 now = m_clock.elapsed();
+    const qreal dt = std::min<qint64>(now - m_lastStep, 50) / 1000.0;
+    m_lastStep = now;
+    const bool shown = m_enabled && m_area && m_area->isVisible();
+    const qreal sign = m_speed < 0 ? -1 : 1;
+    const qreal step = m_speed * dt;
+    m_speed = sign * ((std::abs(m_speed) + FlingBeta) * std::exp(-FlingGamma * dt) - FlingBeta);
+    if (!shown || m_speed * sign <= 0) {
+        stopCoasting();
+        return;
+    }
+    sendScroll(Qt::ScrollUpdate, step);
+}
+
+void SwipeGesture::stopCoasting() {
+    if (!m_coast.isActive())
+        return;
+    m_coast.stop();
+    m_speed = 0;
+    sendScroll(Qt::ScrollEnd, 0);
+}
 
 void SwipeGesture::setArea(QQuickItem *area) {
     if (m_area == area)
@@ -36,27 +124,47 @@ void SwipeGesture::setState(State state) {
 bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() != QEvent::Wheel)
         return QObject::eventFilter(watched, event);
+    if (s_sending)
+        return false;
     auto *wheel = static_cast<QWheelEvent *>(event);
 
     // A mouse wheel has no phases, and never takes hold.
     switch (wheel->phase()) {
     case Qt::NoScrollPhase:
+        stopCoasting();
         return false;
     case Qt::ScrollBegin: {
         auto under = [wheel](QQuickItem *item) {
             return item && item->isVisible() && item->contains(item->mapFromScene(wheel->position()));
         };
         const bool over = m_enabled && under(m_area) && !under(m_exclude);
+        // New fingers stop the page that was carrying on.
+        stopCoasting();
         m_travel = {};
+        m_scrolling = over && m_chromiumScroll;
+        m_moves.clear();
+        m_remainder = 0;
         setState(over ? Deciding : Passing);
         return false;
     }
     case Qt::ScrollEnd: {
-        // The page sees the end too, so a scroll it began always finishes.
+        // The page sees the end too, so a scroll it began always finishes;
+        // one at Chromium's scale ends once it has carried on.
         const bool held = active();
         setState(Idle);
         if (held)
             emit released();
+        if (m_scrolling && !held) {
+            m_scrolling = false;
+            const qint64 now = m_clock.elapsed();
+            m_speed = liftSpeed(m_moves, now);
+            if (m_speed != 0) {
+                m_lastStep = now;
+                m_coast.start();
+                return true;
+            }
+        }
+        m_scrolling = false;
         return false;
     }
     case Qt::ScrollUpdate:
@@ -64,8 +172,23 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
         break;
     }
 
+    // A scroll of the page goes on to it at Chromium's scale.
+    const auto scrollPage = [&] {
+        if (!m_scrolling)
+            return false;
+        m_position = wheel->position();
+        m_globalPosition = wheel->globalPosition();
+        m_modifiers = wheel->modifiers();
+        const QPointF delta = wheel->pixelDelta().isNull() ? QPointF(wheel->angleDelta()) / 8.0 : QPointF(wheel->pixelDelta());
+        const qreal pixels = delta.y() * ChromiumGain;
+        m_moves.append({m_clock.elapsed(), pixels});
+        while (m_moves.size() > 64)
+            m_moves.removeFirst();
+        sendScroll(wheel->phase(), pixels);
+        return true;
+    };
     if (m_state == Idle || m_state == Passing)
-        return false;
+        return scrollPage();
     // Deltas are the way the content goes.
     const QPointF delta = wheel->pixelDelta().isNull() ? QPointF(wheel->angleDelta()) / 8.0 : QPointF(wheel->pixelDelta());
     const int sign = m_direction ? m_direction : 1;
@@ -77,12 +200,12 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
     // A few pixels tell a sideways swipe from any other scroll.
     m_travel += delta;
     if (qAbs(m_travel.x()) + qAbs(m_travel.y()) < 6)
-        return false;
+        return scrollPage();
     if (qAbs(m_travel.x()) > 2 * qAbs(m_travel.y()) && (m_direction == 0 || m_travel.x() * m_direction > 0)) {
         setState(Holding);
         emit moved(m_travel.x() * sign);
         return true;
     }
     setState(Passing);
-    return false;
+    return scrollPage();
 }

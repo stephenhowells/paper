@@ -1453,18 +1453,18 @@ private slots:
         QTRY_COMPARE(list->property("contentY").toReal(), notch * 3);
 
         // A touchpad, as Wayland reports it: phased, with the angle twelve
-        // times the pixels. Five moves of 6 px go 2.5 times as far as the
-        // fingers did, and none of them counts as a notch.
+        // times the pixels. Five moves of 6 px go twelve times as far, as
+        // Chromium takes them, and none of them counts as a notch.
         const qreal before = list->property("contentY").toReal();
         wheel({0, 0}, {0, 0}, Qt::ScrollBegin);
         for (int i = 0; i < 5; ++i) {
             wheel({0, -6}, {0, -72}, Qt::ScrollUpdate);
             QTest::qWait(16);
         }
-        QTRY_COMPARE(list->property("contentY").toReal(), before + 75);
+        QTRY_COMPARE(list->property("contentY").toReal(), before + 360);
         // Lifted while still moving, the page carries on, and comes to rest.
         wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
-        QTRY_VERIFY(list->property("contentY").toReal() > before + 75 + 20);
+        QTRY_VERIFY(list->property("contentY").toReal() > before + 360 + 20);
         qreal last = -1;
         QTRY_VERIFY_WITH_TIMEOUT([&] {
             const qreal now = list->property("contentY").toReal();
@@ -1629,6 +1629,58 @@ private slots:
         QCOMPARE(window->property("panes").toInt(), 2);
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    // A web page under the fingers scrolls as Chromium would have it: twelve
+    // times the touchpad, and carrying on after the fingers lift, slowing
+    // to a stop before the scroll ends.
+    void swipeGestureScrollsAPageAsChromium() {
+        struct Page : QQuickItem {
+            QList<QPair<Qt::ScrollPhase, int>> seen;
+            Page() { setAcceptedMouseButtons(Qt::AllButtons); }
+            void wheelEvent(QWheelEvent *event) override {
+                seen.append({event->phase(), event->angleDelta().y()});
+                event->accept();
+            }
+        };
+        QQuickWindow window;
+        window.resize(400, 300);
+        Page page;
+        page.setParentItem(window.contentItem());
+        page.setSize(QSizeF(400, 300));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        SwipeGesture gesture;
+        gesture.setArea(&page);
+        gesture.setProperty("enabled", true);
+        gesture.setProperty("chromiumScroll", true);
+
+        const QPointF at(200, 150);
+        auto wheel = [&](Qt::ScrollPhase phase, int pixels) {
+            QWheelEvent event(at, window.mapToGlobal(at), QPoint(0, pixels), QPoint(0, pixels * 12), Qt::NoButton,
+                              Qt::NoModifier, phase, false, Qt::MouseEventSynthesizedBySystem);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        wheel(Qt::ScrollBegin, 0);
+        for (int i = 0; i < 6; ++i) {
+            wheel(Qt::ScrollUpdate, -5);
+            QTest::qWait(16);
+        }
+        // 5 px from the touchpad is 60 px of page, which Qt WebEngine scrolls
+        // for an angle of 120 (three lines of 20 px for every 120); left
+        // alone it would have been 60, half as far.
+        QCOMPARE(page.seen.at(1), (QPair<Qt::ScrollPhase, int>{Qt::ScrollUpdate, -120}));
+        const qsizetype moved = page.seen.size();
+        wheel(Qt::ScrollEnd, 0);
+        QCOMPARE(page.seen.size(), moved);
+        QTRY_VERIFY_WITH_TIMEOUT(page.seen.last().first == Qt::ScrollEnd, 5000);
+        const auto coast = page.seen.mid(moved, page.seen.size() - moved - 1);
+        QVERIFY(coast.size() > 10);
+        for (const auto &step : coast)
+            QVERIFY(step.first == Qt::ScrollUpdate && step.second <= 0);
+        // It slows: the last steps are smaller than the first.
+        QVERIFY(std::abs(coast.last().second) < std::abs(coast.first().second));
+        QCOMPARE(page.seen.count({Qt::ScrollEnd, 0}), 1);
     }
 
     // A long article is drawn whole, not only near the view, so scrolling
