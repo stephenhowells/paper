@@ -13,6 +13,7 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
     case IsCategoryRole: return source.kind == Source::Category;
     case IconRole: return source.icon;
     case CategoryRole: return source.categoryId;
+    case FullTextRole: return source.fullText;
     }
     return {};
 }
@@ -20,7 +21,7 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> SourceModel::roleNames() const {
     return {{KindRole, "kind"},     {IdRole, "sourceId"},     {TitleRole, "title"},
             {UnreadRole, "unread"}, {IsFeedRole, "isFeed"}, {IsCategoryRole, "isCategory"},
-            {IconRole, "icon"}, {CategoryRole, "categoryId"}};
+            {IconRole, "icon"}, {CategoryRole, "categoryId"}, {FullTextRole, "fullText"}};
 }
 
 int SourceModel::find(Source::Kind kind, qint64 id) const {
@@ -37,6 +38,11 @@ void SourceModel::setRows(const QList<Source> &rows) {
            });
     if (sameShape) {
         setCounts(rows);
+        for (int i = 0; i < m_rows.size(); ++i)
+            if (m_rows[i].fullText != rows[i].fullText) {
+                m_rows[i].fullText = rows[i].fullText;
+                emit dataChanged(index(i), index(i), {FullTextRole});
+            }
         return;
     }
     const bool countChanges = rows.size() != m_rows.size();

@@ -76,9 +76,10 @@ void Miniflux::get(const QString &path, const QUrlQuery &query, QObject *context
     send("GET", url, {}, {}, true, context, std::move(done));
 }
 
-void Miniflux::put(const QString &path, const QByteArray &json, QObject *context, Callback done) {
+void Miniflux::put(const QString &path, const QByteArray &json, QObject *context, Callback done, const QUrlQuery &query) {
     QUrl url = m_server;
     url.setPath(m_server.path() + "/v1" + path);
+    url.setQuery(query);
     send("PUT", url, json, "application/json", true, context, std::move(done));
 }
 

@@ -1041,6 +1041,35 @@ private slots:
         QCOMPARE(backend->articleHtml(), full);
     }
 
+    // A feed set to full text has Miniflux fetch every article from its
+    // site, the ones stored already too, and set back, the feed's own again.
+    void feedSetToFullTextShowsItsArticlesInFull() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        SourceModel &sources = *backend->sources();
+        backend->selectSource(sources.find(Source::Feed, 10));
+        QTRY_VERIFY(backend->entries()->rowCount() == 4 && !backend->loading());
+        backend->selectEntry(0);
+        // The full text fetched by hand before is out of date after.
+        backend->fetchFullContent();
+        QTRY_VERIFY(backend->showingFullContent());
+
+        backend->setFullText(10, true);
+        QTRY_VERIFY(sources.at(sources.find(Source::Feed, 10)).fullText);
+        QTRY_VERIFY2(backend->articleHtml().contains("Full text of The Margin"), qPrintable(backend->articleHtml()));
+        QVERIFY(!backend->showingFullContent());
+        QVERIFY(!sources.at(sources.find(Source::Feed, 20)).fullText);
+        QCOMPARE(server.requests.filter("PUT /v1/feeds/10/refresh?force=true").size(), 1);
+
+        backend->setFullText(10, false);
+        QTRY_VERIFY(!sources.at(sources.find(Source::Feed, 10)).fullText);
+        QTRY_VERIFY2(backend->articleHtml().contains("First paragraph of The Margin"), qPrintable(backend->articleHtml()));
+        QCOMPARE(server.requests.filter("PUT /v1/feeds/10/refresh?force=true").size(), 2);
+    }
+
     void articleImagesLoadAndFitTheColumn() {
         FakeMiniflux server;
         server.seed();

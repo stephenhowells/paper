@@ -13,6 +13,8 @@ struct Source {
     QString title;
     int unread = 0;
     QString icon;
+    // Miniflux fetches each article's full text from its site.
+    bool fullText = false;
 };
 
 class SourceModel : public QAbstractListModel {
@@ -20,7 +22,7 @@ class SourceModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole };
+    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole, FullTextRole };
 
     using QAbstractListModel::QAbstractListModel;
 

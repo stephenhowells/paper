@@ -65,7 +65,7 @@ public:
     static QUrl normalizeServer(const QString &url);
 
     void get(const QString &path, const QUrlQuery &query, QObject *context, Callback done);
-    void put(const QString &path, const QByteArray &json, QObject *context, Callback done);
+    void put(const QString &path, const QByteArray &json, QObject *context, Callback done, const QUrlQuery &query = {});
     void post(const QString &path, const QByteArray &body, QObject *context, Callback done,
               const QByteArray &contentType = "application/json");
     void remove(const QString &path, QObject *context, Callback done);

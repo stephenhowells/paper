@@ -309,14 +309,26 @@ Item {
 
     WheelScroll { flickable: flick; notch: Math.round(pane.body * 1.18 * 3) }
 
-    // Every action on the article, quiet until the pointer comes near.
+    // Every action on the article, out of sight until the pointer comes
+    // into the margin it sits in.
+    Item {
+        id: railZone
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: pane.railSpace
+        HoverHandler { id: railHover }
+    }
     Column {
         id: rail
         objectName: "actionRail"
+        parent: railZone
         anchors.left: parent.left
         anchors.leftMargin: Math.round(pane.ui * 0.8)
         y: Math.round(pane.ui * 3)
         visible: pane.hasArticle
+        opacity: railHover.hovered ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
         // Under a page, it neither takes the pointer nor shows its tips.
         enabled: !pane.browsing
         spacing: 2

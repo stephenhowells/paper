@@ -25,6 +25,7 @@ public:
         QString title;
         qint64 category;
         QString url;
+        bool crawler = false;
     };
 
     QString apiKey = "test-key";
@@ -272,6 +273,7 @@ private:
                                          {"title", feed.title},
                                          {"feed_url", feed.url},
                                          {"site_url", this->url() + "/site/" + QString::number(feed.id)},
+                                         {"crawler", feed.crawler},
                                          {"category", QJsonObject{{"id", feed.category}}}});
             *response = json(array);
         } else if (method == "GET" && path == "/v1/feeds/counters") {
@@ -324,6 +326,15 @@ private:
             }
             *status = 204;
         } else if (method == "PUT" && path.endsWith("/refresh")) {
+            // Forced, as Miniflux 2.3.5 does it: the articles stored go
+            // through again, from the site with the crawler, or the feed.
+            if (query.queryItemValue("force") == "true")
+                for (const Feed &feed : feeds)
+                    if (feed.id == id)
+                        for (QJsonObject &entry : entries)
+                            if (entry.value("feed_id").toInteger() == id)
+                                entry.insert("content", (feed.crawler ? "<p>Full text of " : "<p>First paragraph of ")
+                                                            + entry.value("title").toString() + ".</p>");
             *status = 204;
         } else if (method == "POST" && path == "/v1/categories") {
             const QString title = request.value("title").toString();
@@ -350,8 +361,10 @@ private:
             *status = 204;
         } else if (method == "PUT" && path.startsWith("/v1/feeds/")) {
             for (Feed &feed : feeds)
-                if (feed.id == id)
+                if (feed.id == id) {
                     feed.category = request.value("category_id").toInteger(feed.category);
+                    feed.crawler = request.value("crawler").toBool(feed.crawler);
+                }
             *status = 201;
             *response = json(QJsonObject{{"id", id}});
         } else if (method == "POST" && path == "/v1/feeds") {

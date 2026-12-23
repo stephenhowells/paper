@@ -13,7 +13,7 @@ Rectangle {
     signal picked()
     // A source clicked to read, not to open its menu.
     signal chosen()
-    signal feedMenuRequested(var feedId, string title, var categoryId)
+    signal feedMenuRequested(var feedId, string title, var categoryId, bool fullText)
     signal categoryMenuRequested(var categoryId, string title, bool empty)
     signal newCategoryRequested()
     signal optionsRequested()
@@ -88,6 +88,7 @@ Rectangle {
             required property var sourceId
             required property string icon
             required property var categoryId
+            required property bool fullText
             // Its category is where a dragged feed would land.
             readonly property bool dropTarget: pane.dropCategory > 0 && row.categoryId === pane.dropCategory
 
@@ -182,7 +183,7 @@ Rectangle {
                     if (button === Qt.LeftButton)
                         pane.chosen()
                     if (button === Qt.RightButton && row.isFeed)
-                        pane.feedMenuRequested(row.sourceId, row.title, row.categoryId)
+                        pane.feedMenuRequested(row.sourceId, row.title, row.categoryId, row.fullText)
                     else if (button === Qt.RightButton && row.isCategory)
                         pane.categoryMenuRequested(row.sourceId, row.title, backend.categoryEmpty(row.sourceId))
                 }

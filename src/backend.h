@@ -146,6 +146,9 @@ public:
     Q_INVOKABLE void deleteCategory(qint64 id);
     Q_INVOKABLE bool categoryEmpty(qint64 id) const;
     Q_INVOKABLE void moveFeed(qint64 feedId, qint64 categoryId);
+    // Every article of the feed in its full text, fetched by Miniflux from
+    // its site, or back to the feed's own; the ones stored already too.
+    Q_INVOKABLE void setFullText(qint64 feedId, bool on);
     // Quits once writes and exports in flight have finished, or after a
     // few seconds; reads still loading are dropped.
     Q_INVOKABLE void quitWhenIdle();

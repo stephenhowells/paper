@@ -409,7 +409,7 @@ void Backend::loadSources(std::function<void()> then) {
                 const int count = unreads.value(QString::number(feedId)).toInt();
                 unread += count;
                 children.append({Source::Feed, feedId, id, feed.value("title").toString(), count,
-                                 m_icons.value(feedId)});
+                                 m_icons.value(feedId), feed.value("crawler").toBool()});
             }
             // An empty one is listed too, for feeds to be moved into.
             rows.append({Source::Category, id, id, category.value("title").toString(), unread, {}});
@@ -587,10 +587,14 @@ void Backend::loadEntries(bool reset) {
             // A reload keeps the article that is open, when it is still
             // listed; another list starts with none.
             const qint64 open = newView ? 0 : m_entryId;
+            const QString shown = m_entryIndex >= 0 ? m_entries.at(m_entryIndex).content : QString();
             m_entries.reset(page);
             m_entryIndex = m_entries.find(open);
             if (m_entryIndex < 0)
                 clearArticle();
+            // Its text changed on the server, as a feed set to full text does.
+            else if (m_entries.at(m_entryIndex).content != shown)
+                showArticle();
             emit listChanged();
             emit articleChanged();
         } else if (page.isEmpty()) {
@@ -1301,6 +1305,35 @@ void Backend::moveFeed(qint64 feedId, qint64 categoryId) {
         // A category shown may have gained or lost its articles.
         if (m_kind == Source::Category)
             loadEntries(true);
+    });
+}
+
+void Backend::setFullText(qint64 feedId, bool on) {
+    const int row = m_sources.find(Source::Feed, feedId);
+    if (row < 0 || m_sources.at(row).fullText == on)
+        return;
+    const QString title = m_sources.at(row).title;
+    const QString failure = tr("Couldn't change %1").arg(title);
+    m_client.put(QStringLiteral("/feeds/%1").arg(feedId), json(QJsonObject{{"crawler", on}}), m_session,
+                 [this, feedId, failure, busy = hold()](const Miniflux::Reply &reply) {
+        if (!check(expect(reply, reply.json.object().value("id").toInteger() > 0), failure))
+            return;
+        loadSources();
+        // A forced refresh runs the articles already stored through again,
+        // so they change to match, not only the ones still to come.
+        m_client.put(QStringLiteral("/feeds/%1/refresh").arg(feedId), {}, m_session,
+                     [this, feedId, failure, busy](const Miniflux::Reply &reply) {
+            if (!check(expect(reply, reply.status == 204), failure))
+                return;
+            // Each article's text as it was is now out of date.
+            for (const Entry &entry : m_entries.entries())
+                if (entry.feedId == feedId) {
+                    m_fullContent.remove(entry.id);
+                    m_feedContent.remove(entry.id);
+                    m_fullShown.remove(entry.id);
+                }
+            loadEntries(true);
+        }, QUrlQuery{{"force", "true"}});
     });
 }
 

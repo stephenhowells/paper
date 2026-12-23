@@ -326,7 +326,7 @@ ApplicationWindow {
                 onPicked: win.focusPane = 0
                 // One pane at a time, a source clicked shows its articles.
                 onChosen: if (win.shown === 1) win.focusPane = 1
-                onFeedMenuRequested: (feedId, title, categoryId) => feedMenu.show(feedId, title, categoryId)
+                onFeedMenuRequested: (feedId, title, categoryId, fullText) => feedMenu.show(feedId, title, categoryId, fullText)
                 onCategoryMenuRequested: (categoryId, title, empty) => categoryMenu.show(categoryId, title, empty)
                 onNewCategoryRequested: win.newCategory()
                 onOptionsRequested: win.openOptions()
@@ -385,10 +385,24 @@ ApplicationWindow {
     // under the pointer.
     component PaperMenuItem: MenuItem {
         id: menuItem
+        // A setting that is on: a check at the trailing end, where a
+        // submenu's arrow goes, so every label keeps its place.
+        property bool ticked: false
         implicitHeight: Math.round(win.ui * 2.4)
         leftInset: 5
         rightInset: 5
         background: RowHighlight { on: menuItem.highlighted; active: menuItem.enabled }
+        LineIcon {
+            visible: menuItem.ticked
+            LayoutMirroring.enabled: menuItem.mirrored
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
+            anchors.rightMargin: menuItem.rightPadding
+            width: Math.round(win.ui * 1.1)
+            height: width
+            name: "check"
+            color: theme.accent
+        }
     }
 
     // A menu on an opaque surface of its own: Material draws the menu's
@@ -429,10 +443,12 @@ ApplicationWindow {
         property var feedId: 0
         property string feedTitle
         property var categoryId: 0
-        function show(feedId, title, categoryId) {
+        property bool fullText: false
+        function show(feedId, title, categoryId, fullText) {
             feedMenu.feedId = feedId
             feedMenu.feedTitle = title
             feedMenu.categoryId = categoryId
+            feedMenu.fullText = fullText
             feedMenu.popup()
         }
         // Only once the feed clicked is the list shown.
@@ -455,6 +471,13 @@ ApplicationWindow {
                 onObjectAdded: (index, object) => moveMenu.insertItem(index, object)
                 onObjectRemoved: (index, object) => moveMenu.removeItem(object)
             }
+        }
+        // For a feed that sends only a summary: each article from its site.
+        PaperMenuItem {
+            objectName: "fullTextItem"
+            text: qsTr("Always Full Text")
+            ticked: feedMenu.fullText
+            onTriggered: backend.setFullText(feedMenu.feedId, !feedMenu.fullText)
         }
         PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }
