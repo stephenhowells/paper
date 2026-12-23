@@ -1445,11 +1445,17 @@ private slots:
             wheel({0, -6}, {0, -72}, Qt::ScrollUpdate);
             QTest::qWait(16);
         }
-        QCOMPARE(list->property("contentY").toReal(), before + 75);
-        // Lifted while still moving, the page carries on.
+        QTRY_COMPARE(list->property("contentY").toReal(), before + 75);
+        // Lifted while still moving, the page carries on, and comes to rest.
         wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
         QTRY_VERIFY(list->property("contentY").toReal() > before + 75 + 20);
-        QTRY_VERIFY(!list->property("moving").toBool());
+        qreal last = -1;
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            const qreal now = list->property("contentY").toReal();
+            const bool still = qFuzzyCompare(now, last);
+            last = now;
+            return still;
+        }(), 3000);
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
