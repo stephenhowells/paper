@@ -74,15 +74,16 @@ Dialog {
         dialog.request = backend.subscribe(dialog.chosenUrls, category.currentValue ?? 0)
     }
 
-    onOpened: {
+    // Cleared before the dialog shows, so it never opens on the last add.
+    onAboutToShow: {
         address.text = ""
         dialog.error = ""
         dialog.busy = false
         dialog.feeds = []
         dialog.chosen = ({})
         dialog.request = -1
-        address.forceActiveFocus()
     }
+    onOpened: address.forceActiveFocus()
     // A search still on its way is for a dialog that has gone.
     onClosed: {
         backend.cancelDiscover()
