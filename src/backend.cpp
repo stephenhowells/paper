@@ -1739,8 +1739,15 @@ void Backend::renderArticle() {
     };
     const QString html = ArticleHtml::render(m_sanitized, m_imageWidth, [&](int index) -> ArticleHtml::Picture {
         const QUrl &url = m_sanitized.images.at(index);
-        if (m_imageSizes.contains(url) && m_images && m_images->contains(imageKey(url)))
-            return {"image://article/" + imageKey(url), m_imageSizes.value(url)};
+        // Drawn with the corners of its placeholder, at the size it shows.
+        if (m_imageSizes.contains(url) && m_images && m_images->contains(imageKey(url))) {
+            const QSize size = m_imageSizes.value(url);
+            return {QStringLiteral("image://article/%1/%2/%3")
+                        .arg(imageKey(url))
+                        .arg(ArticleHtml::fit(size, m_imageWidth).width())
+                        .arg(m_placeholder.value("radius").toInt()),
+                    size};
+        }
         // Let go to make room for another article's: fetched again, it
         // holds its place meanwhile.
         if (m_imageSizes.contains(url))

@@ -132,6 +132,27 @@ QImage ArticleImages::requestImage(const QString &id, QSize *size, const QSize &
         image = placeholder(parts);
     } else if (parts.size() == 3 && parts[0] == QLatin1String("art")) {
         image = art(parts, requestedSize);
+    } else if (parts.size() == 3) {
+        // A picture shown parts[1] px wide, its corners rounded parts[2] px
+        // there; a small one, an icon or a symbol in the text, stays square.
+        {
+            QMutexLocker locker(&m_mutex);
+            image = m_images.value(parts[0]);
+        }
+        const int shown = parts[1].toInt();
+        const qreal radius = parts[2].toDouble() * image.width() / std::max(1, shown);
+        if (!image.isNull() && shown >= 64 && radius > 0) {
+            QImage rounded(image.size(), QImage::Format_ARGB32_Premultiplied);
+            rounded.fill(Qt::transparent);
+            QPainter painter(&rounded);
+            painter.setRenderHint(QPainter::Antialiasing);
+            QPainterPath path;
+            path.addRoundedRect(QRectF(rounded.rect()), radius, radius);
+            painter.setClipPath(path);
+            painter.drawImage(0, 0, image);
+            painter.end();
+            image = rounded;
+        }
     } else {
         QByteArray icon;
         {
