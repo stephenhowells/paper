@@ -1473,7 +1473,19 @@ private slots:
         QTRY_VERIFY((view = item(window->contentItem(), "webView")));
         QCOMPARE(view->property("url").toUrl(), QUrl(original));
         QTRY_COMPARE(view->property("title").toString(), "Original " + QString::number(backend.article().value("id").toLongLong()));
-        QVERIFY(!column->isVisible());
+        QTRY_VERIFY(!column->isVisible());
+
+        // A page with the keyboard still lets the pane keys through, and
+        // Esc gives the keyboard back before it closes the page.
+        QMetaObject::invokeMethod(view, "forceActiveFocus");
+        QTRY_VERIFY(reader->property("webFocused").toBool());
+        QTest::keyClick(window, Qt::Key_1);
+        QCOMPARE(window->property("panes").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_3);
+        QCOMPARE(window->property("panes").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!reader->property("webFocused").toBool());
+        QVERIFY(reader->property("browsing").toBool());
 
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!reader->property("browsing").toBool());

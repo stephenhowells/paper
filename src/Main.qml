@@ -51,9 +51,13 @@ ApplicationWindow {
 
     // Single-key shortcuts are off while a field has the keyboard or a dialog
     // is up, so typing a letter never triggers one.
-    readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown || reader.webFocused
+    readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown
                                    || subscribeDialog.visible || confirm.visible || help.visible
                                    || optionsMenu.visible || feedMenu.visible
+    // A page with the keyboard keeps the keys that move around in it; the
+    // letters and numbers stay Paper's, and a field in the page claims
+    // every key while it's being typed in.
+    readonly property bool paging: !win.typing && !reader.webFocused
 
     // Marks, stars and exports on their way finish before Paper quits.
     // The window stays meanwhile, so a failure can still be read.
@@ -142,18 +146,18 @@ ApplicationWindow {
     Shortcut { sequence: "G, U"; enabled: !win.typing; onActivated: backend.selectSource(0) }
     Shortcut { sequence: "G, S"; enabled: !win.typing; onActivated: backend.selectSource(1) }
     Shortcut { sequence: "G, T"; enabled: !win.typing; onActivated: backend.selectSource(2) }
-    Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.step(1) }
-    Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.step(-1) }
+    Shortcut { sequence: "Down"; enabled: win.paging; onActivated: win.step(1) }
+    Shortcut { sequence: "Up"; enabled: win.paging; onActivated: win.step(-1) }
     // H and L move toward the left and right of the screen, so they follow
     // the mirrored panes in a right-to-left language.
     Shortcut { sequence: "H"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? 1 : -1) }
     Shortcut { sequence: "L"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? -1 : 1) }
-    Shortcut { sequence: "Left"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? 1 : -1) }
-    Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? -1 : 1) }
-    Shortcut { sequences: ["Return", "Enter"]; enabled: !win.typing; onActivated: win.open() }
+    Shortcut { sequence: "Left"; enabled: win.paging; onActivated: win.moveFocus(win.rightToLeft ? 1 : -1) }
+    Shortcut { sequence: "Right"; enabled: win.paging; onActivated: win.moveFocus(win.rightToLeft ? -1 : 1) }
+    Shortcut { sequences: ["Return", "Enter"]; enabled: win.paging; onActivated: win.open() }
     Shortcut {
         sequence: "Space"
-        enabled: !win.typing
+        enabled: win.paging
         onActivated: {
             // A narrow window shows the reader for what Space reads.
             if (!win.paneShown(2))
@@ -162,7 +166,7 @@ ApplicationWindow {
                 toast.show(qsTr("No more unread articles here."), false)
         }
     }
-    Shortcut { sequence: "Shift+Space"; enabled: !win.typing; onActivated: reader.pageUp() }
+    Shortcut { sequence: "Shift+Space"; enabled: win.paging; onActivated: reader.pageUp() }
     Shortcut { sequence: "M"; enabled: !win.typing; onActivated: backend.toggleRead() }
     Shortcut { sequence: "S"; enabled: !win.typing; onActivated: backend.toggleStar() }
     Shortcut {
