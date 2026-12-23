@@ -12,6 +12,7 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
     case IsFeedRole: return source.kind == Source::Feed;
     case IsCategoryRole: return source.kind == Source::Category;
     case IconRole: return source.icon;
+    case CategoryRole: return source.categoryId;
     }
     return {};
 }
@@ -19,7 +20,7 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> SourceModel::roleNames() const {
     return {{KindRole, "kind"},     {IdRole, "sourceId"},     {TitleRole, "title"},
             {UnreadRole, "unread"}, {IsFeedRole, "isFeed"}, {IsCategoryRole, "isCategory"},
-            {IconRole, "icon"}};
+            {IconRole, "icon"}, {CategoryRole, "categoryId"}};
 }
 
 int SourceModel::find(Source::Kind kind, qint64 id) const {

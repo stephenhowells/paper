@@ -325,6 +325,35 @@ private:
             *status = 204;
         } else if (method == "PUT" && path.endsWith("/refresh")) {
             *status = 204;
+        } else if (method == "POST" && path == "/v1/categories") {
+            const QString title = request.value("title").toString();
+            for (const auto &category : categories)
+                if (category.second == title) {
+                    *status = 400;
+                    *response = R"({"error_message":"This category already exists."})";
+                    return;
+                }
+            const qint64 newId = 50 + categories.size();
+            categories.append({newId, title});
+            *status = 201;
+            *response = json(QJsonObject{{"id", newId}, {"title", title}});
+        } else if (method == "PUT" && path.startsWith("/v1/categories/")) {
+            for (auto &category : categories)
+                if (category.first == id)
+                    category.second = request.value("title").toString();
+            *status = 201;
+            *response = json(QJsonObject{{"id", id}, {"title", request.value("title").toString()}});
+        } else if (method == "DELETE" && path.startsWith("/v1/categories/")) {
+            // As Miniflux does: the category's feeds go with it.
+            categories.removeIf([id](const auto &category) { return category.first == id; });
+            feeds.removeIf([id](const Feed &feed) { return feed.category == id; });
+            *status = 204;
+        } else if (method == "PUT" && path.startsWith("/v1/feeds/")) {
+            for (Feed &feed : feeds)
+                if (feed.id == id)
+                    feed.category = request.value("category_id").toInteger(feed.category);
+            *status = 201;
+            *response = json(QJsonObject{{"id", id}});
         } else if (method == "POST" && path == "/v1/feeds") {
             const QString feedUrl = request.value("feed_url").toString();
             if (!feedUrl.endsWith("/feed")) {

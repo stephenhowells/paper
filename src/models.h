@@ -20,7 +20,7 @@ class SourceModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole };
+    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole };
 
     using QAbstractListModel::QAbstractListModel;
 

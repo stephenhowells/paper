@@ -53,7 +53,8 @@ ApplicationWindow {
     // is up, so typing a letter never triggers one.
     readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown
                                    || subscribeDialog.visible || confirm.visible || help.visible
-                                   || optionsMenu.visible || feedMenu.visible
+                                   || optionsMenu.visible || feedMenu.visible || categoryMenu.visible
+                                   || nameDialog.visible
     // A page with the keyboard keeps the keys that move around in it; the
     // letters and numbers stay Paper's, and a field in the page claims
     // every key while it's being typed in.
@@ -113,6 +114,22 @@ ApplicationWindow {
         confirm.ask(qsTr("Mark all as read?"),
                     qsTr("Everything in %1 will be marked as read.").arg(backend.listTitle),
                     qsTr("Mark All Read"), () => backend.markAllRead(key))
+    }
+
+    // A new category, named in a small dialog that stays up until the
+    // server has it, and says why when it won't.
+    function newCategory() {
+        nameDialog.ask(qsTr("New Category"), "", qsTr("Create"), (name) => {
+            nameDialog.busy = true
+            nameDialog.request = backend.createCategory(name)
+        })
+    }
+
+    function renameCategory(id, title) {
+        nameDialog.ask(qsTr("Rename Category"), title, qsTr("Rename"), (name) => {
+            backend.renameCategory(id, name)
+            nameDialog.close()
+        })
     }
 
     function askUnsubscribe(feedId, title) {
@@ -242,6 +259,15 @@ ApplicationWindow {
     Connections {
         target: backend
         function onNotice(text, error) { toast.show(text, error) }
+        function onCategoryCreated(request, id, error) {
+            if (!nameDialog.visible || request !== nameDialog.request)
+                return
+            nameDialog.busy = false
+            if (error !== "")
+                nameDialog.error = error
+            else
+                nameDialog.close()
+        }
         // A subscription the dialog no longer waits on still reports failure.
         function onSubscribeFinished(request, error, added) {
             if (error !== "" && (!subscribeDialog.visible || request !== subscribeDialog.request))
@@ -271,7 +297,9 @@ ApplicationWindow {
                 visible: Layout.preferredWidth > 0
                 focused: win.focusPane === 0
                 onPicked: win.focusPane = 0
-                onFeedMenuRequested: (feedId, title) => feedMenu.show(feedId, title)
+                onFeedMenuRequested: (feedId, title, categoryId) => feedMenu.show(feedId, title, categoryId)
+                onCategoryMenuRequested: (categoryId, title, empty) => categoryMenu.show(categoryId, title, empty)
+                onNewCategoryRequested: win.newCategory()
                 onOptionsRequested: win.openOptions()
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
@@ -334,21 +362,27 @@ ApplicationWindow {
         background: RowHighlight { on: menuItem.highlighted; active: menuItem.enabled }
     }
 
-    Menu {
-        id: optionsMenu
-        objectName: "optionsMenu"
+    // A menu on an opaque surface of its own: Material draws the menu's
+    // inside an elevation effect, which the software renderer leaves out.
+    component PaperMenu: Menu {
         Material.roundedScale: theme.corner
         topPadding: Math.round(win.ui * 0.35)
         bottomPadding: Math.round(win.ui * 0.35)
-        // An opaque surface of its own: Material draws the menu's inside an
-        // elevation effect, which the software renderer leaves out.
+        // A submenu's own row, lit like the rest.
+        delegate: PaperMenuItem {}
         background: Rectangle {
             implicitWidth: Math.round(win.ui * 14)
             color: theme.background
             border.color: theme.colors.selection
             radius: theme.corner
         }
+    }
+
+    PaperMenu {
+        id: optionsMenu
+        objectName: "optionsMenu"
         PaperMenuItem { text: qsTr("Subscribe…"); onTriggered: subscribeDialog.open() }
+        PaperMenuItem { text: qsTr("New Category…"); onTriggered: win.newCategory() }
         PaperMenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
         PaperMenuItem { text: qsTr("Export Subscriptions…"); onTriggered: backend.exportOpml() }
         MenuSeparator {}
@@ -360,25 +394,17 @@ ApplicationWindow {
         PaperMenuItem { text: qsTr("Keyboard Shortcuts"); onTriggered: help.open() }
     }
 
-    Menu {
+    PaperMenu {
         id: feedMenu
+        objectName: "feedMenu"
         property var feedId: 0
         property string feedTitle
-        function show(feedId, title) {
+        property var categoryId: 0
+        function show(feedId, title, categoryId) {
             feedMenu.feedId = feedId
             feedMenu.feedTitle = title
+            feedMenu.categoryId = categoryId
             feedMenu.popup()
-        }
-        Material.roundedScale: theme.corner
-        topPadding: Math.round(win.ui * 0.35)
-        bottomPadding: Math.round(win.ui * 0.35)
-        // An opaque surface of its own: Material draws the menu's inside an
-        // elevation effect, which the software renderer leaves out.
-        background: Rectangle {
-            implicitWidth: Math.round(win.ui * 14)
-            color: theme.background
-            border.color: theme.colors.selection
-            radius: theme.corner
         }
         // Only once the feed clicked is the list shown.
         PaperMenuItem {
@@ -386,10 +412,52 @@ ApplicationWindow {
             enabled: !backend.listPending && backend.listFeedId === feedMenu.feedId
             onTriggered: win.askMarkAllRead()
         }
+        // Into any other category; dragging the feed there does the same.
+        PaperMenu {
+            id: moveMenu
+            title: qsTr("Move to")
+            Instantiator {
+                model: backend.categories.filter((c) => c.id !== feedMenu.categoryId)
+                delegate: PaperMenuItem {
+                    required property var modelData
+                    text: modelData.title
+                    onTriggered: backend.moveFeed(feedMenu.feedId, modelData.id)
+                }
+                onObjectAdded: (index, object) => moveMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => moveMenu.removeItem(object)
+            }
+        }
         PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
+    }
+
+    PaperMenu {
+        id: categoryMenu
+        objectName: "categoryMenu"
+        property var categoryId: 0
+        property string categoryTitle
+        property bool empty: false
+        function show(categoryId, title, empty) {
+            categoryMenu.categoryId = categoryId
+            categoryMenu.categoryTitle = title
+            categoryMenu.empty = empty
+            categoryMenu.popup()
+        }
+        PaperMenuItem { text: qsTr("Rename…"); onTriggered: win.renameCategory(categoryMenu.categoryId, categoryMenu.categoryTitle) }
+        // Miniflux deletes a category's feeds with it, so only an empty one goes.
+        PaperMenuItem {
+            text: categoryMenu.empty ? qsTr("Delete Category") : qsTr("Delete (empty it first)")
+            enabled: categoryMenu.empty
+            onTriggered: backend.deleteCategory(categoryMenu.categoryId)
+        }
     }
 
     SubscribeDialog { id: subscribeDialog; objectName: "subscribeDialog" }
     ConfirmDialog { id: confirm; objectName: "confirm" }
+    NameDialog {
+        id: nameDialog
+        objectName: "nameDialog"
+        // The request this dialog waits on.
+        property int request: -1
+    }
     HelpOverlay { id: help; objectName: "help" }
 }

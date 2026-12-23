@@ -11,8 +11,31 @@ Rectangle {
     property bool focused: false
     readonly property alias optionsButton: options
     signal picked()
-    signal feedMenuRequested(var feedId, string title)
+    signal feedMenuRequested(var feedId, string title, var categoryId)
+    signal categoryMenuRequested(var categoryId, string title, bool empty)
+    signal newCategoryRequested()
     signal optionsRequested()
+
+    // The feed being dragged to another category, and the category under it.
+    property var dragged: null
+    property var dropCategory: 0
+
+    function dragTo(point) {
+        ghost.x = point.x - ghost.width * 0.25
+        ghost.y = point.y - ghost.height / 2
+        const inList = pane.mapToItem(list.contentItem, point.x, point.y)
+        const over = list.itemAt(inList.x, inList.y)
+        // A row's category, by name: a smart list's is 0, nowhere to land.
+        const target = over ? (over["categoryId"] ?? 0) : 0
+        pane.dropCategory = target !== pane.dragged.categoryId ? target : 0
+    }
+
+    function endDrag() {
+        if (pane.dragged && pane.dropCategory > 0)
+            backend.moveFeed(pane.dragged.id, pane.dropCategory)
+        pane.dragged = null
+        pane.dropCategory = 0
+    }
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property color fg: theme.foreground
@@ -47,6 +70,8 @@ Rectangle {
         currentIndex: backend.sourceIndex
         boundsBehavior: Flickable.StopAtBounds
         highlightFollowsCurrentItem: false
+        // A press and move drags a feed; the wheel and touchpad scroll.
+        interactive: false
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
         // Labels say AlignLeft so mirroring puts them on the right in a
@@ -61,6 +86,9 @@ Rectangle {
             required property int kind
             required property var sourceId
             required property string icon
+            required property var categoryId
+            // Its category is where a dragged feed would land.
+            readonly property bool dropTarget: pane.dropCategory > 0 && row.categoryId === pane.dropCategory
 
             readonly property bool current: row.index === backend.sourceIndex
             readonly property color surface: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
@@ -77,8 +105,10 @@ Rectangle {
                 radius: theme.corner
                 // Clear is a clear copy of the selection's colour: "transparent" is
                 // clear black, and a fade from it to a light grey passes through a dark one.
-                color: row.current ? row.surface
-                     : hover.hovered ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05)
+                color: row.dropTarget && row.isCategory ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
+                     : row.dropTarget ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.07)
+                     : row.current ? row.surface
+                     : hover.hovered && !pane.dragged ? Qt.rgba(pane.fg.r, pane.fg.g, pane.fg.b, 0.05)
                      : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0)
                 Behavior on color { ColorAnimation { duration: 90 } }
             }
@@ -125,7 +155,8 @@ Rectangle {
                 font.weight: row.isCategory ? Font.DemiBold : Font.Normal
                 font.letterSpacing: row.isCategory ? 0.9 : 0
                 font.capitalization: row.isCategory ? Font.AllUppercase : Font.MixedCase
-                color: row.isCategory ? theme.quiet(0.5, row.surface)
+                color: row.dropTarget && row.isCategory ? theme.legible(theme.accent, row.surface)
+                     : row.isCategory ? theme.quiet(0.5, row.surface)
                                       : row.unread > 0 || row.current ? pane.fg : theme.quiet(0.62, row.surface)
             }
 
@@ -148,13 +179,64 @@ Rectangle {
                     backend.selectSource(row.index)
                     pane.picked()
                     if (button === Qt.RightButton && row.isFeed)
-                        pane.feedMenuRequested(row.sourceId, row.title)
+                        pane.feedMenuRequested(row.sourceId, row.title, row.categoryId)
+                    else if (button === Qt.RightButton && row.isCategory)
+                        pane.categoryMenuRequested(row.sourceId, row.title, backend.categoryEmpty(row.sourceId))
                 }
+            }
+            // A feed dragged onto another category moves there.
+            DragHandler {
+                enabled: row.isFeed
+                target: null
+                onActiveChanged: {
+                    if (active)
+                        pane.dragged = { id: row.sourceId, title: row.title, icon: row.icon, categoryId: row.categoryId }
+                    else
+                        pane.endDrag()
+                }
+                onCentroidChanged: if (active && pane.dragged) pane.dragTo(row.mapToItem(pane, centroid.position))
             }
         }
     }
 
     WheelScroll { flickable: list; notch: Math.round(pane.ui * 2.3 * 3) }
+
+    // The feed being dragged, under the pointer.
+    Rectangle {
+        id: ghost
+        objectName: "dragGhost"
+        visible: pane.dragged !== null
+        z: 10
+        width: Math.min(list.width * 0.85, ghostRow.implicitWidth + pane.ui * 1.6)
+        height: Math.round(pane.ui * 2.3)
+        radius: theme.corner
+        color: theme.background
+        border.color: theme.colors.selection
+        opacity: 0.96
+
+        RowLayout {
+            id: ghostRow
+            anchors.fill: parent
+            anchors.leftMargin: Math.round(pane.ui * 0.6)
+            anchors.rightMargin: Math.round(pane.ui * 0.8)
+            spacing: Math.round(pane.ui * 0.55)
+            FeedIcon {
+                Layout.preferredWidth: Math.round(pane.ui * 1.15)
+                Layout.preferredHeight: Math.round(pane.ui * 1.15)
+                source: pane.dragged ? pane.dragged.icon : ""
+                title: pane.dragged ? pane.dragged.title : ""
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignLeft
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: pane.dragged ? pane.dragged.title : ""
+                font.pixelSize: pane.ui
+                color: pane.fg
+            }
+        }
+    }
 
     // The empty state is a message, never a blank pane.
     Label {
@@ -184,6 +266,17 @@ Rectangle {
             font.pixelSize: Math.round(pane.ui * 0.82)
             color: backend.offline ? theme.colors.red : pane.muted
             text: backend.offline ? qsTr("Offline") : backend.refreshing ? qsTr("Refreshing…") : ""
+        }
+
+        ToolButton {
+            objectName: "newCategoryButton"
+            text: "+"
+            font.pixelSize: Math.round(pane.ui * 1.3)
+            Material.foreground: pane.muted
+            Material.roundedScale: theme.corner
+            focusPolicy: Qt.NoFocus
+            Accessible.name: qsTr("New Category…")
+            onClicked: pane.newCategoryRequested()
         }
 
         ToolButton {

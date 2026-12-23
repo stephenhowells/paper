@@ -67,11 +67,36 @@ Dialog {
     }
 
     function submit() {
-        if (dialog.busy || dialog.chosenUrls.length === 0)
+        if (dialog.busy || dialog.chosenUrls.length === 0 || (dialog.newCategory && newName.text.trim() === ""))
             return
         dialog.busy = true
         dialog.error = ""
+        // A new category is made first, then the feeds go into it.
+        if (dialog.newCategory) {
+            dialog.categoryRequest = backend.createCategory(newName.text)
+            return
+        }
         dialog.request = backend.subscribe(dialog.chosenUrls, category.currentValue ?? 0)
+    }
+
+    // The request for a new category this dialog waits on.
+    property int categoryRequest: -1
+    readonly property bool newCategory: category.currentValue === -1
+    Connections {
+        target: backend
+        function onCategoryCreated(request, id, error) {
+            if (!dialog.visible || request !== dialog.categoryRequest)
+                return
+            dialog.categoryRequest = -1
+            if (error !== "") {
+                dialog.busy = false
+                dialog.error = error
+                return
+            }
+            // Picked in the list, so a second try goes there too.
+            category.currentIndex = backend.categories.findIndex((c) => c.id === id)
+            dialog.request = backend.subscribe(dialog.chosenUrls, id)
+        }
     }
 
     // Cleared before the dialog shows, so it never opens on the last add.
@@ -82,6 +107,8 @@ Dialog {
         dialog.feeds = []
         dialog.chosen = ({})
         dialog.request = -1
+        dialog.categoryRequest = -1
+        newName.text = ""
     }
     onOpened: address.forceActiveFocus()
     // A search still on its way is for a dialog that has gone.
@@ -283,7 +310,8 @@ Dialog {
                 id: category
                 objectName: "categoryBox"
                 Layout.fillWidth: true
-                model: backend.categories
+                // The server's categories, then a new one.
+                model: backend.categories.concat([{ id: -1, title: qsTr("New category…") }])
                 textRole: "title"
                 valueRole: "id"
                 enabled: !dialog.busy
@@ -319,7 +347,19 @@ Dialog {
                     border.color: theme.colors.selection
                     radius: theme.corner
                 }
+                onActivated: if (dialog.newCategory) newName.forceActiveFocus()
             }
+        }
+
+        // The new category's name, when that is the choice.
+        Field {
+            id: newName
+            objectName: "newCategoryField"
+            Layout.fillWidth: true
+            visible: dialog.picking && dialog.newCategory
+            label: qsTr("New category name")
+            enabled: !dialog.busy
+            onAccepted: dialog.submit()
         }
 
         Label {
@@ -351,7 +391,8 @@ Dialog {
                 objectName: "subscribeButton"
                 focusPolicy: Qt.NoFocus
                 text: dialog.picking ? qsTr("Subscribe") : qsTr("Find Feeds")
-                enabled: !dialog.busy && (dialog.picking ? dialog.chosenUrls.length > 0 : address.text.trim() !== "")
+                enabled: !dialog.busy && (dialog.picking ? dialog.chosenUrls.length > 0 && (!dialog.newCategory || newName.text.trim() !== "")
+                                                         : address.text.trim() !== "")
                 onClicked: dialog.picking ? dialog.submit() : dialog.find()
             }
         }

@@ -47,7 +47,7 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 
 ## How it behaves
 
-- **Sources** lists Unread, Starred and Today, then each category with its feeds and their icons. Each shows a quiet count of what is unread.
+- **Sources** lists Unread, Starred and Today, then each category with its feeds and their icons. Each shows a quiet count of what is unread. The **+** at its foot makes a category; drag a feed onto a category to move it there, or use **Move to** on the feed's right-click menu. A category's own menu renames it, and deletes it once it's empty: Miniflux deletes a category's feeds along with it, so Paper only deletes an empty one. The subscribe dialog can also make a new category for the feeds it adds.
 - **Articles** load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
 - **The article** is sanitized before it is shown: an allow-list of tags and attributes, links only to `http`, `https` and `mailto`, and no scripts, styles, forms or frames. A YouTube or Vimeo embed becomes a link to the video. Images load in the background and are drawn no wider than the column.
 - **Pictures are kept** in `~/.cache/paper-reader`. Those in the articles listed download in the background before you open them, and thumbnails are kept once shown, so moving around is quick and what you've seen stays readable offline. The cache keeps the most recent 512 MB of pictures and 128 MB of thumbnails.

@@ -411,9 +411,7 @@ void Backend::loadSources(std::function<void()> then) {
                 children.append({Source::Feed, feedId, id, feed.value("title").toString(), count,
                                  m_icons.value(feedId)});
             }
-            // A category with no feeds has nothing to read.
-            if (children.isEmpty())
-                continue;
+            // An empty one is listed too, for feeds to be moved into.
             rows.append({Source::Category, id, id, category.value("title").toString(), unread, {}});
             rows.append(children);
         }
@@ -1225,6 +1223,83 @@ void Backend::unsubscribe(qint64 feedId) {
         loadSources();
         // The list may have held its articles.
         if (m_kind != Source::Feed || m_kindId != source.id)
+            loadEntries(true);
+    });
+}
+
+int Backend::createCategory(const QString &title) {
+    const int request = ++m_categoryRequest;
+    const QString name = title.trimmed();
+    if (name.isEmpty()) {
+        QMetaObject::invokeMethod(this, [this, request] {
+            emit categoryCreated(request, 0, tr("Name the category."));
+        }, Qt::QueuedConnection);
+        return request;
+    }
+    m_client.post("/categories", json(QJsonObject{{"title", name}}), m_session,
+                  [this, request, name, busy = hold()](const Miniflux::Reply &reply) {
+        const Miniflux::Reply result = expect(reply, reply.json.object().value("id").toInteger() > 0);
+        check(result, {});
+        if (!result.ok()) {
+            emit categoryCreated(request, 0, tr("Couldn't create %1: %2").arg(name, result.error));
+            return;
+        }
+        const qint64 id = reply.json.object().value("id").toInteger();
+        loadSources([this, request, id] { emit categoryCreated(request, id, {}); });
+    });
+    return request;
+}
+
+void Backend::renameCategory(qint64 id, const QString &title) {
+    const QString name = title.trimmed();
+    const int row = m_sources.find(Source::Category, id);
+    if (name.isEmpty() || row < 0 || m_sources.at(row).title == name)
+        return;
+    m_client.put(QStringLiteral("/categories/%1").arg(id), json(QJsonObject{{"title", name}}), m_session,
+                 [this, name, busy = hold()](const Miniflux::Reply &reply) {
+        if (!check(expect(reply, reply.json.object().value("id").toInteger() > 0), tr("Couldn't rename the category to %1").arg(name)))
+            return;
+        loadSources();
+    });
+}
+
+void Backend::deleteCategory(qint64 id) {
+    const int row = m_sources.find(Source::Category, id);
+    if (row < 0)
+        return;
+    const Source category = m_sources.at(row);
+    // Miniflux would unsubscribe from every feed in it.
+    if (!categoryEmpty(id)) {
+        emit notice(tr("Move the feeds out of %1 before deleting it.").arg(category.title), true);
+        return;
+    }
+    m_client.remove(QStringLiteral("/categories/%1").arg(id), m_session, [this, category, busy = hold()](const Miniflux::Reply &reply) {
+        if (!check(expect(reply, reply.status == 204), tr("Couldn't delete %1").arg(category.title)))
+            return;
+        // Shown, it goes back to Unread.
+        if (m_kind == Source::Category && m_kindId == category.id)
+            selectSource(0);
+        loadSources();
+    });
+}
+
+bool Backend::categoryEmpty(qint64 id) const {
+    const int row = m_sources.find(Source::Category, id);
+    return row >= 0 && (row + 1 >= m_sources.rowCount() || m_sources.at(row + 1).kind != Source::Feed);
+}
+
+void Backend::moveFeed(qint64 feedId, qint64 categoryId) {
+    const int row = m_sources.find(Source::Feed, feedId);
+    if (row < 0 || m_sources.at(row).categoryId == categoryId || m_sources.find(Source::Category, categoryId) < 0)
+        return;
+    const QString title = m_sources.at(row).title;
+    m_client.put(QStringLiteral("/feeds/%1").arg(feedId), json(QJsonObject{{"category_id", categoryId}}), m_session,
+                 [this, title, busy = hold()](const Miniflux::Reply &reply) {
+        if (!check(expect(reply, reply.json.object().value("id").toInteger() > 0), tr("Couldn't move %1").arg(title)))
+            return;
+        loadSources();
+        // A category shown may have gained or lost its articles.
+        if (m_kind == Source::Category)
             loadEntries(true);
     });
 }

@@ -138,6 +138,14 @@ public:
     Q_INVOKABLE void cancelDiscover() { ++m_discoverGeneration; }
     Q_INVOKABLE int subscribe(const QStringList &urls, qint64 categoryId);
     Q_INVOKABLE void unsubscribe(qint64 feedId);
+    // Categories. A new one is answered by categoryCreated with the same
+    // request. Miniflux deletes a category's feeds with it, so only an empty
+    // one is deleted.
+    Q_INVOKABLE int createCategory(const QString &title);
+    Q_INVOKABLE void renameCategory(qint64 id, const QString &title);
+    Q_INVOKABLE void deleteCategory(qint64 id);
+    Q_INVOKABLE bool categoryEmpty(qint64 id) const;
+    Q_INVOKABLE void moveFeed(qint64 feedId, qint64 categoryId);
     // Quits once writes and exports in flight have finished, or after a
     // few seconds; reads still loading are dropped.
     Q_INVOKABLE void quitWhenIdle();
@@ -157,6 +165,7 @@ signals:
     void refreshingChanged();
     void articleChanged();
     void articleHtmlChanged();
+    void categoryCreated(int request, qint64 id, const QString &error);
     void fetchingContentChanged();
     void imageWidthChanged();
     void placeholderChanged();
@@ -322,6 +331,7 @@ private:
     int m_discoverGeneration = 0;
     int m_subscribeRequest = 0;
     QSet<qint64> m_iconRequests;
+    int m_categoryRequest = 0;
     // Each feed's site, where its touch icon is looked for.
     QHash<qint64, QUrl> m_siteUrls;
     // Feeds showing a touch icon, which Miniflux's small one never replaces.

@@ -465,9 +465,10 @@ private slots:
             titles << source.title;
             counts << source.unread;
         }
-        // The empty category is left out; feeds sort within their category.
+        // Feeds sort within their category; an empty one is listed, for
+        // feeds to be moved into.
         QCOMPARE(titles, (QStringList{"Unread", "Starred", "Today", "Design", "Field Notes", "The Margin",
-                                      "Science", "Low Orbit"}));
+                                      "Empty", "Science", "Low Orbit"}));
         QCOMPARE(counts[0], 9);
         QCOMPARE(counts[1], 3); // starred and unread
         QCOMPARE(counts[3], 6);
@@ -501,7 +502,7 @@ private slots:
         QCOMPARE(backend->listTitle(), QString("Design"));
         QCOMPARE(backend->entries()->rowCount(), 8);
         QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("category_id=1"));
-        QVERIFY(load(7));
+        QVERIFY(load(backend->sources()->find(Source::Feed, 20)));
         QCOMPARE(backend->entries()->rowCount(), 4);
         QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("feed_id=20"));
         QVERIFY(backend->listIsFeed());
@@ -955,6 +956,56 @@ private slots:
                                         "<link rel=\"icon\" sizes=\"192x192\" href=\"b.png\">"
                                         "<link rel=\"apple-touch-icon\" href=\"c.png\">", QUrl("https://s.example/x/")),
                  QUrl("https://s.example/x/b.png"));
+    }
+
+    // Categories are made, renamed and filled from Paper. One that still
+    // holds feeds is never deleted: Miniflux would delete the feeds too.
+    void categoriesAreMadeFilledAndEmptied() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        SourceModel &sources = *backend->sources();
+        QSignalSpy created(backend.get(), &Backend::categoryCreated);
+        QSignalSpy notices(backend.get(), &Backend::notice);
+
+        const int request = backend->createCategory("  Reading  ");
+        QTRY_COMPARE(created.size(), 1);
+        QCOMPARE(created[0][0].toInt(), request);
+        QCOMPARE(created[0][2].toString(), QString());
+        const qint64 reading = created[0][1].toLongLong();
+        QVERIFY(reading > 0);
+        const int row = sources.find(Source::Category, reading);
+        QVERIFY(row > 0);
+        QCOMPARE(sources.at(row).title, QString("Reading"));
+
+        backend->createCategory("Design");
+        QTRY_COMPARE(created.size(), 2);
+        QCOMPARE(created[1][1].toLongLong(), 0);
+        QVERIFY2(created[1][2].toString().contains("already exists"), qPrintable(created[1][2].toString()));
+
+        // A feed moved goes under its new category.
+        backend->moveFeed(10, reading);
+        QTRY_COMPARE(sources.at(sources.find(Source::Feed, 10)).categoryId, reading);
+        QCOMPARE(sources.find(Source::Feed, 10), sources.find(Source::Category, reading) + 1);
+
+        // Design still holds Field Notes: it stays, and so do its feeds.
+        backend->deleteCategory(1);
+        QTRY_VERIFY(!notices.isEmpty());
+        QVERIFY(notices.last()[1].toBool());
+        QVERIFY(server.requests.filter("DELETE /v1/categories").isEmpty());
+        QVERIFY(sources.find(Source::Category, 1) > 0);
+
+        // Emptied, it goes, and the feeds it held stay subscribed.
+        backend->moveFeed(30, reading);
+        QTRY_COMPARE(sources.at(sources.find(Source::Feed, 30)).categoryId, reading);
+        backend->deleteCategory(1);
+        QTRY_COMPARE(sources.find(Source::Category, 1), -1);
+        QVERIFY(sources.find(Source::Feed, 10) > 0 && sources.find(Source::Feed, 30) > 0);
+
+        backend->renameCategory(reading, "Later");
+        QTRY_COMPARE(sources.at(sources.find(Source::Category, reading)).title, QString("Later"));
     }
 
     void fullContentSwitchesWithTheFeedsVersion() {
@@ -1735,6 +1786,54 @@ private slots:
         QCOMPARE(page.seen.count({Qt::ScrollEnd, 0}), 1);
     }
 
+    // A feed dragged onto another category moves there, with a card of it
+    // under the pointer and its new category lit on the way.
+    void windowDragsAFeedIntoACategory() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend &backend = *w.backend;
+        QTRY_VERIFY(backend.entries()->rowCount() == 9 && !backend.loading());
+        QQuickWindow *window = w.window;
+        auto *list = item(window->contentItem(), "sourceList");
+        auto *ghost = item(window->contentItem(), "dragGhost");
+        SourceModel &sources = *backend.sources();
+        auto centre = [&](int row) {
+            QQuickItem *delegate = nullptr;
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, delegate), Q_ARG(int, row));
+            return delegate->mapToScene(QPointF(delegate->width() / 2, delegate->height() - 8)).toPoint();
+        };
+        const QPoint from = centre(sources.find(Source::Feed, 30));
+        const QPoint to = centre(sources.find(Source::Category, 2));
+
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+        for (int i = 1; i <= 12; ++i) {
+            QTest::mouseMove(window, from + (to - from) * i / 12);
+            QTest::qWait(10);
+        }
+        QVERIFY(ghost->isVisible());
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+        QVERIFY(!ghost->isVisible());
+        QTRY_COMPARE(sources.at(sources.find(Source::Feed, 30)).categoryId, 2);
+        QVERIFY(server.requests.contains("PUT /v1/feeds/30"));
+
+        // Let go over its own category, it stays and nothing is asked.
+        const int before = server.requests.size();
+        const QPoint back = centre(sources.find(Source::Feed, 30));
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, back);
+        for (int i = 1; i <= 6; ++i) {
+            QTest::mouseMove(window, back + QPoint(0, 4 * i));
+            QTest::qWait(10);
+        }
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, back + QPoint(0, 24));
+        QTest::qWait(200);
+        QCOMPARE(server.requests.mid(before).filter("PUT /v1/feeds").size(), 0);
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     // A long article is drawn whole, not only near the view, so scrolling
     // back up never waits for text or images to be drawn again.
     void windowDrawsALongArticleWhole() {
@@ -1858,6 +1957,25 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QCOMPARE(server.feeds.size(), 5);
         QCOMPARE(server.feeds.last().category, qint64(1)); // Design, the first category
+
+        // "New category…", last in the list, makes the category first and
+        // subscribes into it.
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        typeText(window, "other.example");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(choices->property("count").toInt(), 2);
+        auto *box = item(window->contentItem(), "categoryBox");
+        box->setProperty("currentIndex", box->property("count").toInt() - 1);
+        QVERIFY(dialog->property("newCategory").toBool());
+        auto *name = item(window->contentItem(), "newCategoryField");
+        QTRY_VERIFY(name->isVisible());
+        name->forceActiveFocus();
+        typeText(window, "Reading");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(server.categories.last().second, QString("Reading"));
+        QCOMPARE(server.feeds.last().category, server.categories.last().first);
 
         // A site with nothing to follow says so, and the dialog stays open.
         QTest::keyClick(window, Qt::Key_N);
