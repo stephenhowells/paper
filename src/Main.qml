@@ -145,6 +145,20 @@ ApplicationWindow {
         })
     }
 
+    function askMarkSourceRead(kind, id, title) {
+        confirm.ask(qsTr("Mark all as read?"),
+                    qsTr("Everything in %1 will be marked as read.").arg(title),
+                    qsTr("Mark All Read"), () => backend.markSourceRead(kind, id))
+    }
+
+    // A menu at the pointer, or from the keyboard below the row it is for.
+    function popupAt(menu, at) {
+        if (at)
+            menu.popup(at, win.rightToLeft ? at.width - menu.implicitWidth : Math.round(win.ui), at.height)
+        else
+            menu.popup()
+    }
+
     function askUnsubscribe(feedId, title) {
         confirm.ask(qsTr("Unsubscribe?"),
                     qsTr("%1 and its articles will be removed from your server.").arg(title),
@@ -159,7 +173,8 @@ ApplicationWindow {
                               win.rightToLeft ? 0 : sources.optionsButton.width - optionsMenu.implicitWidth,
                               -optionsMenu.implicitHeight - 4)
         else
-            optionsMenu.popup(Math.round(win.ui), win.height - optionsMenu.implicitHeight - Math.round(win.ui))
+            optionsMenu.popup(win.rightToLeft ? win.width - optionsMenu.implicitWidth - Math.round(win.ui) : Math.round(win.ui),
+                              win.height - optionsMenu.implicitHeight - Math.round(win.ui))
     }
 
     function changeServer() {
@@ -220,6 +235,12 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: "Shift+V"; enabled: !win.typing; onActivated: reader.openInBrowser() }
+    // The menu key opens the selected source's menu, as a right click does.
+    Shortcut {
+        sequences: ["Menu", "Shift+F10"]
+        enabled: !win.typing && win.focusPane === 0
+        onActivated: sources.openMenu()
+    }
     Shortcut { sequence: "C"; enabled: !win.typing; onActivated: backend.copyLink() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
@@ -269,10 +290,14 @@ ApplicationWindow {
             const closing = (travel < 0) !== win.rightToLeft
             // Too narrow for more panes, the swipe steps from one to the
             // next: on toward the reader, or back to the lists.
-            if (win.shown < win.panes)
+            if (win.shown < win.panes) {
                 win.moveFocus(closing ? 1 : -1)
-            else
+            } else {
                 win.panes = closing ? Math.max(1, win.panes - 1) : Math.min(3, win.panes + 1)
+                // Narrow, after 1: opening a pane shows it in place of this one.
+                if (win.shown === 1 && !closing)
+                    win.moveFocus(-1)
+            }
             done = true
         }
         function onReleased() {
@@ -332,13 +357,13 @@ ApplicationWindow {
                     if (win.shown !== 1)
                         return
                     const side = (forward ? 1 : -1) * (win.rightToLeft ? -1 : 1)
-                    paneSlide.from = side * Math.round(win.width * 0.22)
+                    paneSlide.from = side * Math.round(win.ui * 2)
                     paneSlide.restart()
                     paneFade.restart()
                 }
             }
-            NumberAnimation { id: paneSlide; target: paneShift; property: "x"; to: 0; duration: 240; easing.type: Easing.OutCubic }
-            NumberAnimation { id: paneFade; target: panesRow; property: "opacity"; from: 0.35; to: 1; duration: 200; easing.type: Easing.OutQuad }
+            NumberAnimation { id: paneSlide; target: paneShift; property: "x"; to: 0; duration: 170; easing.type: Easing.OutCubic }
+            NumberAnimation { id: paneFade; target: panesRow; property: "opacity"; from: 0.9; to: 1; duration: 170; easing.type: Easing.OutQuad }
 
             SourcesPane {
                 id: sources
@@ -351,8 +376,8 @@ ApplicationWindow {
                 onPicked: win.focusPane = 0
                 // One pane at a time, a source clicked shows its articles.
                 onChosen: if (win.shown === 1) win.focusPane = 1
-                onFeedMenuRequested: (feedId, title, categoryId, fullText) => feedMenu.show(feedId, title, categoryId, fullText)
-                onCategoryMenuRequested: (categoryId, title, empty) => categoryMenu.show(categoryId, title, empty)
+                onFeedMenuRequested: (feedId, title, categoryId, fullText, at) => feedMenu.show(feedId, title, categoryId, fullText, at)
+                onCategoryMenuRequested: (categoryId, title, empty, at) => categoryMenu.show(categoryId, title, empty, at)
                 onNewCategoryRequested: win.newCategory()
                 onOptionsRequested: win.openOptions()
                 Behavior on Layout.preferredWidth { enabled: win.shown > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -417,6 +442,12 @@ ApplicationWindow {
         // A setting that is on: a check at the trailing end, where a
         // submenu's arrow goes, so every label keeps its place.
         property bool ticked: false
+        // An on-and-off setting, said so to assistive technology.
+        property bool toggle: false
+        Accessible.checkable: menuItem.toggle
+        Accessible.checked: menuItem.ticked
+        // Room for the check, so a long label never runs into it.
+        rightPadding: menuItem.toggle ? Math.round(win.ui * 2.6) : Math.round(win.ui * 1.1)
         implicitHeight: Math.round(win.ui * 2.4)
         leftInset: 5
         rightInset: 5
@@ -426,7 +457,7 @@ ApplicationWindow {
             LayoutMirroring.enabled: menuItem.mirrored
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
-            anchors.rightMargin: menuItem.rightPadding
+            anchors.rightMargin: Math.round(win.ui * 1.1)
             width: Math.round(win.ui * 1.1)
             height: width
             name: "check"
@@ -473,23 +504,22 @@ ApplicationWindow {
         property string feedTitle
         property var categoryId: 0
         property bool fullText: false
-        function show(feedId, title, categoryId, fullText) {
+        function show(feedId, title, categoryId, fullText, at) {
             feedMenu.feedId = feedId
             feedMenu.feedTitle = title
             feedMenu.categoryId = categoryId
             feedMenu.fullText = fullText
-            feedMenu.popup()
+            win.popupAt(feedMenu, at)
         }
-        // Only once the feed clicked is the list shown.
         PaperMenuItem {
             text: qsTr("Mark All as Read")
-            enabled: !backend.listPending && backend.listFeedId === feedMenu.feedId
-            onTriggered: win.askMarkAllRead()
+            onTriggered: win.askMarkSourceRead(4, feedMenu.feedId, feedMenu.feedTitle)
         }
         // Into any other category; dragging the feed there does the same.
         PaperMenu {
             id: moveMenu
             title: qsTr("Move to")
+            enabled: backend.categories.length > 1
             Instantiator {
                 model: backend.categories.filter((c) => c.id !== feedMenu.categoryId)
                 delegate: PaperMenuItem {
@@ -505,6 +535,7 @@ ApplicationWindow {
         PaperMenuItem {
             objectName: "fullTextItem"
             text: qsTr("Always Full Text")
+            toggle: true
             ticked: feedMenu.fullText
             onTriggered: backend.setFullText(feedMenu.feedId, !feedMenu.fullText)
         }
@@ -516,6 +547,11 @@ ApplicationWindow {
             height: visible ? implicitHeight : 0
             onTriggered: backend.refetchFullText(feedMenu.feedId)
         }
+        MenuSeparator {
+            topPadding: Math.round(win.ui * 0.2)
+            bottomPadding: Math.round(win.ui * 0.2)
+            contentItem: Rectangle { implicitHeight: 1; color: theme.colors.selection }
+        }
         PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }
 
@@ -525,11 +561,16 @@ ApplicationWindow {
         property var categoryId: 0
         property string categoryTitle
         property bool empty: false
-        function show(categoryId, title, empty) {
+        function show(categoryId, title, empty, at) {
             categoryMenu.categoryId = categoryId
             categoryMenu.categoryTitle = title
             categoryMenu.empty = empty
-            categoryMenu.popup()
+            win.popupAt(categoryMenu, at)
+        }
+        PaperMenuItem {
+            text: qsTr("Mark All as Read")
+            enabled: !categoryMenu.empty
+            onTriggered: win.askMarkSourceRead(3, categoryMenu.categoryId, categoryMenu.categoryTitle)
         }
         PaperMenuItem { text: qsTr("Rename…"); onTriggered: win.renameCategory(categoryMenu.categoryId, categoryMenu.categoryTitle) }
         // Miniflux deletes a category's feeds with it, so only an empty one goes.

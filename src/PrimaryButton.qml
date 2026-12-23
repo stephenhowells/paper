@@ -16,7 +16,8 @@ Button {
         implicitWidth: 88
         implicitHeight: 40
         radius: theme.corner
-        color: !button.enabled ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.4)
+        // Not ready yet: a quiet grey, not a dimmed accent that reads as on.
+        color: !button.enabled ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.1)
              : button.down ? Qt.darker(theme.accent, 1.15)
              : button.hovered ? Qt.lighter(theme.accent, 1.08) : theme.accent
     }
@@ -24,8 +25,7 @@ Button {
     contentItem: Label {
         text: button.text
         font: button.font
-        color: theme.accentForeground
-        opacity: button.enabled ? 1 : 0.7
+        color: button.enabled ? theme.accentForeground : theme.quiet(0.4, theme.background)
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }

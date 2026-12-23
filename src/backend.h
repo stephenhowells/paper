@@ -147,6 +147,8 @@ public:
     Q_INVOKABLE void deleteCategory(qint64 id);
     Q_INVOKABLE bool categoryEmpty(qint64 id) const;
     Q_INVOKABLE void moveFeed(qint64 feedId, qint64 categoryId);
+    // Everything in a feed or category marked read, shown or not.
+    Q_INVOKABLE void markSourceRead(int kind, qint64 id);
     // Every article of the feed in its full text, fetched by Miniflux from
     // its site, or back to the feed's own; the ones stored already too.
     Q_INVOKABLE void setFullText(qint64 feedId, bool on);

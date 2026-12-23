@@ -957,6 +957,31 @@ void Backend::markAllRead(const QString &key) {
     });
 }
 
+// A feed or category marked from its menu, whatever list is shown: the
+// list reloads after, keeping the article open.
+void Backend::markSourceRead(int kind, qint64 id) {
+    const bool feed = kind == Source::Feed;
+    if (!feed && kind != Source::Category)
+        return;
+    whenWritesSettle([this, feed, id] {
+        m_bulk = true;
+        ++m_writeEpoch;
+        const QString path = QString(feed ? "/feeds/%1/mark-all-as-read" : "/categories/%1/mark-all-as-read").arg(id);
+        m_client.put(path, {}, m_session, [this, busy = hold()](const Miniflux::Reply &reply) {
+            m_bulk = false;
+            ++m_writeEpoch;
+            if (check(expect(reply, reply.status == 204), tr("Couldn't mark everything as read"))) {
+                loadEntries(true);
+                loadSources();
+            }
+            for (Field field : {Read, Star})
+                for (qint64 entry : m_writes[field].keys())
+                    send(field, entry);
+            writesSettled();
+        });
+    });
+}
+
 // Every page of ids first, so marking doesn't move the pages still to come;
 // then the marks, a batch at a time.
 void Backend::markAllByIds(const QUrlQuery &filter, QJsonArray ids, const Miniflux::Callback &done) {
@@ -1614,6 +1639,7 @@ void Backend::setImageWidth(int width) {
 void Backend::showArticle() {
     const Entry &entry = m_entries.at(m_entryIndex);
     m_sanitized = ArticleHtml::sanitize(entry.content, QUrl(entry.url));
+    m_sanitized.html = ArticleHtml::dropRepeatedHeader(m_sanitized.html, entry.title, entry.published);
     if (m_images) {
         QSet<QString> keys;
         for (const QUrl &url : std::as_const(m_sanitized.images))

@@ -286,6 +286,15 @@ private slots:
         QVERIFY2(xhtml.contains("<p>After</p>"), qPrintable(xhtml));
         QVERIFY(xhtml.contains("https://www.youtube.com/watch?v=abcDEF12345"));
         QVERIFY(!xhtml.contains("x.js"));
+
+        // A page fetched in full repeats the headline and the date Paper
+        // already shows: dropped when they are surely the same, kept if not.
+        const QDateTime at = QDateTime::fromString("2026-12-18T22:55:43Z", Qt::ISODate);
+        const QString page = "<h2>Notes on compost, again</h2><p>Fri, 18 Dec 2026 22:55:43 +0000</p><p>The heap.</p>";
+        QCOMPARE(ArticleHtml::dropRepeatedHeader(page, "Notes on Compost, Again!", at), QString("<p>The heap.</p>"));
+        QCOMPARE(ArticleHtml::dropRepeatedHeader(page, "Notes on compost", at), page);
+        QCOMPARE(ArticleHtml::dropRepeatedHeader(page, "Notes on compost, again", at.addDays(1)),
+                 QString("<p>Fri, 18 Dec 2026 22:55:43 +0000</p><p>The heap.</p>"));
     }
 
     // Each image is drawn as the backend says, never wider than the column;
@@ -1934,6 +1943,23 @@ private slots:
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, back + QPoint(0, 24));
         QTest::qWait(200);
         QCOMPARE(server.requests.mid(before).filter("PUT /v1/feeds").size(), 0);
+
+        // A right click opens the feed's menu and leaves the list shown.
+        auto *feedMenu = window->contentItem()->findChild<QObject *>("feedMenu");
+        QVERIFY(feedMenu);
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, centre(sources.find(Source::Feed, 10)));
+        QTRY_VERIFY(feedMenu->property("visible").toBool());
+        QCOMPARE(backend.sourceIndex(), 0);
+        QMetaObject::invokeMethod(feedMenu, "close");
+        QTRY_VERIFY(!feedMenu->property("visible").toBool());
+        // The menu key opens it for the selected source.
+        backend.selectSource(sources.find(Source::Feed, 10));
+        QTest::keyClick(window, Qt::Key_H);
+        QTest::keyClick(window, Qt::Key_H);
+        QTest::keyClick(window, Qt::Key_F10, Qt::ShiftModifier);
+        QTRY_VERIFY(feedMenu->property("visible").toBool());
+        QCOMPARE(feedMenu->property("feedId").toLongLong(), 10);
+        QMetaObject::invokeMethod(feedMenu, "close");
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

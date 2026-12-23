@@ -54,19 +54,43 @@ Item {
     // characters, never fewer, with the rail's room on both sides.
     readonly property int floorWidth: Math.round(metrics.advanceWidth("abcdefghijklmnopqrstuvwxyz") * 2.07) + railSpace * 2
 
-    // An action in the rail: an icon that names itself and its key on hover.
+    // An action in the rail: an icon that names itself and its key on hover,
+    // in a tip beside it rather than over the article.
     component RailButton: ToolButton {
         id: button
         property string glyph
         property bool on: false
         property string tip
+        // Shown at rest, faintly: the way back, and what is on.
+        property bool resting: button.on
         implicitWidth: Math.round(pane.ui * 2.6)
         implicitHeight: implicitWidth
-        focusPolicy: Qt.NoFocus
+        focusPolicy: Qt.TabFocus
         Material.roundedScale: theme.corner
-        ToolTip.visible: hovered
-        ToolTip.delay: 400
-        ToolTip.text: button.tip
+        opacity: rail.revealed ? 1 : button.resting ? 0.6 : 0
+        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
+        Accessible.name: button.tip
+        Accessible.checkable: button.on || button.glyph !== "back"
+        Accessible.checked: button.on
+        ToolTip {
+            visible: button.hovered || button.visualFocus
+            delay: button.visualFocus ? 0 : 400
+            x: button.mirrored ? -width - 6 : button.width + 6
+            y: Math.round((button.height - height) / 2)
+            padding: Math.round(pane.ui * 0.35)
+            leftPadding: Math.round(pane.ui * 0.7)
+            rightPadding: Math.round(pane.ui * 0.7)
+            contentItem: Text {
+                text: button.tip
+                color: pane.fg
+                font.pixelSize: Math.round(pane.ui * 0.82)
+            }
+            background: Rectangle {
+                color: theme.background
+                border.color: theme.colors.selection
+                radius: theme.corner
+            }
+        }
         contentItem: Item {
             LineIcon {
                 anchors.centerIn: parent
@@ -334,8 +358,10 @@ Item {
         anchors.leftMargin: Math.round(pane.ui * 0.8)
         y: Math.round(pane.ui * 3)
         visible: pane.hasArticle
-        opacity: railHover.hovered ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
+        // Every action shows with the pointer in the margin, or the keyboard
+        // on one of them.
+        readonly property bool revealed: railHover.hovered
+            || (rail.Window.activeFocusItem !== null && rail.Window.activeFocusItem.parent === rail)
         // Under a page, it neither takes the pointer nor shows its tips.
         enabled: !pane.browsing
         spacing: 2
@@ -344,6 +370,7 @@ Item {
             objectName: "backButton"
             visible: pane.canGoBack
             glyph: pane.rightToLeft ? "forward" : "back"
+            resting: true
             tip: qsTr("Back to the articles") + (pane.rightToLeft ? "  L" : "  H")
             onClicked: pane.back()
         }

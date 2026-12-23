@@ -13,8 +13,23 @@ Rectangle {
     signal picked()
     // A source clicked to read, not to open its menu.
     signal chosen()
-    signal feedMenuRequested(var feedId, string title, var categoryId, bool fullText)
-    signal categoryMenuRequested(var categoryId, string title, bool empty)
+    // `at`: the row, when the keyboard asked; otherwise at the pointer.
+    signal feedMenuRequested(var feedId, string title, var categoryId, bool fullText, var at)
+    signal categoryMenuRequested(var categoryId, string title, bool empty, var at)
+
+    // The selected source's menu, from the keyboard.
+    function openMenu() {
+        const at = list.currentItem
+        const row = backend.sources.rowAt(list.currentIndex)
+        if (!at || row.kind === undefined)
+            return
+        if (row.kind === 4)
+            pane.feedMenuRequested(row.sourceId, row.title, row.categoryId, row.fullText, at)
+        else if (row.kind === 3)
+            pane.categoryMenuRequested(row.sourceId, row.title, backend.categoryEmpty(row.sourceId), at)
+        else
+            pane.optionsRequested()
+    }
     signal newCategoryRequested()
     signal optionsRequested()
 
@@ -23,7 +38,8 @@ Rectangle {
     property var dropCategory: 0
 
     function dragTo(point) {
-        ghost.x = point.x - ghost.width * 0.25
+        // Held near its leading end, which is the right in a right-to-left language.
+        ghost.x = point.x - ghost.width * (Qt.application.layoutDirection === Qt.RightToLeft ? 0.75 : 0.25)
         ghost.y = point.y - ghost.height / 2
         const inList = pane.mapToItem(list.contentItem, point.x, point.y)
         // A smart list's category is 0: nowhere to land.
@@ -79,6 +95,8 @@ Rectangle {
         // right-to-left language even when a feed's name is in English.
         delegate: Item {
             id: row
+            // The feed being dragged stays in place, faint, until it lands.
+            opacity: row.isFeed && pane.dragged && pane.dragged.id === row.sourceId ? 0.4 : 1
             required property int index
             required property string title
             required property int unread
@@ -155,7 +173,8 @@ Rectangle {
                 elide: Text.ElideRight
                 font.pixelSize: row.isCategory ? Math.round(pane.ui * 0.78) : pane.ui
                 font.weight: row.isCategory ? Font.DemiBold : Font.Normal
-                font.letterSpacing: row.isCategory ? 0.9 : 0
+                // Tracking pulls a joined script's letters apart.
+                font.letterSpacing: row.isCategory && !/[\u0590-\u08ff\ufb1d-\ufefc]/.test(row.title) ? 0.9 : 0
                 font.capitalization: row.isCategory ? Font.AllUppercase : Font.MixedCase
                 color: row.dropTarget && row.isCategory ? theme.legible(theme.accent, row.surface)
                      : row.isCategory ? theme.quiet(0.5, row.surface)
@@ -178,14 +197,16 @@ Rectangle {
             TapHandler {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onTapped: (point, button) => {
-                    backend.selectSource(row.index)
-                    pane.picked()
-                    if (button === Qt.LeftButton)
+                    // A menu opened on a source leaves the list shown as it is.
+                    if (button === Qt.LeftButton) {
+                        backend.selectSource(row.index)
+                        pane.picked()
                         pane.chosen()
+                    }
                     if (button === Qt.RightButton && row.isFeed)
-                        pane.feedMenuRequested(row.sourceId, row.title, row.categoryId, row.fullText)
+                        pane.feedMenuRequested(row.sourceId, row.title, row.categoryId, row.fullText, null)
                     else if (button === Qt.RightButton && row.isCategory)
-                        pane.categoryMenuRequested(row.sourceId, row.title, backend.categoryEmpty(row.sourceId))
+                        pane.categoryMenuRequested(row.sourceId, row.title, backend.categoryEmpty(row.sourceId), null)
                 }
             }
             // A feed dragged onto another category moves there.
@@ -193,9 +214,11 @@ Rectangle {
                 enabled: row.isFeed
                 target: null
                 onActiveChanged: {
-                    if (active)
+                    if (active) {
                         pane.dragged = { id: row.sourceId, title: row.title, icon: row.icon, categoryId: row.categoryId }
-                    else
+                        // Under the pointer from the start, not where it last was.
+                        pane.dragTo(row.mapToItem(pane, centroid.position))
+                    } else
                         pane.endDrag()
                 }
                 onCentroidChanged: if (active && pane.dragged) pane.dragTo(row.mapToItem(pane, centroid.position))

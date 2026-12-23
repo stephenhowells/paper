@@ -58,8 +58,17 @@ Item {
         // own is written for it. Shown once the page has mostly drawn, so a
         // dark window doesn't flash white as it starts.
         backgroundColor: "white"
-        opacity: view.loadProgress >= 60 || !view.loading ? 1 : 0
+        // A page stalled on its way shows what it has, rather than nothing.
+        opacity: !view.failed && (view.loadProgress >= 60 || !view.loading || stall.stalled) ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 160 } }
+
+        property bool failed: false
+        onLoadingChanged: (info) => {
+            if (info.status === WebEngineView.LoadStartedStatus)
+                view.failed = false
+            else if (info.status === WebEngineView.LoadFailedStatus && info.errorDomain !== WebEngineView.NoErrorDomain)
+                view.failed = true
+        }
 
         onNavigationRequested: (request) => {
             const scheme = request.url.toString().split(":")[0].toLowerCase()
@@ -75,6 +84,31 @@ Item {
             const scheme = request.requestedUrl.toString().split(":")[0].toLowerCase()
             if (request.userInitiated && (scheme === "http" || scheme === "https"))
                 page.opened(request.requestedUrl)
+        }
+    }
+
+    // A page that couldn't load says so, quietly, where it would have been.
+    Column {
+        objectName: "pageFailed"
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 48, Math.round(theme.textSize * 26))
+        visible: view.failed
+        spacing: Math.round(theme.textSize * 0.5)
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: qsTr("This page couldn't be loaded.")
+            color: theme.foreground
+            font.pixelSize: Math.round(theme.textSize * 1.17)
+        }
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: qsTr("Shift+V opens it in your browser; Esc goes back to the article.")
+            color: theme.quiet(0.55, theme.background)
+            font.pixelSize: Math.round(theme.textSize * 0.95)
         }
     }
 

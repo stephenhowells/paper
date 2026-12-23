@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QList>
 #include <QSize>
+#include <QDateTime>
 #include <QString>
 #include <QUrl>
 #include <functional>
@@ -51,4 +52,10 @@ public:
 
     // Named and numeric character references to text.
     static QString decodeEntities(const QString &text);
+
+    // A page fetched in full often starts with its own headline and date,
+    // which Paper already shows above it: the headline is dropped when it
+    // is the article's title, and a date right after it when it is the
+    // article's moment, to the minute. Anything less certain stays.
+    static QString dropRepeatedHeader(const QString &html, const QString &title, const QDateTime &published);
 };

@@ -39,6 +39,13 @@ public:
     void setCounts(const QList<Source> &rows);
     void setIcon(qint64 feedId, const QString &icon);
     // The category of a row, or 0 for a smart list or no row.
+    // A row's source, for QML: kind, sourceId, title, categoryId, fullText.
+    Q_INVOKABLE QVariantMap rowAt(int row) const {
+        if (row < 0 || row >= m_rows.size())
+            return {};
+        const Source &s = m_rows.at(row);
+        return {{"kind", s.kind}, {"sourceId", s.id}, {"title", s.title}, {"categoryId", s.categoryId}, {"fullText", s.fullText}};
+    }
     Q_INVOKABLE qint64 categoryAt(int row) const {
         return row >= 0 && row < m_rows.size() && m_rows[row].kind >= Source::Category ? m_rows[row].categoryId : 0;
     }

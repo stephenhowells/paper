@@ -72,7 +72,7 @@ Popup {
             GridLayout {
                 columns: help.room >= help.ui * 52 ? 2 : 1
                 rowSpacing: columns === 1 ? Math.round(help.ui * 0.5) : 0
-                columnSpacing: Math.round(help.ui * 3.5)
+                columnSpacing: Math.round(help.ui * 2.8)
 
                 Repeater {
                     model: [
@@ -121,7 +121,7 @@ Popup {
 
                                 // Each key as a keycap.
                                 Row {
-                                    Layout.preferredWidth: Math.round(help.ui * 6.4)
+                                    Layout.preferredWidth: Math.round(help.ui * 7.8)
                                     spacing: 4
                                     Repeater {
                                         model: modelData.keys.split("  ")

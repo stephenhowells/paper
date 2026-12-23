@@ -488,3 +488,29 @@ QString ArticleHtml::firstImage(const QString &html, const QUrl &base) {
     });
     return found;
 }
+
+QString ArticleHtml::dropRepeatedHeader(const QString &html, const QString &title, const QDateTime &published) {
+    static const QRegularExpression tags("<[^>]*>");
+    static const QRegularExpression heading(R"(^\s*<(h[1-6])>(.*?)</\1>)", QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression paragraph(R"(^\s*<p>(.*?)</p>)", QRegularExpression::DotMatchesEverythingOption);
+    const auto plain = [](const QString &text) {
+        QString out = decodeEntities(QString(text).remove(tags)).simplified().toCaseFolded();
+        while (!out.isEmpty() && out.back().isPunct())
+            out.chop(1);
+        return out;
+    };
+    const QRegularExpressionMatch head = heading.match(html);
+    if (!head.hasMatch() || title.isEmpty() || plain(head.captured(2)) != plain(title))
+        return html;
+    QString rest = html.mid(head.capturedEnd());
+    const QRegularExpressionMatch date = paragraph.match(rest);
+    if (date.hasMatch() && published.isValid()) {
+        const QString text = decodeEntities(date.captured(1).remove(tags)).simplified();
+        QDateTime when = QDateTime::fromString(text, Qt::RFC2822Date);
+        if (!when.isValid())
+            when = QDateTime::fromString(text, Qt::ISODate);
+        if (when.isValid() && std::abs(when.secsTo(published)) < 60)
+            rest = rest.mid(date.capturedEnd());
+    }
+    return rest;
+}
