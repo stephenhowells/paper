@@ -425,6 +425,28 @@ QString ArticleHtml::excerpt(const QString &html, int length) {
     return text.left(cut).trimmed() + QChar(0x2026);
 }
 
+QUrl ArticleHtml::touchIcon(const QString &html, const QUrl &base) {
+    QUrl best;
+    int bestSize = 0;
+    tokenize(html, [&](const Token &token) {
+        if (token.type != Token::Open || token.name != "link")
+            return;
+        const QStringList rel = token.attribute("rel").toLower().split(' ', Qt::SkipEmptyParts);
+        const bool touch = rel.contains("apple-touch-icon") || rel.contains("apple-touch-icon-precomposed");
+        if (!touch && !rel.contains("icon"))
+            return;
+        int size = touch ? 180 : 0;
+        for (const QString &entry : token.attribute("sizes").toLower().split(' ', Qt::SkipEmptyParts))
+            size = std::max(size, entry.section('x', 0, 0).toInt());
+        const QUrl url = resolve(token.attribute("href"), base);
+        if (size >= 64 && size > bestSize && isWebUrl(url)) {
+            best = url;
+            bestSize = size;
+        }
+    });
+    return best;
+}
+
 QString ArticleHtml::firstImage(const QString &html, const QUrl &base) {
     QString found;
     // Pictures inside what the reader drops (a noscript, a player) are

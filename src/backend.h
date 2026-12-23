@@ -322,4 +322,10 @@ private:
     int m_discoverGeneration = 0;
     int m_subscribeRequest = 0;
     QSet<qint64> m_iconRequests;
+    // Each feed's site, where its touch icon is looked for.
+    QHash<qint64, QUrl> m_siteUrls;
+    // Feeds showing a touch icon, which Miniflux's small one never replaces.
+    QSet<qint64> m_sharpIcons;
+    void showIcon(qint64 feedId, const QByteArray &bytes, bool sharp);
+    void loadTouchIcon(qint64 feedId, QList<QUrl> candidates, int session);
 };

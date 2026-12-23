@@ -171,6 +171,11 @@ private:
             // Each article's original, for the reader's browser.
             response = "<!doctype html><title>Original " + url.path().mid(6).toUtf8() + "</title><p>The original.</p>";
             type = "text/html";
+        } else if (url.path().startsWith("/site/") || url.path() == "/apple-touch-icon.png" || url.path().startsWith("/icons/")) {
+            // A feed's site and its icons, when the test sets them.
+            response = files.value(url.path());
+            type = url.path().startsWith("/site/") ? "text/html" : "image/png";
+            status = response.isEmpty() ? 404 : 200;
         } else if (holdPictures && url.path().startsWith("/img/")) {
             return;
         } else if (url.path().startsWith("/img/")) {
@@ -266,6 +271,7 @@ private:
                 array.append(QJsonObject{{"id", feed.id},
                                          {"title", feed.title},
                                          {"feed_url", feed.url},
+                                         {"site_url", this->url() + "/site/" + QString::number(feed.id)},
                                          {"category", QJsonObject{{"id", feed.category}}}});
             *response = json(array);
         } else if (method == "GET" && path == "/v1/feeds/counters") {

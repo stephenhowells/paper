@@ -76,7 +76,7 @@ private:
     static inline bool s_sending = false;
     QPointF m_position, m_globalPosition;
     Qt::KeyboardModifiers m_modifiers;
-    // Recent moves, in ms since m_clock started and px of page.
+    // Recent moves, at the compositor's time in ms, and px of page.
     QElapsedTimer m_clock;
     QList<QPair<qint64, qreal>> m_moves;
     // The page carrying on after the fingers, in px/s, a frame at a time.

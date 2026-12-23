@@ -45,6 +45,10 @@ public:
     // The first image worth a thumbnail: http or https, and not a tracking pixel.
     static QString firstImage(const QString &html, const QUrl &base = {});
 
+    // A site's sharpest icon from its page: an Apple touch icon (180 px when
+    // it gives no size), or an icon declared at least 64 px, the largest.
+    static QUrl touchIcon(const QString &html, const QUrl &base);
+
     // Named and numeric character references to text.
     static QString decodeEntities(const QString &text);
 };

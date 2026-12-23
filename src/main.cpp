@@ -17,6 +17,7 @@
 #include "cachednetwork.h"
 #include "portalfilepicker.h"
 #include "swipegesture.h"
+#include "wheelclock.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -60,6 +61,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     // A page in the reader swiped away, and the panes swiped shut and open.
     SwipeGesture swipe, paneSwipe;
+    WheelClock wheelClock;
+    engine.rootContext()->setContextProperty("wheelClock", &wheelClock);
     engine.rootContext()->setContextProperty("swipe", &swipe);
     engine.rootContext()->setContextProperty("paneSwipe", &paneSwipe);
     engine.addImageProvider("article", backend.takeImageProvider());

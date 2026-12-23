@@ -90,7 +90,8 @@ MouseArea {
             return
         }
 
-        const now = Date.now()
+        // The compositor's time for this event, as Chromium uses.
+        const now = wheelClock.last()
         if (wheel.phase === Qt.ScrollBegin) {
             glide.stop()
             f.cancelFlick()

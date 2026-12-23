@@ -247,6 +247,8 @@ void Backend::resetSession() {
     m_imageSizes.clear();
     m_icons.clear();
     m_iconRequests.clear();
+    m_sharpIcons.clear();
+    m_siteUrls.clear();
     m_feedUrls.clear();
     m_categories.clear();
     if (m_fetchingContent) {
@@ -386,6 +388,7 @@ void Backend::loadSources(std::function<void()> then) {
         for (const QJsonValue &value : *feeds) {
             sortedFeeds.append(value.toObject());
             m_feedUrls.insert(sortedFeeds.last().value("feed_url").toString());
+            m_siteUrls.insert(sortedFeeds.last().value("id").toInteger(), QUrl(sortedFeeds.last().value("site_url").toString()));
         }
         const auto byTitle = [](const QJsonObject &a, const QJsonObject &b) {
             return QString::localeAwareCompare(a.value("title").toString(), b.value("title").toString()) < 0;
@@ -1256,6 +1259,52 @@ void Backend::writeExport(const QUrl &target) {
     });
 }
 
+void Backend::showIcon(qint64 id, const QByteArray &bytes, bool sharp) {
+    if (!m_images)
+        return;
+    if (sharp)
+        m_sharpIcons.insert(id);
+    // Feed ids repeat between servers, so the key names the session; a
+    // sharper icon has a key of its own, so what shows the old one reloads.
+    const QString key = QStringLiteral("%1-%2-%3").arg(sharp ? "touch" : "icon").arg(m_sessionNumber).arg(id);
+    m_images->insertIcon(key, bytes);
+    const QString url = "image://article/" + key;
+    m_icons.insert(id, url);
+    m_sources.setIcon(id, url);
+    m_entries.setFeedIcon(id, url);
+    if (m_entryIndex >= 0 && m_entries.at(m_entryIndex).feedId == id)
+        emit articleChanged();
+}
+
+// A favicon is 16 or 32 px, blurred at the size Paper draws icons on a
+// high-density screen, and it is all Miniflux keeps. So the site's page is
+// read for its touch icon, then its /apple-touch-icon.png is tried; the
+// first that is at least 64 px replaces Miniflux's. Both come through the
+// pictures' disk cache, so they are fetched once, and show offline.
+void Backend::loadTouchIcon(qint64 id, QList<QUrl> candidates, int session) {
+    if (candidates.isEmpty() || session != m_sessionNumber)
+        return;
+    const QUrl url = candidates.takeFirst();
+    m_client.fetch(url, m_session, [this, id, url, candidates, session](const Miniflux::Reply &reply) {
+        if (session != m_sessionNumber)
+            return;
+        QList<QUrl> next = candidates;
+        if (reply.ok()) {
+            const QImage image = QImage::fromData(reply.body);
+            if (!image.isNull()) {
+                if (std::min(image.width(), image.height()) >= 64) {
+                    showIcon(id, reply.body, true);
+                    return;
+                }
+            } else if (const QUrl found = ArticleHtml::touchIcon(QString::fromUtf8(reply.body), url); found.isValid()) {
+                // The page named one: it goes before the usual place.
+                next.prepend(found);
+            }
+        }
+        loadTouchIcon(id, next, session);
+    });
+}
+
 // Each feed's icon is asked for once a session; one that has none (404) is
 // drawn as its initial instead, and an icon is never worth an error.
 void Backend::loadIcons(const QList<Source> &rows) {
@@ -1264,6 +1313,8 @@ void Backend::loadIcons(const QList<Source> &rows) {
             continue;
         const qint64 id = source.id;
         m_iconRequests.insert(id);
+        if (const QUrl site = m_siteUrls.value(id); site.isValid() && (site.scheme() == "http" || site.scheme() == "https"))
+            loadTouchIcon(id, {site, site.resolved(QUrl("/apple-touch-icon.png"))}, m_sessionNumber);
         m_client.get(QStringLiteral("/feeds/%1/icon").arg(id), {}, m_session, [this, id](const Miniflux::Reply &reply) {
             if (!reply.ok()) {
                 // Unreachable: try again with the next load.
@@ -1275,17 +1326,8 @@ void Backend::loadIcons(const QList<Source> &rows) {
             const QString data = reply.json.object().value("data").toString();
             const qsizetype comma = data.indexOf(QLatin1String("base64,"));
             const QByteArray bytes = comma < 0 ? QByteArray() : QByteArray::fromBase64(data.mid(comma + 7).toLatin1());
-            if (bytes.isEmpty() || QImage::fromData(bytes).isNull() || !m_images)
-                return;
-            // Feed ids repeat between servers, so the key names the session.
-            const QString key = QStringLiteral("icon-%1-%2").arg(m_sessionNumber).arg(id);
-            m_images->insertIcon(key, bytes);
-            const QString url = "image://article/" + key;
-            m_icons.insert(id, url);
-            m_sources.setIcon(id, url);
-            m_entries.setFeedIcon(id, url);
-            if (m_entryIndex >= 0 && m_entries.at(m_entryIndex).feedId == id)
-                emit articleChanged();
+            if (!bytes.isEmpty() && !QImage::fromData(bytes).isNull() && !m_sharpIcons.contains(id))
+                showIcon(id, bytes, false);
         });
     }
 }

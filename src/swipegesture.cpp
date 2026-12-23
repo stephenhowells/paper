@@ -156,10 +156,11 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
             emit released();
         if (m_scrolling && !held) {
             m_scrolling = false;
-            const qint64 now = m_clock.elapsed();
-            m_speed = liftSpeed(m_moves, now);
+            // Timed by the compositor's clock, as Chromium does: the time
+            // an event is handled says little when several come at once.
+            m_speed = liftSpeed(m_moves, qint64(wheel->timestamp()));
             if (m_speed != 0) {
-                m_lastStep = now;
+                m_lastStep = m_clock.elapsed();
                 m_coast.start();
                 return true;
             }
@@ -181,7 +182,7 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
         m_modifiers = wheel->modifiers();
         const QPointF delta = wheel->pixelDelta().isNull() ? QPointF(wheel->angleDelta()) / 8.0 : QPointF(wheel->pixelDelta());
         const qreal pixels = delta.y() * ChromiumGain;
-        m_moves.append({m_clock.elapsed(), pixels});
+        m_moves.append({qint64(wheel->timestamp()), pixels});
         while (m_moves.size() > 64)
             m_moves.removeFirst();
         sendScroll(wheel->phase(), pixels);

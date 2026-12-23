@@ -25,6 +25,7 @@
 #include "backend.h"
 #include "fakeminiflux.h"
 #include "swipegesture.h"
+#include "wheelclock.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -204,6 +205,7 @@ struct Window {
     Theme theme;
     std::unique_ptr<Backend> backend;
     SwipeGesture swipe, paneSwipe;
+    WheelClock wheelClock;
     QQmlApplicationEngine engine;
     QStringList warnings;
     QQuickWindow *window = nullptr;
@@ -224,6 +226,7 @@ struct Window {
         engine.rootContext()->setContextProperty("backend", backend.get());
         engine.rootContext()->setContextProperty("swipe", &swipe);
         engine.rootContext()->setContextProperty("paneSwipe", &paneSwipe);
+        engine.rootContext()->setContextProperty("wheelClock", &wheelClock);
         engine.addImageProvider("article", backend->takeImageProvider());
         engine.load(QUrl("qrc:/Main.qml"));
         if (engine.rootObjects().isEmpty())
@@ -917,6 +920,43 @@ private slots:
         QVERIFY(server.requests.contains("DELETE /v1/feeds/10"));
     }
 
+    // A feed's icon is its site's touch icon when it has one big enough,
+    // sharp where Miniflux's favicon blurs, and Miniflux's otherwise.
+    void feedIconsPreferTheSitesTouchIcon() {
+        FakeMiniflux server;
+        server.seed();
+        auto png = [](int size) {
+            QImage image(size, size, QImage::Format_RGB32);
+            image.fill(Qt::darkCyan);
+            QByteArray data;
+            QBuffer buffer(&data);
+            buffer.open(QIODevice::WriteOnly);
+            image.save(&buffer, "PNG");
+            return data;
+        };
+        server.files.insert("/site/10", "<html><head><link rel=\"icon\" href=\"/icons/fav.png\">"
+                                        "<link rel=\"apple-touch-icon\" href=\"/icons/touch.png\"></head></html>");
+        server.files.insert("/icons/touch.png", png(180));
+        server.files.insert("/icons/fav.png", png(16));
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        auto icon = [&](qint64 feed) {
+            return backend->sources()->at(backend->sources()->find(Source::Feed, feed)).icon;
+        };
+        QTRY_VERIFY(icon(10).startsWith("image://article/touch-"));
+        // Feed 20's site has no page and no touch icon, and Miniflux no icon.
+        QTRY_VERIFY(server.requests.contains("GET /apple-touch-icon.png"));
+        QTest::qWait(100);
+        QVERIFY(icon(20).isEmpty());
+        QVERIFY(!server.requests.contains("GET /icons/fav.png"));
+
+        QCOMPARE(ArticleHtml::touchIcon("<link rel=\"icon\" sizes=\"32x32\" href=\"a.png\">"
+                                        "<link rel=\"icon\" sizes=\"192x192\" href=\"b.png\">"
+                                        "<link rel=\"apple-touch-icon\" href=\"c.png\">", QUrl("https://s.example/x/")),
+                 QUrl("https://s.example/x/b.png"));
+    }
+
     void fullContentSwitchesWithTheFeedsVersion() {
         FakeMiniflux server;
         server.seed();
@@ -1437,9 +1477,12 @@ private slots:
         auto *list = item(w.window->contentItem(), "entryList");
         QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 300);
         const QPointF centre = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+        // Each event 16 ms after the last by the compositor's clock.
+        ulong clock = 1000;
         auto wheel = [&](QPoint pixels, QPoint angle, Qt::ScrollPhase phase) {
             QWheelEvent event(centre, w.window->mapToGlobal(centre), pixels, angle, Qt::NoButton, Qt::NoModifier,
                               phase, false);
+            event.setTimestamp(clock += 16);
             QGuiApplication::sendEvent(w.window, &event);
         };
 
@@ -1456,11 +1499,11 @@ private slots:
         // times the pixels. Five moves of 6 px go twelve times as far, as
         // Chromium takes them, and none of them counts as a notch.
         const qreal before = list->property("contentY").toReal();
+        // They come in one burst, as a busy window reads them: the fingers'
+        // speed is still told from their times.
         wheel({0, 0}, {0, 0}, Qt::ScrollBegin);
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 5; ++i)
             wheel({0, -6}, {0, -72}, Qt::ScrollUpdate);
-            QTest::qWait(16);
-        }
         QTRY_COMPARE(list->property("contentY").toReal(), before + 360);
         // Lifted while still moving, the page carries on, and comes to rest.
         wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
@@ -1656,16 +1699,17 @@ private slots:
         gesture.setProperty("chromiumScroll", true);
 
         const QPointF at(200, 150);
+        // 16 ms apart by the compositor's clock, all in one burst.
+        ulong clock = 1000;
         auto wheel = [&](Qt::ScrollPhase phase, int pixels) {
             QWheelEvent event(at, window.mapToGlobal(at), QPoint(0, pixels), QPoint(0, pixels * 12), Qt::NoButton,
                               Qt::NoModifier, phase, false, Qt::MouseEventSynthesizedBySystem);
+            event.setTimestamp(clock += 16);
             QCoreApplication::sendEvent(&window, &event);
         };
         wheel(Qt::ScrollBegin, 0);
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 6; ++i)
             wheel(Qt::ScrollUpdate, -5);
-            QTest::qWait(16);
-        }
         // 5 px from the touchpad is 60 px of page, which Qt WebEngine scrolls
         // for an angle of 120 (three lines of 20 px for every 120); left
         // alone it would have been 60, half as far.
@@ -1680,6 +1724,14 @@ private slots:
             QVERIFY(step.first == Qt::ScrollUpdate && step.second <= 0);
         // It slows: the last steps are smaller than the first.
         QVERIFY(std::abs(coast.last().second) < std::abs(coast.first().second));
+        // From the fingers' 3750 px/s, Chromium's curve carries the page
+        // about 870 px (an angle of 1740) in 0.85 s. Their speed comes from
+        // the events' times: read in one burst, the time each is handled
+        // would make it anything from nothing to a wild guess.
+        int angle = 0;
+        for (const auto &step : coast)
+            angle += step.second;
+        QVERIFY2(angle < -1500 && angle > -2100, qPrintable(QString::number(angle)));
         QCOMPARE(page.seen.count({Qt::ScrollEnd, 0}), 1);
     }
 
