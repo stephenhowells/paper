@@ -16,11 +16,19 @@ Item {
     // from it. Empty while the article shows.
     property string page: ""
     readonly property bool browsing: pane.page !== ""
+    // The page on the sheet, kept while it slides away.
+    property string shownPage: ""
+    onPageChanged: if (pane.page !== "") pane.shownPage = pane.page
+    // Qt WebEngine starts with the first page and then stays, blank while
+    // no page shows, so its saved logins are never opened twice.
+    property bool webStarted: false
+    onBrowsingChanged: if (pane.browsing) pane.webStarted = true
     // The keyboard is in the page.
     readonly property bool webFocused: pane.webPage ? pane.webPage.focused : false
     // The loader's page, loosely typed: naming its type would load Qt
     // WebEngine with the window rather than with the first page.
     readonly property var webPage: web.item
+    readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property int body: Math.round(theme.textSize * 1.5)
@@ -147,7 +155,7 @@ Item {
     Flickable {
         id: flick
         anchors.fill: parent
-        visible: pane.hasArticle && !pane.browsing
+        visible: pane.hasArticle && !sheet.covering
         contentWidth: width
         contentHeight: column.y + column.height + pane.ui * 6
         boundsBehavior: Flickable.StopAtBounds
@@ -297,24 +305,6 @@ Item {
 
     WheelScroll { flickable: flick; notch: Math.round(pane.body * 1.18 * 3) }
 
-    // Qt WebEngine starts only when a page is first shown.
-    Loader {
-        id: web
-        objectName: "webPage"
-        anchors.fill: parent
-        anchors.leftMargin: pane.railSpace
-        anchors.rightMargin: Math.round(pane.ui * 1.2)
-        anchors.bottomMargin: Math.round(pane.ui * 1.2)
-        active: pane.browsing
-        source: "qrc:/WebPage.qml"
-        Binding {
-            target: web.item
-            property: "url"
-            value: pane.page
-            when: web.status === Loader.Ready
-        }
-    }
-
     // Every action on the article, quiet until the pointer comes near.
     Column {
         id: rail
@@ -323,20 +313,15 @@ Item {
         anchors.leftMargin: Math.round(pane.ui * 0.8)
         y: Math.round(pane.ui * 3)
         visible: pane.hasArticle
+        // Under a page, it neither takes the pointer nor shows its tips.
+        enabled: !pane.browsing
         spacing: 2
 
         RailButton {
-            objectName: "closePageButton"
-            visible: pane.browsing
-            glyph: Qt.application.layoutDirection === Qt.RightToLeft ? "forward" : "back"
-            tip: qsTr("Back to the article") + "  Esc"
-            onClicked: pane.page = ""
-        }
-        RailButton {
             objectName: "backButton"
-            visible: pane.canGoBack && !pane.browsing
-            glyph: Qt.application.layoutDirection === Qt.RightToLeft ? "forward" : "back"
-            tip: qsTr("Back to the articles") + (Qt.application.layoutDirection === Qt.RightToLeft ? "  L" : "  H")
+            visible: pane.canGoBack
+            glyph: pane.rightToLeft ? "forward" : "back"
+            tip: qsTr("Back to the articles") + (pane.rightToLeft ? "  L" : "  H")
             onClicked: pane.back()
         }
         RailButton {
@@ -360,13 +345,114 @@ Item {
         }
         RailButton {
             glyph: "open"
-            tip: pane.browsing ? qsTr("Open in your browser") + "  Shift V" : qsTr("Show the original") + "  V"
-            onClicked: pane.browsing ? pane.openInBrowser() : pane.toggleOriginal()
+            tip: qsTr("Show the original") + "  V"
+            onClicked: pane.toggleOriginal()
         }
         RailButton {
             glyph: "link"
             tip: qsTr("Copy the link") + "  C"
             onClicked: backend.copyLink()
+        }
+    }
+
+    // A web page slides over the whole pane from its trailing edge, and
+    // back out again; the article stays underneath until it's covered.
+    Item {
+        anchors.fill: parent
+        clip: true
+        visible: sheet.x !== sheet.away
+
+        Rectangle {
+            id: sheet
+            objectName: "webSheet"
+            readonly property real away: pane.rightToLeft ? -width : width
+            readonly property bool covering: pane.browsing && sheet.x === 0 && !slide.running
+            width: parent.width
+            height: parent.height
+            x: away
+            color: theme.background
+
+            states: State {
+                name: "shown"
+                when: pane.browsing
+                PropertyChanges { sheet.x: 0 }
+            }
+            transitions: Transition {
+                id: slide
+                NumberAnimation { property: "x"; duration: 260; easing.type: Easing.OutCubic }
+            }
+
+            // Back to the article, and the site's name.
+            RowLayout {
+                id: strip
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: Math.round(pane.ui * 0.8)
+                anchors.rightMargin: Math.round(pane.ui * 0.8)
+                height: Math.round(pane.ui * 3)
+                spacing: Math.round(pane.ui * 0.4)
+
+                RailButton {
+                    objectName: "closePageButton"
+                    glyph: pane.rightToLeft ? "forward" : "back"
+                    tip: qsTr("Back to the article") + "  Esc"
+                    onClicked: pane.page = ""
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    // The site the page is on now, once it has moved on from blank.
+                    text: (pane.webPage && /^https?:/.test(pane.webPage.current.toString())
+                           ? pane.webPage.current.toString() : pane.shownPage).replace(/^https?:\/\/(www\.)?/, "").replace(/[/?#].*$/, "")
+                    font.pixelSize: Math.round(pane.ui * 0.86)
+                    font.weight: Font.DemiBold
+                    color: pane.muted
+                }
+                RailButton {
+                    glyph: "open"
+                    tip: qsTr("Open in your browser") + "  Shift V"
+                    onClicked: pane.openInBrowser()
+                }
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: strip.bottom
+                height: 1
+                color: pane.shade(0.93)
+            }
+            Rectangle {
+                objectName: "pageProgress"
+                anchors.left: parent.left
+                anchors.top: strip.bottom
+                height: 2
+                width: parent.width * (pane.webPage ? pane.webPage.progress : 0) / 100
+                color: theme.accent
+                opacity: pane.webPage && pane.webPage.loading ? 1 : 0
+                Behavior on width { NumberAnimation { duration: 120 } }
+                Behavior on opacity { NumberAnimation { duration: 200 } }
+            }
+
+            Loader {
+                id: web
+                objectName: "webPage"
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: strip.bottom
+                anchors.topMargin: 1
+                anchors.bottom: parent.bottom
+                active: pane.webStarted
+                source: "qrc:/WebPage.qml"
+                // Blanked once the sheet is away, which also stops its sound.
+                Binding {
+                    target: web.item
+                    property: "url"
+                    value: pane.browsing || sheet.x !== sheet.away ? pane.shownPage : "about:blank"
+                    when: web.status === Loader.Ready
+                }
+            }
         }
     }
 
