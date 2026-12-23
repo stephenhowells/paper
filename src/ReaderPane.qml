@@ -467,7 +467,8 @@ Item {
     Connections {
         target: swipe
         function onMoved(distance) {
-            const now = Date.now()
+            // The compositor's time: a busy frame handles several moves at once.
+            const now = wheelClock.last()
             // The touchpad's own scroll factor slows fingers down; this
             // gives back about what it takes, so the page stays under them.
             const step = distance * 2.5
@@ -479,7 +480,7 @@ Item {
         }
         function onReleased() {
             // Fingers still at rest when they lift have no speed.
-            const moving = Date.now() - sheet.lastMove < 100
+            const moving = wheelClock.last() - sheet.lastMove < 100
             const speed = moving ? sheet.speed : 0
             const out = speed > 250 || (speed > -250 && sheet.pull > sheet.width / 2)
             const left = out ? sheet.width - sheet.pull : sheet.pull
@@ -491,6 +492,11 @@ Item {
             sheet.speed = 0
             usualSlide.interval = slide.duration + 40
             usualSlide.restart()
+        }
+        // Let go without lifting: the page goes back where it was.
+        function onCancelled() {
+            sheet.pull = 0
+            sheet.speed = 0
         }
     }
     // A slide from a key or a button takes its usual time.

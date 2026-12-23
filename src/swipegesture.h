@@ -8,6 +8,7 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QTimer>
+#include <QWheelEvent>
 
 // Two fingers on a touchpad take hold of something sideways, before what
 // is under them sees the gesture: a scroll that starts sideways over `area`
@@ -30,6 +31,14 @@ class SwipeGesture : public QObject {
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
 
 public:
+    // Fingers still for longer than this before lifting have stopped.
+    static constexpr qint64 RestMs = 150;
+    // A touchpad's move as Wayland reports it, in its own units: Qt's
+    // angle is twelve times it, and its pixels are rounded with the error
+    // carried on, so only the angle is read.
+    static QPointF delta(const QWheelEvent *wheel) {
+        return wheel->angleDelta().isNull() ? QPointF(wheel->pixelDelta()) : QPointF(wheel->angleDelta()) / 12.0;
+    }
     explicit SwipeGesture(QObject *parent = nullptr);
     QQuickItem *area() const { return m_area; }
     void setArea(QQuickItem *area);
@@ -47,6 +56,10 @@ signals:
     void moved(qreal distance);
     // The fingers lifted.
     void released();
+    // The hold ended without the fingers lifting: its end never came, or
+    // the gesture was turned off or lost its window. Nothing it moved
+    // should be acted on.
+    void cancelled();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -60,6 +73,7 @@ private:
     void sendScroll(Qt::ScrollPhase phase, qreal pixels);
     void coastStep();
     void stopCoasting();
+    void cancel();
 
     QPointer<QQuickItem> m_area;
     QPointer<QQuickItem> m_exclude;
@@ -72,6 +86,9 @@ private:
     bool m_chromiumScroll = false;
     // The gesture over `area` is scrolling the page.
     bool m_scrolling = false;
+    // Fingers came down while the page carried on: the page hears of them
+    // once they move it, or never, if they only tick sideways and lift.
+    bool m_beginHeld = false;
     // A scroll made here is on its way: every gesture lets it by.
     static inline bool s_sending = false;
     QPointF m_position, m_globalPosition;

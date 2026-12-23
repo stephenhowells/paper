@@ -45,6 +45,9 @@ MouseArea {
         if (moves.length === 0)
             return 0
         let elapsed = now - moves[moves.length - 1][0]
+        // Fingers that came to rest before lifting meant to stop.
+        if (elapsed > 150)
+            return 0
         let n = 1, t = 0, x = 0, tt = 0, st = 0, tx = 0, sx = 0
         for (let i = moves.length - 1; i >= 0; --i) {
             // Each move took the time since the one before it.
@@ -102,10 +105,10 @@ MouseArea {
 
         // The compositor's time for this event, as Chromium uses.
         const now = wheelClock.last()
+        // Fingers down stop nothing yet: only a move up or down does. A
+        // sideways tick as they lift, which the compositor can send as a
+        // gesture of its own, leaves the page carrying on.
         if (wheel.phase === Qt.ScrollBegin) {
-            glide.stop()
-            f.cancelFlick()
-            area.coast = 0
             area.pending = 0
             area.recent = []
             area.touching = true
@@ -125,7 +128,16 @@ MouseArea {
                 frames.start()
             return
         }
-        const pixels = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y / 12
+        // Wayland's own units: Qt's angle is twelve times them, and its
+        // pixels are rounded with the error carried on, so only one is read.
+        const pixels = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y / 12 : wheel.pixelDelta.y
+        if (pixels === 0)
+            return
+        if (area.recent.length === 0) {
+            glide.stop()
+            f.cancelFlick()
+            area.coast = 0
+        }
         const moved = pixels * area.gain
         area.pending += moved
         area.recent = area.recent.filter((m) => now - m[0] <= 200).concat([[now, moved]])

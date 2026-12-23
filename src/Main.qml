@@ -279,6 +279,10 @@ ApplicationWindow {
             travel = 0
             done = false
         }
+        function onCancelled() {
+            travel = 0
+            done = false
+        }
     }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.panes = 1 }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.panes = 2 }

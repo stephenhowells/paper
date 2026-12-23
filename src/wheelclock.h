@@ -31,7 +31,9 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (event->type() == QEvent::Wheel) {
             const auto *wheel = static_cast<QWheelEvent *>(event);
-            m_last = wheel->timestamp();
+            // Paper's own scrolls, made for a web page, carry no time.
+            if (wheel->timestamp() != 0)
+                m_last = wheel->timestamp();
             qCDebug(log()) << "wheel" << wheel->phase() << "t" << wheel->timestamp() << "px" << wheel->pixelDelta()
                            << "angle" << wheel->angleDelta() << "source" << wheel->source()
                            << (wheel->spontaneous() ? "" : "synthetic") << watched->metaObject()->className();

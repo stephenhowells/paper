@@ -1622,6 +1622,10 @@ private slots:
         // the same end again does not stop it.
         wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
         wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
+        // A sideways tick as the fingers lift comes as a gesture of its own.
+        wheel({0, 0}, {0, 0}, Qt::ScrollBegin);
+        wheel({1, 0}, {12, 0}, Qt::ScrollUpdate);
+        wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
         QTRY_VERIFY(list->property("contentY").toReal() > before + 360 + 20);
         qreal last = -1;
         QTRY_VERIFY_WITH_TIMEOUT([&] {
@@ -1630,6 +1634,17 @@ private slots:
             last = now;
             return still;
         }(), 3000);
+
+        // Fingers that rest before lifting meant to stop there.
+        const qreal rested = list->property("contentY").toReal();
+        wheel({0, 0}, {0, 0}, Qt::ScrollBegin);
+        for (int i = 0; i < 5; ++i)
+            wheel({0, 6}, {0, 72}, Qt::ScrollUpdate);
+        QTRY_COMPARE(list->property("contentY").toReal(), rested - 360);
+        clock += 300;
+        wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
+        QTest::qWait(150);
+        QCOMPARE(list->property("contentY").toReal(), rested - 360);
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
@@ -1720,7 +1735,7 @@ private slots:
         int clock = 0;
         QPointF at = over;
         auto wheel = [&](Qt::ScrollPhase phase, QPoint pixels, bool inverted = false) {
-            QWheelEvent event(at, window->mapToGlobal(at), pixels, pixels * 8 / 3, Qt::NoButton, Qt::NoModifier,
+            QWheelEvent event(at, window->mapToGlobal(at), pixels, pixels * 12, Qt::NoButton, Qt::NoModifier,
                               phase, inverted, Qt::MouseEventSynthesizedBySystem);
             event.setTimestamp(clock += 16);
             QCoreApplication::sendEvent(window, &event);
@@ -1731,8 +1746,11 @@ private slots:
                 wheel(Qt::ScrollUpdate, {dx, 0}, inverted);
                 QTest::qWait(16);
             }
-            if (restMs)
+            // The compositor's clock moves on through the rest too.
+            if (restMs) {
                 QTest::qWait(restMs);
+                clock += restMs;
+            }
         };
         auto open = [&] {
             QTest::keyClick(window, Qt::Key_V);
