@@ -200,7 +200,7 @@ struct Window {
     Translator translator;
     Theme theme;
     std::unique_ptr<Backend> backend;
-    SwipeGesture swipe;
+    SwipeGesture swipe, paneSwipe;
     QQmlApplicationEngine engine;
     QStringList warnings;
     QQuickWindow *window = nullptr;
@@ -220,6 +220,7 @@ struct Window {
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", backend.get());
         engine.rootContext()->setContextProperty("swipe", &swipe);
+        engine.rootContext()->setContextProperty("paneSwipe", &paneSwipe);
         engine.addImageProvider("article", backend->takeImageProvider());
         engine.load(QUrl("qrc:/Main.qml"));
         if (engine.rootObjects().isEmpty())
@@ -1512,7 +1513,8 @@ private slots:
 
     // Two fingers swiped toward the page's edge hold it: it follows them,
     // goes on out when they lift moving, and comes back when they lift
-    // short of halfway. Any other scroll is the page's.
+    // short of halfway. Anywhere else, a sideways swipe closes or opens a
+    // pane. Any other scroll is the page's.
     void windowSwipesAPageAway() {
         FakeMiniflux server;
         server.seed();
@@ -1526,11 +1528,13 @@ private slots:
         auto *sheet = item(window->contentItem(), "webSheet");
         const QPointF over = sheet->parentItem()->mapToScene(QPointF(sheet->width() / 2, sheet->height() / 2));
 
-        // Fingers moving right by `dx` each step, with natural scrolling
-        // (`inverted`) or without; pauses, then lifts.
+        // A swipe dragging the content right by `dx` each step, over `at`;
+        // it pauses, then the fingers lift. The desktop's scroll direction
+        // (`inverted`) makes no difference: the content's way is the swipe's.
         int clock = 0;
+        QPointF at = over;
         auto wheel = [&](Qt::ScrollPhase phase, QPoint pixels, bool inverted = false) {
-            QWheelEvent event(over, window->mapToGlobal(over), pixels, pixels * 8 / 3, Qt::NoButton, Qt::NoModifier,
+            QWheelEvent event(at, window->mapToGlobal(at), pixels, pixels * 8 / 3, Qt::NoButton, Qt::NoModifier,
                               phase, inverted, Qt::MouseEventSynthesizedBySystem);
             event.setTimestamp(clock += 16);
             QCoreApplication::sendEvent(window, &event);
@@ -1538,7 +1542,7 @@ private slots:
         auto swipe = [&](int dx, int steps, bool inverted, int restMs) {
             wheel(Qt::ScrollBegin, {});
             for (int i = 0; i < steps; ++i) {
-                wheel(Qt::ScrollUpdate, {inverted ? dx : -dx, 0}, inverted);
+                wheel(Qt::ScrollUpdate, {dx, 0}, inverted);
                 QTest::qWait(16);
             }
             if (restMs)
@@ -1562,7 +1566,7 @@ private slots:
         QVERIFY(reader->property("browsing").toBool());
         QTRY_VERIFY(qFuzzyIsNull(sheet->x()));
 
-        // Flicked, with natural scrolling, it goes on out.
+        // Flicked, with the desktop scrolling the other way, it goes on out.
         swipe(12, 5, true, 0);
         wheel(Qt::ScrollEnd, {}, true);
         QVERIFY(!reader->property("browsing").toBool());
@@ -1585,6 +1589,29 @@ private slots:
         wheel(Qt::ScrollEnd, {});
         QVERIFY(reader->property("browsing").toBool());
         QVERIFY(qFuzzyIsNull(sheet->x()));
+
+        // Over the lists, a swipe toward the reader closes a pane, one per
+        // swipe however long, and the other way opens one again.
+        auto *entries = item(window->contentItem(), "entryList");
+        at = entries->mapToScene(QPointF(entries->width() / 2, entries->height() / 2));
+        swipe(-12, 20, false, 0);
+        wheel(Qt::ScrollEnd, {});
+        QCOMPARE(window->property("panes").toInt(), 2);
+        QVERIFY(reader->property("browsing").toBool());
+        at = window->contentItem()->mapToScene(QPointF(30, 300));
+        swipe(-12, 6, false, 0);
+        wheel(Qt::ScrollEnd, {});
+        QCOMPARE(window->property("panes").toInt(), 1);
+        // Over the page, the same swipe is the page's, and the panes stay.
+        at = over;
+        swipe(12, 4, false, 0);
+        wheel(Qt::ScrollEnd, {});
+        QCOMPARE(window->property("panes").toInt(), 1);
+        QVERIFY(!reader->property("browsing").toBool());
+        QTRY_VERIFY(!sheet->isVisible());
+        swipe(12, 6, false, 0);
+        wheel(Qt::ScrollEnd, {});
+        QCOMPARE(window->property("panes").toInt(), 2);
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

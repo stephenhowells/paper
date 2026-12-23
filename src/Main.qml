@@ -208,6 +208,33 @@ ApplicationWindow {
                 win.contentItem.forceActiveFocus()
         }
     }
+    // Two fingers swiped sideways anywhere but over a page close a pane or
+    // open one, one per swipe: toward the reader closes the panes before
+    // it, sources first; away from it opens them again.
+    Binding { target: paneSwipe; property: "area"; value: win.contentItem }
+    Binding { target: paneSwipe; property: "exclude"; value: reader.sheetArea }
+    Binding { target: paneSwipe; property: "enabled"; value: !win.typing }
+    Binding { target: paneSwipe; property: "direction"; value: 0 }
+    Connections {
+        target: paneSwipe
+        property real travel: 0
+        property bool done: false
+        function onMoved(distance) {
+            if (done)
+                return
+            travel += distance
+            if (Math.abs(travel) < 30)
+                return
+            // Toward the reader is left, or right in a right-to-left language.
+            const closing = (travel < 0) !== win.rightToLeft
+            win.panes = closing ? Math.max(1, win.panes - 1) : Math.min(3, win.panes + 1)
+            done = true
+        }
+        function onReleased() {
+            travel = 0
+            done = false
+        }
+    }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.panes = 1 }
     Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.panes = 2 }
     Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.panes = 3 }

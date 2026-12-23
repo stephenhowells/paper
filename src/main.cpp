@@ -58,8 +58,10 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    SwipeGesture swipe;
+    // A page in the reader swiped away, and the panes swiped shut and open.
+    SwipeGesture swipe, paneSwipe;
     engine.rootContext()->setContextProperty("swipe", &swipe);
+    engine.rootContext()->setContextProperty("paneSwipe", &paneSwipe);
     engine.addImageProvider("article", backend.takeImageProvider());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())

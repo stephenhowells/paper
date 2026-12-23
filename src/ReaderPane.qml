@@ -28,6 +28,8 @@ Item {
     // The loader's page, loosely typed: naming its type would load Qt
     // WebEngine with the window rather than with the first page.
     readonly property var webPage: web.item
+    // The page's sheet, which a sideways swipe over it moves.
+    readonly property Item sheetArea: sheetFrame
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     readonly property int ui: Math.round(theme.textSize * 1.17)

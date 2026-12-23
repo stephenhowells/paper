@@ -43,8 +43,10 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
     case Qt::NoScrollPhase:
         return false;
     case Qt::ScrollBegin: {
-        const bool over = m_enabled && m_area && m_area->isVisible()
-                          && m_area->contains(m_area->mapFromScene(wheel->position()));
+        auto under = [wheel](QQuickItem *item) {
+            return item && item->isVisible() && item->contains(item->mapFromScene(wheel->position()));
+        };
+        const bool over = m_enabled && under(m_area) && !under(m_exclude);
         m_travel = {};
         setState(over ? Deciding : Passing);
         return false;
@@ -64,22 +66,21 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
 
     if (m_state == Idle || m_state == Passing)
         return false;
-    // Deltas follow the content, so the fingers go the other way unless the
-    // desktop scrolls naturally.
+    // Deltas are the way the content goes.
     const QPointF delta = wheel->pixelDelta().isNull() ? QPointF(wheel->angleDelta()) / 8.0 : QPointF(wheel->pixelDelta());
-    const QPointF fingers = wheel->inverted() ? delta : -delta;
+    const int sign = m_direction ? m_direction : 1;
     if (m_state == Holding) {
-        emit moved(fingers.x() * m_direction);
+        emit moved(delta.x() * sign);
         return true;
     }
 
-    // A few pixels tell a swipe toward the edge from any other scroll.
-    m_travel += fingers;
+    // A few pixels tell a sideways swipe from any other scroll.
+    m_travel += delta;
     if (qAbs(m_travel.x()) + qAbs(m_travel.y()) < 6)
         return false;
-    if (qAbs(m_travel.x()) > 2 * qAbs(m_travel.y()) && m_travel.x() * m_direction > 0) {
+    if (qAbs(m_travel.x()) > 2 * qAbs(m_travel.y()) && (m_direction == 0 || m_travel.x() * m_direction > 0)) {
         setState(Holding);
-        emit moved(m_travel.x() * m_direction);
+        emit moved(m_travel.x() * sign);
         return true;
     }
     setState(Passing);
