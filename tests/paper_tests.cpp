@@ -1004,6 +1004,24 @@ private slots:
         QTRY_COMPARE(sources.find(Source::Category, 1), -1);
         QVERIFY(sources.find(Source::Feed, 10) > 0 && sources.find(Source::Feed, 30) > 0);
 
+        // The sidebar can be out of date: a feed moved in and the delete
+        // asked for straight after, or a feed added from another client.
+        // Miniflux is asked just before, and the category stays.
+        backend->moveFeed(10, 3);
+        backend->deleteCategory(3);
+        QTRY_COMPARE(sources.at(sources.find(Source::Feed, 10)).categoryId, qint64(3));
+        QTRY_VERIFY(server.requests.filter("GET /v1/categories/3/feeds").size() == 1);
+        QTest::qWait(100);
+        QVERIFY(server.requests.filter("DELETE /v1/categories/3").isEmpty());
+        backend->moveFeed(10, 2);
+        QTRY_COMPARE(sources.at(sources.find(Source::Feed, 10)).categoryId, qint64(2));
+        server.feeds.append({40, "Elsewhere", 3, "https://elsewhere.example/feed"});
+        backend->deleteCategory(3);
+        QTRY_VERIFY(server.requests.filter("GET /v1/categories/3/feeds").size() == 2);
+        QTest::qWait(100);
+        QVERIFY(server.requests.filter("DELETE /v1/categories/3").isEmpty());
+        QVERIFY(std::any_of(server.feeds.begin(), server.feeds.end(), [](const auto &feed) { return feed.id == 40; }));
+
         backend->renameCategory(reading, "Later");
         QTRY_COMPARE(sources.at(sources.find(Source::Category, reading)).title, QString("Later"));
     }
@@ -1064,10 +1082,20 @@ private slots:
         QVERIFY(!sources.at(sources.find(Source::Feed, 20)).fullText);
         QCOMPARE(server.requests.filter("PUT /v1/feeds/10/refresh?force=true").size(), 1);
 
+        // Off again, the full texts fetched stay: only new articles change.
         backend->setFullText(10, false);
         QTRY_VERIFY(!sources.at(sources.find(Source::Feed, 10)).fullText);
-        QTRY_VERIFY2(backend->articleHtml().contains("First paragraph of The Margin"), qPrintable(backend->articleHtml()));
-        QCOMPARE(server.requests.filter("PUT /v1/feeds/10/refresh?force=true").size(), 2);
+        QTest::qWait(100);
+        QVERIFY(backend->articleHtml().contains("Full text of The Margin"));
+        QCOMPARE(server.requests.filter("PUT /v1/feeds/10/refresh?force=true").size(), 1);
+
+        // A failed fetch keeps the setting and says what didn't happen.
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        server.failWrites = true;
+        backend->refetchFullText(10);
+        QTRY_VERIFY(!notices.isEmpty());
+        QVERIFY2(notices.last()[0].toString().contains("couldn't be fetched"), qPrintable(notices.last()[0].toString()));
+        server.failWrites = false;
     }
 
     void articleImagesLoadAndFitTheColumn() {

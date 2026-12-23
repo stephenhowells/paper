@@ -276,6 +276,12 @@ private:
                                          {"crawler", feed.crawler},
                                          {"category", QJsonObject{{"id", feed.category}}}});
             *response = json(array);
+        } else if (method == "GET" && path.startsWith("/v1/categories/") && path.endsWith("/feeds")) {
+            QJsonArray array;
+            for (const Feed &feed : feeds)
+                if (feed.category == id)
+                    array.append(QJsonObject{{"id", feed.id}, {"title", feed.title}});
+            *response = json(array);
         } else if (method == "GET" && path == "/v1/feeds/counters") {
             QJsonObject unreads, reads;
             for (const QJsonObject &entry : entries) {

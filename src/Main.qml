@@ -479,6 +479,14 @@ ApplicationWindow {
             ticked: feedMenu.fullText
             onTriggered: backend.setFullText(feedMenu.feedId, !feedMenu.fullText)
         }
+        // Only the articles in the feed's latest response; older ones keep
+        // their text, and F fetches any of them.
+        PaperMenuItem {
+            text: qsTr("Fetch Recent Articles in Full")
+            visible: feedMenu.fullText
+            height: visible ? implicitHeight : 0
+            onTriggered: backend.refetchFullText(feedMenu.feedId)
+        }
         PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }
 

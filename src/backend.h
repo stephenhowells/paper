@@ -149,6 +149,8 @@ public:
     // Every article of the feed in its full text, fetched by Miniflux from
     // its site, or back to the feed's own; the ones stored already too.
     Q_INVOKABLE void setFullText(qint64 feedId, bool on);
+    // The feed's recent articles fetched from their sites again.
+    Q_INVOKABLE void refetchFullText(qint64 feedId);
     // Quits once writes and exports in flight have finished, or after a
     // few seconds; reads still loading are dropped.
     Q_INVOKABLE void quitWhenIdle();
@@ -300,6 +302,24 @@ private:
     // Bumped by every new list, so a page that arrives late is dropped.
     int m_listGeneration = 0;
     int m_sourceGeneration = 0;
+
+    // Changes to feeds and categories, refreshes included, one at a time.
+    // Miniflux writes a feed's whole row each time, so two at once can undo
+    // each other, and a category is checked empty on the server only once
+    // every move into it has landed.
+    using Step = std::function<void(std::function<void()> next)>;
+    QList<Step> m_structure;
+    bool m_structureBusy = false;
+    void structural(Step step);
+    void runStructure();
+    std::function<void()> m_refreshDone;
+    // Each feed's articles as last fetched from the server, bumped when its
+    // text changes there, so a full text fetched before is dropped.
+    QHash<qint64, int> m_feedRevision;
+    void reloadFeedTexts(qint64 feedId, std::function<void()> then);
+    void fetchRecentInFull(qint64 feedId, const QString &title, std::function<void()> next);
+    // The feed of each article whose full text was fetched by hand.
+    QHash<qint64, qint64> m_contentFeed;
 
     bool m_refreshing = false;
     QList<qint64> m_refreshQueue;
