@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QObject>
 #include <QPointer>
+#include <QQuickItem>
 #include <QSet>
 #include <QVariantMap>
 
@@ -114,6 +115,10 @@ public:
     Q_INVOKABLE void refresh();
     // The article's web page, for the reader to show (V); empty, and said
     // so, when it has none.
+    // Puts an article into the reader's text, drawn whole. Qt draws a long
+    // text (over 10,000 characters) only near the view and redraws it in
+    // pieces as it scrolls, which shows as text and images arriving late.
+    Q_INVOKABLE void showWhole(QQuickItem *text, const QString &html) const;
     Q_INVOKABLE QString originalUrl();
     // Opens the article's web page in the desktop's browser (Shift+V).
     Q_INVOKABLE void openOriginal();

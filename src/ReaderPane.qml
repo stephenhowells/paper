@@ -272,7 +272,7 @@ Item {
                 selectionColor: theme.colors.selection
                 selectedTextColor: pane.fg
                 // Sanitized by the backend; the styles here only set the type.
-                text: "<html><head><style>"
+                readonly property string html: "<html><head><style>"
                       + "p, li, dd { line-height: 118%; }"
                       + "p { margin-top: 0; margin-bottom: " + Math.round(pane.body * 0.95) + "px; }"
                       + "h2, h3, h4, h5, h6 { margin-top: " + Math.round(pane.body * 1.4) + "px; margin-bottom: "
@@ -287,6 +287,8 @@ Item {
                       + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55, theme.background) + "; margin-top: 6px; }"
                       + "hr { color: " + pane.shade(0.8) + "; }"
                       + "</style></head><body>" + backend.articleHtml + "</body></html>"
+                onHtmlChanged: backend.showWhole(bodyText, html)
+                Component.onCompleted: backend.showWhole(bodyText, html)
                 // A web link opens here; the sanitizer lets through mail
                 // links too, which go to the desktop.
                 onLinkActivated: (link) => {

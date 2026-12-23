@@ -1504,6 +1504,29 @@ private slots:
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
+    // A long article is drawn whole, not only near the view, so scrolling
+    // back up never waits for text or images to be drawn again.
+    void windowDrawsALongArticleWhole() {
+        FakeMiniflux server;
+        server.seed();
+        server.fullContent = QString("<p>A paragraph long enough to fill a line or two of the column.</p>").repeated(400);
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend &backend = *w.backend;
+        QTRY_VERIFY(backend.entries()->rowCount() == 9 && !backend.loading());
+        auto *body = qobject_cast<QQuickItem *>(item(w.window->contentItem(), "articleBody"));
+        QVERIFY(body);
+
+        QTest::keyClick(w.window, Qt::Key_J);
+        QTest::keyClick(w.window, Qt::Key_F);
+        QTRY_VERIFY(backend.showingFullContent() && !backend.fetchingContent());
+        QVERIFY(body->property("text").toString().size() > 20000);
+        QVERIFY(!(body->flags() & QQuickItem::ItemObservesViewport));
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     // A narrow tile shows one pane at a time, following the keyboard, and
     // Return opens the first article.
     void windowFitsANarrowTile() {

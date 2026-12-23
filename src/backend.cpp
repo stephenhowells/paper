@@ -1023,6 +1023,14 @@ void Backend::refreshNext() {
     });
 }
 
+void Backend::showWhole(QQuickItem *text, const QString &html) const {
+    if (!text)
+        return;
+    text->setProperty("text", html);
+    // Set by the text itself as it takes a long text, so cleared after.
+    text->setFlag(QQuickItem::ItemObservesViewport, false);
+}
+
 QString Backend::originalUrl() {
     const QVariantMap entry = article();
     if (entry.isEmpty())
