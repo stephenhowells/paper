@@ -1897,6 +1897,43 @@ private slots:
         QTest::keyClick(window, Qt::Key_H);
         QTRY_VERIFY(sources->isVisible() && !entries->isVisible());
 
+        // A source clicked shows its articles.
+        auto *list = item(window->contentItem(), "sourceList");
+        QTRY_COMPARE(sources->width(), 640.0);
+        QQuickItem *starred = nullptr;
+        QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, starred), Q_ARG(int, 1));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          starred->mapToScene(QPointF(starred->width() / 2, starred->height() / 2)).toPoint());
+        QCOMPARE(backend.sourceIndex(), 1);
+        QTRY_VERIFY(entries->isVisible() && !sources->isVisible());
+
+        // Two fingers swiped sideways step one pane at a time: back to the
+        // sources, on to the articles and the reader, and back again.
+        ulong clock = 1000;
+        const QPointF centre(320, 300);
+        auto swipe = [&](int dx) {
+            auto wheel = [&](Qt::ScrollPhase phase, QPoint pixels) {
+                QWheelEvent event(centre, window->mapToGlobal(centre), pixels, pixels * 12, Qt::NoButton, Qt::NoModifier,
+                                  phase, false, Qt::MouseEventSynthesizedBySystem);
+                event.setTimestamp(clock += 16);
+                QCoreApplication::sendEvent(window, &event);
+            };
+            wheel(Qt::ScrollBegin, {});
+            for (int i = 0; i < 8; ++i)
+                wheel(Qt::ScrollUpdate, {dx, 0});
+            wheel(Qt::ScrollEnd, {});
+        };
+        swipe(10);
+        QTRY_VERIFY(sources->isVisible() && !entries->isVisible());
+        swipe(-10);
+        QTRY_VERIFY(entries->isVisible() && !sources->isVisible());
+        QTRY_VERIFY(backend.entries()->rowCount() > 0 && !backend.loading());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
+        swipe(10);
+        QTRY_VERIFY(entries->isVisible() && !reader->isVisible());
+        QCOMPARE(window->property("panes").toInt(), 3);
+
         // Wide enough for two: the list and the reader.
         window->resize(1000, 600);
         QTest::keyClick(window, Qt::Key_L);

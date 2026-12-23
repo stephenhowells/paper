@@ -244,7 +244,12 @@ ApplicationWindow {
                 return
             // Toward the reader is left, or right in a right-to-left language.
             const closing = (travel < 0) !== win.rightToLeft
-            win.panes = closing ? Math.max(1, win.panes - 1) : Math.min(3, win.panes + 1)
+            // Too narrow for more panes, the swipe steps from one to the
+            // next: on toward the reader, or back to the lists.
+            if (win.shown < win.panes)
+                win.moveFocus(closing ? 1 : -1)
+            else
+                win.panes = closing ? Math.max(1, win.panes - 1) : Math.min(3, win.panes + 1)
             done = true
         }
         function onReleased() {
@@ -284,9 +289,29 @@ ApplicationWindow {
         LayoutMirroring.childrenInherit: true
 
         RowLayout {
+            id: panesRow
             anchors.fill: parent
             spacing: 0
             visible: !win.setupShown
+            // One pane at a time, the next slides in from the side it lies
+            // on, and the one before from the other.
+            transform: Translate { id: paneShift }
+            property int lastFirst: win.firstPane
+            Connections {
+                target: win
+                function onFirstPaneChanged() {
+                    const forward = win.firstPane > panesRow.lastFirst
+                    panesRow.lastFirst = win.firstPane
+                    if (win.shown !== 1)
+                        return
+                    const side = (forward ? 1 : -1) * (win.rightToLeft ? -1 : 1)
+                    paneSlide.from = side * Math.round(win.width * 0.22)
+                    paneSlide.restart()
+                    paneFade.restart()
+                }
+            }
+            NumberAnimation { id: paneSlide; target: paneShift; property: "x"; to: 0; duration: 240; easing.type: Easing.OutCubic }
+            NumberAnimation { id: paneFade; target: panesRow; property: "opacity"; from: 0.35; to: 1; duration: 200; easing.type: Easing.OutQuad }
 
             SourcesPane {
                 id: sources
@@ -297,11 +322,13 @@ ApplicationWindow {
                 visible: Layout.preferredWidth > 0
                 focused: win.focusPane === 0
                 onPicked: win.focusPane = 0
+                // One pane at a time, a source clicked shows its articles.
+                onChosen: if (win.shown === 1) win.focusPane = 1
                 onFeedMenuRequested: (feedId, title, categoryId) => feedMenu.show(feedId, title, categoryId)
                 onCategoryMenuRequested: (categoryId, title, empty) => categoryMenu.show(categoryId, title, empty)
                 onNewCategoryRequested: win.newCategory()
                 onOptionsRequested: win.openOptions()
-                Behavior on Layout.preferredWidth { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on Layout.preferredWidth { enabled: win.shown > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
 
             EntriesPane {
@@ -318,7 +345,7 @@ ApplicationWindow {
                     win.focusPane = 1
                     win.contentItem.forceActiveFocus()
                 }
-                Behavior on Layout.preferredWidth { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on Layout.preferredWidth { enabled: win.shown > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
 
             ReaderPane {

@@ -11,6 +11,8 @@ Rectangle {
     property bool focused: false
     readonly property alias optionsButton: options
     signal picked()
+    // A source clicked to read, not to open its menu.
+    signal chosen()
     signal feedMenuRequested(var feedId, string title, var categoryId)
     signal categoryMenuRequested(var categoryId, string title, bool empty)
     signal newCategoryRequested()
@@ -24,9 +26,8 @@ Rectangle {
         ghost.x = point.x - ghost.width * 0.25
         ghost.y = point.y - ghost.height / 2
         const inList = pane.mapToItem(list.contentItem, point.x, point.y)
-        const over = list.itemAt(inList.x, inList.y)
-        // A row's category, by name: a smart list's is 0, nowhere to land.
-        const target = over ? (over["categoryId"] ?? 0) : 0
+        // A smart list's category is 0: nowhere to land.
+        const target = backend.sources.categoryAt(list.indexAt(inList.x, inList.y))
         pane.dropCategory = target !== pane.dragged.categoryId ? target : 0
     }
 
@@ -178,6 +179,8 @@ Rectangle {
                 onTapped: (point, button) => {
                     backend.selectSource(row.index)
                     pane.picked()
+                    if (button === Qt.LeftButton)
+                        pane.chosen()
                     if (button === Qt.RightButton && row.isFeed)
                         pane.feedMenuRequested(row.sourceId, row.title, row.categoryId)
                     else if (button === Qt.RightButton && row.isCategory)
@@ -255,19 +258,12 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 20
+        anchors.leftMargin: 8
         anchors.rightMargin: 8
         height: Math.round(pane.ui * 3)
         spacing: 4
 
-        Label {
-            Layout.fillWidth: true
-            elide: Text.ElideRight
-            font.pixelSize: Math.round(pane.ui * 0.82)
-            color: backend.offline ? theme.colors.red : pane.muted
-            text: backend.offline ? qsTr("Offline") : backend.refreshing ? qsTr("Refreshing…") : ""
-        }
-
+        // New category in the leading corner, the menu in the trailing one.
         ToolButton {
             objectName: "newCategoryButton"
             text: "+"
@@ -277,6 +273,15 @@ Rectangle {
             focusPolicy: Qt.NoFocus
             Accessible.name: qsTr("New Category…")
             onClicked: pane.newCategoryRequested()
+        }
+
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            elide: Text.ElideRight
+            font.pixelSize: Math.round(pane.ui * 0.82)
+            color: backend.offline ? theme.colors.red : pane.muted
+            text: backend.offline ? qsTr("Offline") : backend.refreshing ? qsTr("Refreshing…") : ""
         }
 
         ToolButton {

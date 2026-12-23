@@ -36,6 +36,10 @@ public:
     // Only the counts changed: rows stay, and so does the view's position.
     void setCounts(const QList<Source> &rows);
     void setIcon(qint64 feedId, const QString &icon);
+    // The category of a row, or 0 for a smart list or no row.
+    Q_INVOKABLE qint64 categoryAt(int row) const {
+        return row >= 0 && row < m_rows.size() && m_rows[row].kind >= Source::Category ? m_rows[row].categoryId : 0;
+    }
 
 signals:
     void countChanged();
