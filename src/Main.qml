@@ -89,7 +89,9 @@ ApplicationWindow {
     }
 
     function moveFocus(step) {
-        win.focusPane = Math.max(3 - win.panes, Math.min(2, win.focusPane + step))
+        // One pane at a time, an empty reader is no place to go.
+        const last = win.shown === 1 && backend.entryIndex < 0 ? 1 : 2
+        win.focusPane = Math.max(3 - win.panes, Math.min(last, win.focusPane + step))
     }
 
     function step(delta) {

@@ -1928,6 +1928,11 @@ private slots:
         swipe(-10);
         QTRY_VERIFY(entries->isVisible() && !sources->isVisible());
         QTRY_VERIFY(backend.entries()->rowCount() > 0 && !backend.loading());
+        // With no article open, the list is as far as a swipe goes.
+        QCOMPARE(backend.entryIndex(), -1);
+        swipe(-10);
+        QTest::qWait(300);
+        QVERIFY(entries->isVisible() && !reader->isVisible());
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
         swipe(10);
