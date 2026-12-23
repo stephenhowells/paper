@@ -102,7 +102,12 @@ ApplicationWindow {
     function moveFocus(step) {
         // One pane at a time, an empty reader is no place to go.
         const last = win.shown === 1 && backend.entryIndex < 0 ? 1 : 2
-        win.focusPane = Math.max(3 - win.panes, Math.min(last, win.focusPane + step))
+        const target = Math.max(0, Math.min(last, win.focusPane + step))
+        // One pane at a time, every pane is in reach, whatever 1, 2 or 3
+        // chose: going back past the first opens the one before it.
+        if (win.shown === 1 && target < 3 - win.panes)
+            win.panes = 3 - target
+        win.focusPane = Math.max(3 - win.panes, target)
     }
 
     function step(delta) {
@@ -290,14 +295,10 @@ ApplicationWindow {
             const closing = (travel < 0) !== win.rightToLeft
             // Too narrow for more panes, the swipe steps from one to the
             // next: on toward the reader, or back to the lists.
-            if (win.shown < win.panes) {
+            if (win.shown === 1)
                 win.moveFocus(closing ? 1 : -1)
-            } else {
+            else
                 win.panes = closing ? Math.max(1, win.panes - 1) : Math.min(3, win.panes + 1)
-                // Narrow, after 1: opening a pane shows it in place of this one.
-                if (win.shown === 1 && !closing)
-                    win.moveFocus(-1)
-            }
             done = true
         }
         function onReleased() {
@@ -407,9 +408,9 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 visible: win.paneShown(2)
                 focused: win.focusPane === 2
-                canGoBack: win.panes >= 2 && !win.paneShown(1)
+                canGoBack: !win.paneShown(1)
                 onPicked: win.focusPane = 2
-                onBack: win.focusPane = 1
+                onBack: win.moveFocus(-1)
                 onDownloadAsked: (url) => confirm.ask(qsTr("Download this file?"),
                                                       qsTr("A file from %1 will open in your browser, which saves it.")
                                                           .arg(url.toString().replace(/^[a-z]+:\/\/([^\/?#]+).*$/i, "$1")),

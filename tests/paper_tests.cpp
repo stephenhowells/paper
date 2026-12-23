@@ -2082,6 +2082,24 @@ private slots:
         QTRY_VERIFY(entries->isVisible() && !reader->isVisible());
         QCOMPARE(window->property("panes").toInt(), 3);
 
+        // Two or one chosen, every pane is still in reach: swipes and H go
+        // back past the first to the sources.
+        QTest::keyClick(window, Qt::Key_2);
+        QTRY_VERIFY(entries->isVisible() && !reader->isVisible());
+        swipe(10);
+        QTRY_VERIFY(sources->isVisible() && !entries->isVisible());
+        swipe(-10);
+        QTRY_VERIFY(entries->isVisible() && !sources->isVisible());
+        QTest::keyClick(window, Qt::Key_1);
+        QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
+        QTest::keyClick(window, Qt::Key_H);
+        QTRY_VERIFY(entries->isVisible() && !reader->isVisible());
+        QTest::keyClick(window, Qt::Key_H);
+        QTRY_VERIFY(sources->isVisible() && !entries->isVisible());
+        swipe(-10);
+        swipe(-10);
+        QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
+
         // Wide enough for two: the list and the reader.
         window->resize(1000, 600);
         QTest::keyClick(window, Qt::Key_L);
