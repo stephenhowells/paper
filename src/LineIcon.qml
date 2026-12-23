@@ -24,7 +24,16 @@ Item {
         "document": "M6 3 L15 3 L19 7 L19 21 L6 21 Z M9.5 11 L15.5 11 M9.5 14.5 L15.5 14.5 M9.5 18 L13 18",
         "link": "M10 14 L14 10 M8.5 11.5 L6.5 13.5 A3.5 3.5 0 0 0 11.5 18.5 L13.5 16.5 M15.5 12.5 L17.5 10.5 A3.5 3.5 0 0 0 12.5 5.5 L10.5 7.5",
         "inbox": "M4 13 L4 19 L20 19 L20 13 L17 5 L7 5 Z M4 13 L9 13 L10 15.5 L14 15.5 L15 13 L20 13",
+        // Readwise Reader's app mark: its square, and inside it the serif R
+        // from the official logo, filled (see `marks`).
+        "readwise": "M7.5 3.5 L16.5 3.5 A4 4 0 0 1 20.5 7.5 L20.5 16.5 A4 4 0 0 1 16.5 20.5 L7.5 20.5 A4 4 0 0 1 3.5 16.5 L3.5 7.5 A4 4 0 0 1 7.5 3.5 Z",
         "sun": "M15.5 12 A3.5 3.5 0 1 1 8.5 12 A3.5 3.5 0 1 1 15.5 12 Z M12 3 L12 5 M12 19 L12 21 M3 12 L5 12 M19 12 L21 12 M5.6 5.6 L7 7 M17 17 L18.4 18.4 M5.6 18.4 L7 17 M17 7 L18.4 5.6"
+    })
+
+    // Filled marks drawn over a glyph, in the 50-unit grid of the logo they
+    // come from, centred in the glyph.
+    readonly property var marks: ({
+        "readwise": "M36.2225 35.7866C37.2767 37.5404 38.1366 38.1234 39.8953 38.3323V40.0861H31.2186L23.091 26.527H21.0603V35.4174C21.0603 37.7979 21.6481 38.1282 24.15 38.3371V40.0909H11.0525V38.3371C13.5544 38.1282 14.1423 37.793 14.1423 35.4174V15.5524C14.1423 13.1331 13.6322 12.8416 11.0525 12.6327V10.8789H24.5338C32.6615 10.8789 36.9075 12.589 36.9075 18.5985C36.9075 23.1457 34.6971 25.3173 30.2422 26.0655L36.2225 35.7866ZM22.2311 13.7161C21.5266 13.7161 21.0603 14.2164 21.0603 14.9695V23.6898H24.4221C27.9005 23.6898 29.9701 22.4364 29.9701 18.5985C29.9701 14.7168 27.9005 13.7161 24.5387 13.7161H22.2311Z"
     })
 
     Canvas {
@@ -55,6 +64,16 @@ Item {
             if (icon.filled)
                 context.fill()
             context.stroke()
+            const mark = icon.marks[icon.name]
+            if (mark) {
+                const unit = dpr * icon.width / 24
+                const k = 0.36 * unit
+                context.setTransform(k, 0, 0, k, (12 - 25.5 * 0.36) * unit, (12 - 25.5 * 0.36) * unit)
+                context.beginPath()
+                context.path = mark
+                context.fillRule = Qt.OddEvenFill
+                context.fill()
+            }
         }
 
         Connections {

@@ -1053,6 +1053,66 @@ private slots:
         QCOMPARE(sources.at(sources.find(Source::Category, reading)).title, QString("Later"));
     }
 
+    void readerTokenIsCheckedKeptAndUsed() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->setReaderServer(QUrl(server.url()));
+        const QString config = dir.filePath("config.json");
+        const auto saved = [&] {
+            QFile file(config);
+            return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+        };
+        QSignalSpy answered(backend.get(), &Backend::readerConnectFinished);
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        QVERIFY(!backend->readerConnected());
+
+        // A token Readwise refuses is reported and never kept.
+        const int wrong = backend->connectReader("not-it");
+        QTRY_COMPARE(answered.size(), 1);
+        QCOMPARE(answered[0][0].toInt(), wrong);
+        QVERIFY(!answered[0][1].toString().isEmpty());
+        QVERIFY(!backend->readerConnected());
+        QVERIFY(!saved().contains("readwise_token"));
+
+        // A good one is kept beside the server's key, readable only by you.
+        backend->connectReader("rw-token");
+        QTRY_COMPARE(answered.size(), 2);
+        QCOMPARE(answered[1][1].toString(), QString());
+        QVERIFY(backend->readerConnected());
+        QCOMPARE(saved().value("readwise_token").toString(), QString("rw-token"));
+        QCOMPARE(saved().value("api_key").toString(), server.apiKey);
+        QCOMPARE(QFileInfo(config).permissions() & 0x0fff, QFile::ReadUser | QFile::WriteUser);
+        // And is there next time Paper starts.
+        QVERIFY(Backend(config).readerConnected());
+
+        // The open article goes by its link and title; again, Reader has it.
+        backend->selectEntry(1);
+        const Entry entry = backend->entries()->at(1);
+        backend->sendToReader();
+        QTRY_COMPARE(server.saved.size(), 1);
+        QCOMPARE(server.saved[0].value("url").toString(), entry.url);
+        QCOMPARE(server.saved[0].value("title").toString(), entry.title);
+        QTRY_VERIFY(!notices.isEmpty() && notices.last()[0].toString() == "Sent to Reader.");
+        backend->sendToReader();
+        QTRY_VERIFY(notices.last()[0].toString() == "Already in Reader.");
+        QCOMPARE(server.saved.size(), 1);
+
+        // A token revoked at Readwise says so, not that it was sent.
+        server.readwiseToken = "revoked";
+        backend->selectEntry(2);
+        backend->sendToReader();
+        QTRY_VERIFY(notices.last()[1].toBool());
+        QVERIFY(notices.last()[0].toString().startsWith("Couldn't send"));
+
+        backend->disconnectReader();
+        QVERIFY(!backend->readerConnected());
+        QVERIFY(!saved().contains("readwise_token"));
+        QCOMPARE(saved().value("api_key").toString(), server.apiKey);
+    }
+
     void fullContentSwitchesWithTheFeedsVersion() {
         FakeMiniflux server;
         server.seed();
@@ -2142,6 +2202,51 @@ private slots:
 
     // Reeder's way: type a site, see its feeds, tick a second one with the
     // keyboard, and subscribe to both in the chosen category.
+    void windowSendsToReaderOnceConnected() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        w.backend->setReaderServer(QUrl(server.url()));
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
+        QQuickWindow *window = w.window;
+
+        // Without an account there is no button, and W does nothing.
+        QTest::keyClick(window, Qt::Key_J);
+        auto *button = item(window->contentItem(), "readerButton");
+        QVERIFY(button);
+        QVERIFY(!button->isVisible());
+        QTest::keyClick(window, Qt::Key_W);
+        QTest::qWait(100);
+        QVERIFY(server.saved.isEmpty());
+
+        // The token goes into a masked field and is checked before the
+        // dialog closes.
+        QMetaObject::invokeMethod(window, "connectReader");
+        auto *dialog = window->findChild<QObject *>("nameDialog");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *field = item(window->contentItem(), "nameField");
+        QCOMPARE(field->property("echoMode").toInt(), 2); // TextInput.Password
+        typeText(window, "rw-token");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(w.backend->readerConnected());
+        QTRY_VERIFY(button->isVisible());
+
+        QTest::keyClick(window, Qt::Key_W);
+        QTRY_COMPARE(server.saved.size(), 1);
+        QCOMPARE(server.saved[0].value("url").toString(), w.backend->entries()->at(0).url);
+
+        // The same dialog names a category afterwards, with a plain field.
+        QMetaObject::invokeMethod(window, "newCategory");
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(field->property("echoMode").toInt(), 0); // TextInput.Normal
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     void windowPicksFeedsToSubscribe() {
         FakeMiniflux server;
         server.seed();

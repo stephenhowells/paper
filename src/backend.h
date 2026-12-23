@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QNetworkAccessManager>
+
 #include <QDateTime>
 #include <QHash>
 #include <QJsonArray>
@@ -26,6 +28,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool connecting READ connecting NOTIFY connectingChanged)
     Q_PROPERTY(QString setupError READ setupError NOTIFY setupErrorChanged)
     Q_PROPERTY(bool offline READ offline NOTIFY offlineChanged)
+    // A Readwise Reader account is connected, to send articles to.
+    Q_PROPERTY(bool readerConnected READ readerConnected NOTIFY readerChanged)
 
     Q_PROPERTY(SourceModel *sources READ sources CONSTANT)
     Q_PROPERTY(int sourceIndex READ sourceIndex NOTIFY listChanged)
@@ -153,6 +157,15 @@ public:
     // Every article of the feed in its full text, fetched by Miniflux from
     // its site, or back to the feed's own; the ones stored already too.
     Q_INVOKABLE void setFullText(qint64 feedId, bool on);
+    // Readwise Reader. A token is checked with Readwise before it is kept,
+    // and answered by readerConnectFinished with the same request number.
+    bool readerConnected() const { return !m_readerToken.isEmpty(); }
+    Q_INVOKABLE int connectReader(const QString &token);
+    Q_INVOKABLE void disconnectReader();
+    // The open article, by its link, saved to Reader, which fetches it.
+    Q_INVOKABLE void sendToReader();
+    // Where Readwise answers; tests point it at a fake.
+    void setReaderServer(const QUrl &server) { m_readerServer = server; }
     // The feed's recent articles fetched from their sites again.
     Q_INVOKABLE void refetchFullText(qint64 feedId);
     // Quits once writes and exports in flight have finished, or after a
@@ -176,6 +189,8 @@ signals:
     void articleHtmlChanged();
     void categoryCreated(int request, qint64 id, const QString &error);
     void categoryRenamed(int request, const QString &error);
+    void readerChanged();
+    void readerConnectFinished(int request, const QString &error);
     void fetchingContentChanged();
     void imageWidthChanged();
     void placeholderChanged();
@@ -205,7 +220,8 @@ private:
     void setRefreshing(bool refreshing);
     // Every reply passes through here: a reachable server clears offline.
     bool check(const Miniflux::Reply &reply, const QString &action);
-    QString saveConfig(const QString &url, const QString &apiKey) const;
+    // Writes these settings over the ones saved, keeping the rest.
+    QString saveConfig(const QJsonObject &changes) const;
 
     void loadSources(std::function<void()> then = {});
     void loadEntries(bool reset);
@@ -308,6 +324,14 @@ private:
     int m_listGeneration = 0;
     int m_sourceGeneration = 0;
     QList<std::function<void()>> m_sourceWaiters;
+    QString m_readerToken;
+    QUrl m_readerServer{QStringLiteral("https://readwise.io")};
+    int m_readerRequest = 0;
+    QNetworkAccessManager m_readerNetwork;
+    // A call to Readwise's API with this token; the answer's status and why
+    // it failed, ready to show, or empty when it didn't.
+    void askReader(const QByteArray &verb, const QString &path, const QByteArray &body, const QString &token,
+                   std::function<void(int status, const QString &error)> done);
 
     // Changes to feeds and categories, refreshes included, one at a time.
     // Miniflux writes a feed's whole row each time, so two at once can undo

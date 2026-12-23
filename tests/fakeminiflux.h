@@ -54,6 +54,9 @@ public:
     int holdWritesMs = 0;
     // The key each request carried, empty when none.
     QList<QByteArray> tokens;
+    // Readwise, on the same port: its token, and what was saved to Reader.
+    QString readwiseToken = "rw-token";
+    QList<QJsonObject> saved;
 
     explicit FakeMiniflux(QObject *parent = nullptr) : QObject(parent) {
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
@@ -123,7 +126,7 @@ private:
             return;
         const QList<QByteArray> lines = buffer.left(headerEnd).split('\n');
         qsizetype length = 0;
-        QByteArray token;
+        QByteArray token, authorization;
         for (const QByteArray &line : lines.mid(1)) {
             const qsizetype colon = line.indexOf(':');
             const QByteArray name = line.left(colon).trimmed().toLower();
@@ -132,6 +135,8 @@ private:
                 length = value.toLongLong();
             else if (name == "x-auth-token")
                 token = value;
+            else if (name == "authorization")
+                authorization = value;
         }
         if (buffer.size() < headerEnd + 4 + length)
             return;
@@ -177,6 +182,26 @@ private:
             response = files.value(url.path());
             type = url.path().startsWith("/site/") ? "text/html" : "image/png";
             status = response.isEmpty() ? 404 : 200;
+        } else if (url.path().startsWith("/api/")) {
+            // Readwise: 204 for a good token, and a saved article is 201
+            // when new and 200 when Reader had it already.
+            if (authorization != "Token " + readwiseToken.toUtf8()) {
+                status = 401;
+                response = R"({"detail":"Invalid token."})";
+            } else if (url.path() == "/api/v2/auth/") {
+                status = 204;
+            } else if (method == "POST" && url.path() == "/api/v3/save/") {
+                const QJsonObject article = QJsonDocument::fromJson(body).object();
+                const bool known = std::any_of(saved.begin(), saved.end(), [&](const QJsonObject &s) {
+                    return s.value("url") == article.value("url");
+                });
+                status = known ? 200 : 201;
+                if (!known)
+                    saved << article;
+                response = QJsonDocument(QJsonObject{{"id", "rw1"}, {"url", article.value("url")}}).toJson();
+            } else {
+                status = 404;
+            }
         } else if (holdPictures && url.path().startsWith("/img/")) {
             return;
         } else if (url.path().startsWith("/img/")) {

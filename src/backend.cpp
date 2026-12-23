@@ -1,4 +1,6 @@
 #include "backend.h"
+#include <QNetworkRequest>
+#include <QNetworkReply>
 
 #include <QBuffer>
 #include <QClipboard>
@@ -109,6 +111,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         const QJsonObject config = QJsonDocument::fromJson(file.readAll()).object();
         m_client.setServer(config.value("server").toString(), config.value("api_key").toString());
         m_configured = m_client.hasServer();
+        m_readerToken = config.value("readwise_token").toString();
     }
     if (m_configured)
         QTimer::singleShot(0, this, &Backend::reload);
@@ -129,7 +132,7 @@ QString Backend::defaultConfigFile() {
 // The key is a password: the directory and the file are the user's alone. An
 // empty file made 0600 first means QSaveFile, which keeps the permissions of
 // the file it replaces, never writes the key anywhere more open.
-QString Backend::saveConfig(const QString &url, const QString &apiKey) const {
+QString Backend::saveConfig(const QJsonObject &changes) const {
     const QFileInfo info(m_configFile);
     if (!QDir().mkpath(info.absolutePath()))
         return tr("Couldn't create %1.").arg(info.absolutePath());
@@ -144,9 +147,17 @@ QString Backend::saveConfig(const QString &url, const QString &apiKey) const {
     if (!QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner))
         return unprotected.arg(m_configFile);
 
+    QJsonObject config;
+    if (QFile saved(m_configFile); saved.open(QIODevice::ReadOnly))
+        config = QJsonDocument::fromJson(saved.readAll()).object();
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        if (it.value().isNull())
+            config.remove(it.key());
+        else
+            config.insert(it.key(), it.value());
+    }
     QSaveFile file(m_configFile);
     file.setDirectWriteFallback(false);
-    QJsonObject config{{"server", url}, {"api_key", apiKey}};
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(config).toJson()) < 0 || !file.commit())
         return tr("Couldn't save %1: %2").arg(m_configFile, file.errorString());
     if (!QFile::setPermissions(m_configFile, QFile::ReadOwner | QFile::WriteOwner))
@@ -190,7 +201,7 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
             setSetupError(tr("That address answers, but not like a Miniflux server."));
             return;
         }
-        if (const QString error = saveConfig(server.toString(), apiKey.trimmed()); !error.isEmpty()) {
+        if (const QString error = saveConfig({{"server", server.toString()}, {"api_key", apiKey.trimmed()}}); !error.isEmpty()) {
             setSetupError(error);
             return;
         }
@@ -1520,6 +1531,79 @@ void Backend::reloadFeedTexts(qint64 feedId, std::function<void()> then) {
             }
         }
         then();
+    });
+}
+
+void Backend::askReader(const QByteArray &verb, const QString &path, const QByteArray &body, const QString &token,
+                        std::function<void(int, const QString &)> done) {
+    QUrl url = m_readerServer;
+    url.setPath(m_readerServer.path() + path);
+    QNetworkRequest request(url);
+    request.setTransferTimeout(Miniflux::TransferTimeout);
+    request.setRawHeader("Authorization", "Token " + token.toUtf8());
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    // The token is Readwise's alone: never carried to another host.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    QNetworkReply *reply = m_readerNetwork.sendCustomRequest(request, verb, body);
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)] {
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString error;
+        if (status == 401 || status == 403)
+            error = tr("Readwise didn't accept the access token.");
+        else if (status == 429)
+            error = tr("Readwise asked for a moment's rest. Try again shortly.");
+        else if (status == 0 || reply->error() != QNetworkReply::NoError)
+            error = status ? tr("Readwise answered %1.").arg(status) : tr("Couldn't reach Readwise.");
+        done(status, error);
+    });
+}
+
+int Backend::connectReader(const QString &token) {
+    const int request = ++m_readerRequest;
+    const QString key = token.trimmed();
+    askReader("GET", "/api/v2/auth/", {}, key, [this, request, key](int status, const QString &error) {
+        if (request != m_readerRequest)
+            return;
+        if (!error.isEmpty() || status != 204) {
+            emit readerConnectFinished(request, error.isEmpty() ? tr("Readwise answered %1.").arg(status) : error);
+            return;
+        }
+        if (const QString saved = saveConfig({{"readwise_token", key}}); !saved.isEmpty()) {
+            emit readerConnectFinished(request, saved);
+            return;
+        }
+        m_readerToken = key;
+        emit readerChanged();
+        emit readerConnectFinished(request, {});
+        emit notice(tr("Readwise Reader is connected."), false);
+    });
+    return request;
+}
+
+void Backend::disconnectReader() {
+    ++m_readerRequest;
+    if (const QString error = saveConfig({{"readwise_token", QJsonValue::Null}}); !error.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    m_readerToken.clear();
+    emit readerChanged();
+}
+
+void Backend::sendToReader() {
+    if (m_readerToken.isEmpty() || m_entryIndex < 0)
+        return;
+    const QString url = originalUrl();
+    if (url.isEmpty())
+        return;
+    const QString title = m_entries.at(m_entryIndex).title;
+    const QByteArray body = json(QJsonObject{{"url", url}, {"title", title}, {"saved_using", "Paper"}});
+    askReader("POST", "/api/v3/save/", body, m_readerToken, [this, title, busy = hold()](int status, const QString &error) {
+        if (!error.isEmpty())
+            emit notice(tr("Couldn't send %1 to Reader: %2").arg(title, error), true);
+        else
+            emit notice(status == 200 ? tr("Already in Reader.") : tr("Sent to Reader."), false);
     });
 }
 

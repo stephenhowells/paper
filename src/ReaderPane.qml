@@ -403,6 +403,13 @@ Item {
             tip: qsTr("Copy the link") + "  C"
             onClicked: backend.copyLink()
         }
+        RailButton {
+            objectName: "readerButton"
+            visible: backend.readerConnected
+            glyph: "readwise"
+            tip: qsTr("Send to Reader") + "  W"
+            onClicked: backend.sendToReader()
+        }
     }
 
     // A web page slides over the whole pane from its trailing edge, and

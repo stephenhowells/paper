@@ -98,14 +98,17 @@ Popup {
                             { keys: "A", action: qsTr("Mark all as read") },
                             { keys: "V", action: qsTr("Show the original here") },
                             { keys: "Shift  V", action: qsTr("Open in your browser") },
-                            { keys: "C", action: qsTr("Copy the link") },
+                            { keys: "C", action: qsTr("Copy the link") }
+                        ].concat(backend.readerConnected ? [
+                            { keys: "W", action: qsTr("Send to Readwise Reader") }
+                        ] : []).concat([
                             { keys: "F", action: qsTr("Full article, or the feed's version") },
                             { keys: "R", action: qsTr("Refresh") },
                             { keys: "N", action: qsTr("Subscribe") },
                             { keys: "Del", action: qsTr("Unsubscribe from the feed") },
                             { keys: "D", action: qsTr("Switch light and dark") },
                             { keys: "O", action: qsTr("Menu") }
-                        ]
+                        ])
                     ]
                     delegate: ColumnLayout {
                         id: helpColumn

@@ -12,6 +12,8 @@ Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on 
 
 The address and key are saved in `~/.config/paper-reader/config.json`, which only you can read (the file is `0600` and its folder `0700`). To use another server, open the menu (`O`) and choose **Change Server…**.
 
+To send articles to Readwise Reader, open the menu and choose **Connect Readwise Reader…**, then paste the token from [readwise.io/access_token](https://readwise.io/access_token). Paper checks it with Readwise and keeps it in the same file. The Reader button in the article's margin and the `W` shortcut appear only once an account is connected.
+
 ## Keyboard
 
 Every action has a key. Single-key shortcuts are off while a text field has the keyboard, so typing a search never triggers one.
@@ -31,6 +33,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `V` | Show the original in the reading pane (`V` or `Esc` again goes back to the article) |
 | `Shift+V` | Open the original, or the page shown, in your browser |
 | `C` | Copy the link |
+| `W` | Send to Readwise Reader (once connected) |
 | `F` | Fetch the full article through Miniflux |
 | `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
 | `/` | Search all articles (`Esc` clears it) |

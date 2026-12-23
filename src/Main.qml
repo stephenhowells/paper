@@ -152,6 +152,19 @@ ApplicationWindow {
         })
     }
 
+    // Readwise Reader, connected by its access token, which Readwise checks
+    // before Paper keeps it.
+    function connectReader() {
+        nameDialog.ask(qsTr("Connect Readwise Reader"), "", qsTr("Connect"), (token) => {
+            nameDialog.busy = true
+            nameDialog.request = backend.connectReader(token)
+        }, {
+            label: qsTr("Access token"),
+            secret: true,
+            note: qsTr("Copy your token from %1.").arg("<a href=\"https://readwise.io/access_token\">readwise.io/access_token</a>")
+        })
+    }
+
     function categoryAnswered(request, error) {
         if (!nameDialog.visible || request !== nameDialog.request)
             return
@@ -259,6 +272,7 @@ ApplicationWindow {
         onActivated: sources.openMenu()
     }
     Shortcut { sequence: "C"; enabled: !win.typing; onActivated: backend.copyLink() }
+    Shortcut { sequence: "W"; enabled: !win.typing && backend.readerConnected; onActivated: backend.sendToReader() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.askMarkAllRead() }
@@ -331,6 +345,7 @@ ApplicationWindow {
         function onNotice(text, error) { toast.show(text, error) }
         function onCategoryCreated(request, id, error) { win.categoryAnswered(request, error) }
         function onCategoryRenamed(request, error) { win.categoryAnswered(request, error) }
+        function onReaderConnectFinished(request, error) { win.categoryAnswered(request, error) }
         // A subscription the dialog no longer waits on still reports failure.
         function onSubscribeFinished(request, error, added) {
             if (error !== "" && (!subscribeDialog.visible || request !== subscribeDialog.request))
@@ -474,13 +489,24 @@ ApplicationWindow {
     // A menu on an opaque surface of its own: Material draws the menu's
     // inside an elevation effect, which the software renderer leaves out.
     component PaperMenu: Menu {
+        id: paperMenu
+        // As wide as its longest row, which Danish needs more often.
+        readonly property real widest: {
+            let width = 0
+            for (let i = 0; i < paperMenu.count; ++i) {
+                const row = paperMenu.itemAt(i)
+                if (row)
+                    width = Math.max(width, row.implicitWidth)
+            }
+            return width
+        }
         Material.roundedScale: theme.corner
         topPadding: Math.round(win.ui * 0.35)
         bottomPadding: Math.round(win.ui * 0.35)
         // A submenu's own row, lit like the rest.
         delegate: PaperMenuItem {}
         background: Rectangle {
-            implicitWidth: Math.round(win.ui * 14)
+            implicitWidth: Math.max(Math.round(win.ui * 14), Math.ceil(paperMenu.widest))
             color: theme.background
             border.color: theme.colors.selection
             radius: theme.corner
@@ -500,6 +526,10 @@ ApplicationWindow {
             onTriggered: theme.toggleAppearance()
         }
         PaperMenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
+        PaperMenuItem {
+            text: backend.readerConnected ? qsTr("Disconnect Readwise Reader") : qsTr("Connect Readwise Reader…")
+            onTriggered: backend.readerConnected ? backend.disconnectReader() : win.connectReader()
+        }
         PaperMenuItem { text: qsTr("Keyboard Shortcuts"); onTriggered: help.open() }
     }
 

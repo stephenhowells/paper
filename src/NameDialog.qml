@@ -3,8 +3,9 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Names a category: a new one, or one already there. Return names it;
-// Escape, or closing it, leaves things as they were.
+// Asks for one line of text: a category's name, new or already there, or
+// a key kept secret. Return submits it; Escape, or closing it, leaves
+// things as they were.
 Dialog {
     id: dialog
 
@@ -16,8 +17,16 @@ Dialog {
     // Shown under the field while the server is asked, and why it said no.
     property bool busy: false
     property string error
+    // The field's label, whether it's masked, and a line under it that may
+    // link somewhere (where to find the key).
+    property string fieldLabel: qsTr("Name")
+    property bool secret: false
+    property string note
 
-    function ask(title, name, confirmText, action) {
+    function ask(title, name, confirmText, action, options) {
+        dialog.fieldLabel = options?.label ?? qsTr("Name")
+        dialog.secret = options?.secret ?? false
+        dialog.note = options?.note ?? ""
         dialog.title = title
         dialog.confirmText = confirmText
         dialog.action = action
@@ -73,10 +82,26 @@ Dialog {
             objectName: "nameField"
             Layout.fillWidth: true
             Layout.preferredWidth: Math.round(dialog.ui * 22)
-            label: qsTr("Name")
+            label: dialog.fieldLabel
+            echoMode: dialog.secret ? TextInput.Password : TextInput.Normal
+            inputMethodHints: dialog.secret ? Qt.ImhSensitiveData | Qt.ImhNoPredictiveText : Qt.ImhNone
             enabled: !dialog.busy
             onAccepted: dialog.submit()
             onTextEdited: dialog.error = ""
+        }
+
+        Label {
+            Layout.fillWidth: true
+            Layout.preferredWidth: field.Layout.preferredWidth
+            visible: dialog.note !== ""
+            textFormat: Text.StyledText
+            text: dialog.note
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignLeft
+            color: theme.quiet(0.62, theme.background, 4.5)
+            linkColor: theme.legible(theme.accent, theme.background)
+            onLinkActivated: (link) => Qt.openUrlExternally(link)
+            HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
         }
 
         Label {
