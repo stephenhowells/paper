@@ -193,18 +193,19 @@ ApplicationWindow {
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed && !backend.listPending
         onActivated: win.askUnsubscribe(backend.listFeedId, backend.listTitle)
     }
-    // Esc steps back one thing at a time: out of a page that has the
-    // keyboard, then to the article, then out of a search.
+    // Esc closes a page, even one that has the keyboard; otherwise it
+    // leaves a search.
     Shortcut {
         sequence: "Escape"
-        enabled: reader.webFocused || (!win.typing && (reader.browsing || backend.searchText !== ""))
-        onActivated: {
-            if (reader.webFocused)
+        enabled: !win.typing && (reader.browsing || backend.searchText !== "")
+        onActivated: reader.browsing ? reader.page = "" : entries.closeSearch()
+    }
+    // A page that goes, however it goes, gives the keyboard back.
+    Connections {
+        target: reader
+        function onBrowsingChanged() {
+            if (!reader.browsing && reader.webFocused)
                 win.contentItem.forceActiveFocus()
-            else if (reader.browsing)
-                reader.page = ""
-            else
-                entries.closeSearch()
         }
     }
     Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.panes = 1 }

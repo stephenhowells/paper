@@ -359,7 +359,11 @@ Item {
 
     // A web page slides over the whole pane from its trailing edge, and
     // back out again; the article stays underneath until it's covered.
+    // Two fingers swiped toward that edge take hold of the page: it follows
+    // them, stays where they rest, and on lifting carries on out, or back
+    // if they were pulling it back or had not taken it halfway.
     Item {
+        id: sheetFrame
         anchors.fill: parent
         clip: true
         visible: sheet.x !== sheet.away
@@ -367,84 +371,40 @@ Item {
         Rectangle {
             id: sheet
             objectName: "webSheet"
-            readonly property real away: pane.rightToLeft ? -width : width
+            readonly property int edge: pane.rightToLeft ? -1 : 1
+            readonly property real away: edge * width
             readonly property bool covering: pane.browsing && sheet.x === 0 && !slide.running
+            // How far the fingers have pulled the page toward its edge.
+            property real pull: 0
+            // Their speed toward the edge, in px/s, over the last few moves.
+            property real speed: 0
+            property double lastMove: 0
             width: parent.width
             height: parent.height
-            x: away
+            x: (pane.browsing ? 0 : away) + edge * pull
             color: theme.background
-
-            states: State {
-                name: "shown"
-                when: pane.browsing
-                PropertyChanges { sheet.x: 0 }
-            }
-            transitions: Transition {
-                id: slide
-                NumberAnimation { property: "x"; duration: 260; easing.type: Easing.OutCubic }
+            Behavior on x {
+                enabled: !swipe.active
+                NumberAnimation { id: slide; duration: 260; easing.type: Easing.OutCubic }
             }
 
-            // Back to the article, and the site's name.
-            RowLayout {
-                id: strip
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: Math.round(pane.ui * 0.8)
-                anchors.rightMargin: Math.round(pane.ui * 0.8)
-                height: Math.round(pane.ui * 3)
-                spacing: Math.round(pane.ui * 0.4)
-
-                RailButton {
-                    objectName: "closePageButton"
-                    glyph: pane.rightToLeft ? "forward" : "back"
-                    tip: qsTr("Back to the article") + "  Esc"
-                    onClicked: pane.page = ""
-                }
-                Label {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignLeft
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    // The site the page is on now, once it has moved on from blank.
-                    text: (pane.webPage && /^https?:/.test(pane.webPage.current.toString())
-                           ? pane.webPage.current.toString() : pane.shownPage).replace(/^https?:\/\/(www\.)?/, "").replace(/[/?#].*$/, "")
-                    font.pixelSize: Math.round(pane.ui * 0.86)
-                    font.weight: Font.DemiBold
-                    color: pane.muted
-                }
-                RailButton {
-                    glyph: "open"
-                    tip: qsTr("Open in your browser") + "  Shift V"
-                    onClicked: pane.openInBrowser()
-                }
-            }
+            // A soft shadow on the page's leading side while it is pulled.
             Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: strip.bottom
-                height: 1
-                color: pane.shade(0.93)
-            }
-            Rectangle {
-                objectName: "pageProgress"
-                anchors.left: parent.left
-                anchors.top: strip.bottom
-                height: 2
-                width: parent.width * (pane.webPage ? pane.webPage.progress : 0) / 100
-                color: theme.accent
-                opacity: pane.webPage && pane.webPage.loading ? 1 : 0
-                Behavior on width { NumberAnimation { duration: 120 } }
-                Behavior on opacity { NumberAnimation { duration: 200 } }
+                width: Math.round(pane.ui * 1.4)
+                height: parent.height
+                x: sheet.edge > 0 ? -width : parent.width
+                visible: sheet.x !== 0
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, sheet.edge > 0 ? 0 : 0.16) }
+                    GradientStop { position: 1; color: Qt.rgba(0, 0, 0, sheet.edge > 0 ? 0.16 : 0) }
+                }
             }
 
             Loader {
                 id: web
                 objectName: "webPage"
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: strip.bottom
-                anchors.topMargin: 1
-                anchors.bottom: parent.bottom
+                anchors.fill: parent
                 active: pane.webStarted
                 source: "qrc:/WebPage.qml"
                 // Blanked once the sheet is away, which also stops its sound.
@@ -455,7 +415,58 @@ Item {
                     when: web.status === Loader.Ready
                 }
             }
+
+            // How far the page has come, along its top edge.
+            Rectangle {
+                objectName: "pageProgress"
+                anchors.left: parent.left
+                anchors.top: parent.top
+                height: 2
+                width: parent.width * (pane.webPage ? pane.webPage.progress : 0) / 100
+                color: theme.accent
+                opacity: pane.webPage && pane.webPage.loading ? 1 : 0
+                Behavior on width { NumberAnimation { duration: 120 } }
+                Behavior on opacity { NumberAnimation { duration: 200 } }
+            }
         }
+    }
+
+    Binding { target: swipe; property: "area"; value: sheetFrame }
+    Binding { target: swipe; property: "enabled"; value: pane.browsing }
+    Binding { target: swipe; property: "direction"; value: sheet.edge }
+    Connections {
+        target: swipe
+        function onMoved(distance) {
+            const now = Date.now()
+            // The touchpad's own scroll factor slows fingers down; this
+            // gives back about what it takes, so the page stays under them.
+            const step = distance * 2.5
+            const pulled = Math.max(0, Math.min(sheet.width, sheet.pull + step))
+            const dt = Math.max(8, now - sheet.lastMove)
+            sheet.speed = 0.6 * (step * 1000 / dt) + 0.4 * sheet.speed
+            sheet.lastMove = now
+            sheet.pull = pulled
+        }
+        function onReleased() {
+            // Fingers still at rest when they lift have no speed.
+            const moving = Date.now() - sheet.lastMove < 100
+            const speed = moving ? sheet.speed : 0
+            const out = speed > 250 || (speed > -250 && sheet.pull > sheet.width / 2)
+            const left = out ? sheet.width - sheet.pull : sheet.pull
+            // Carries on at about the fingers' pace, never slower than a slide.
+            slide.duration = Math.max(120, Math.min(260, left / Math.max(Math.abs(speed), 1) * 1000 * 1.6))
+            if (out)
+                pane.page = ""
+            sheet.pull = 0
+            sheet.speed = 0
+            usualSlide.interval = slide.duration + 40
+            usualSlide.restart()
+        }
+    }
+    // A slide from a key or a button takes its usual time.
+    Timer {
+        id: usualSlide
+        onTriggered: slide.duration = 260
     }
 
     HoverHandler { id: paneHover }

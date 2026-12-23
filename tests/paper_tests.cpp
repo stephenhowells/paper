@@ -21,6 +21,7 @@
 #include "articlehtml.h"
 #include "backend.h"
 #include "fakeminiflux.h"
+#include "swipegesture.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -199,6 +200,7 @@ struct Window {
     Translator translator;
     Theme theme;
     std::unique_ptr<Backend> backend;
+    SwipeGesture swipe;
     QQmlApplicationEngine engine;
     QStringList warnings;
     QQuickWindow *window = nullptr;
@@ -217,6 +219,7 @@ struct Window {
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", backend.get());
+        engine.rootContext()->setContextProperty("swipe", &swipe);
         engine.addImageProvider("article", backend->takeImageProvider());
         engine.load(QUrl("qrc:/Main.qml"));
         if (engine.rootObjects().isEmpty())
@@ -1476,7 +1479,7 @@ private slots:
         QTRY_VERIFY(!column->isVisible());
 
         // A page with the keyboard still lets the pane keys through, and
-        // Esc gives the keyboard back before it closes the page.
+        // Esc closes it and gives the keyboard back.
         QMetaObject::invokeMethod(view, "forceActiveFocus");
         QTRY_VERIFY(reader->property("webFocused").toBool());
         QTest::keyClick(window, Qt::Key_1);
@@ -1484,11 +1487,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_3);
         QCOMPARE(window->property("panes").toInt(), 3);
         QTest::keyClick(window, Qt::Key_Escape);
-        QVERIFY(!reader->property("webFocused").toBool());
-        QVERIFY(reader->property("browsing").toBool());
-
-        QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!reader->property("browsing").toBool());
+        QVERIFY(!reader->property("webFocused").toBool());
         QTRY_VERIFY(column->isVisible());
 
         QTest::keyClick(window, Qt::Key_V);
@@ -1500,6 +1500,85 @@ private slots:
         QTest::keyClick(window, Qt::Key_J);
         QCOMPARE(backend.entryIndex(), 1);
         QVERIFY(!reader->property("browsing").toBool());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    // Two fingers swiped toward the page's edge hold it: it follows them,
+    // goes on out when they lift moving, and comes back when they lift
+    // short of halfway. Any other scroll is the page's.
+    void windowSwipesAPageAway() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend &backend = *w.backend;
+        QTRY_VERIFY(backend.entries()->rowCount() == 9 && !backend.loading());
+        QQuickWindow *window = w.window;
+        auto *reader = item(window->contentItem(), "reader");
+        auto *sheet = item(window->contentItem(), "webSheet");
+        const QPointF over = sheet->parentItem()->mapToScene(QPointF(sheet->width() / 2, sheet->height() / 2));
+
+        // Fingers moving right by `dx` each step, with natural scrolling
+        // (`inverted`) or without; pauses, then lifts.
+        int clock = 0;
+        auto wheel = [&](Qt::ScrollPhase phase, QPoint pixels, bool inverted = false) {
+            QWheelEvent event(over, window->mapToGlobal(over), pixels, pixels * 8 / 3, Qt::NoButton, Qt::NoModifier,
+                              phase, inverted, Qt::MouseEventSynthesizedBySystem);
+            event.setTimestamp(clock += 16);
+            QCoreApplication::sendEvent(window, &event);
+        };
+        auto swipe = [&](int dx, int steps, bool inverted, int restMs) {
+            wheel(Qt::ScrollBegin, {});
+            for (int i = 0; i < steps; ++i) {
+                wheel(Qt::ScrollUpdate, {inverted ? dx : -dx, 0}, inverted);
+                QTest::qWait(16);
+            }
+            if (restMs)
+                QTest::qWait(restMs);
+        };
+        auto open = [&] {
+            QTest::keyClick(window, Qt::Key_V);
+            QTRY_VERIFY(qFuzzyIsNull(sheet->x()));
+        };
+
+        QTest::keyClick(window, Qt::Key_J);
+        open();
+
+        // Held a little way out, the page stays there; lifted, it comes back.
+        swipe(8, 6, false, 300);
+        const qreal held = sheet->x();
+        QVERIFY2(held > 40 && held < sheet->width() / 2, qPrintable(QString::number(held)));
+        QTest::qWait(100);
+        QCOMPARE(sheet->x(), held);
+        wheel(Qt::ScrollEnd, {});
+        QVERIFY(reader->property("browsing").toBool());
+        QTRY_VERIFY(qFuzzyIsNull(sheet->x()));
+
+        // Flicked, with natural scrolling, it goes on out.
+        swipe(12, 5, true, 0);
+        wheel(Qt::ScrollEnd, {}, true);
+        QVERIFY(!reader->property("browsing").toBool());
+        QTRY_VERIFY(!sheet->isVisible());
+
+        // Taken past halfway and held, it goes when the fingers lift.
+        open();
+        swipe(20, 12, false, 300);
+        QVERIFY(sheet->x() > sheet->width() / 2);
+        wheel(Qt::ScrollEnd, {});
+        QVERIFY(!reader->property("browsing").toBool());
+
+        // A swipe the other way, or up and down, leaves the page alone.
+        open();
+        swipe(-12, 6, false, 0);
+        wheel(Qt::ScrollEnd, {});
+        wheel(Qt::ScrollBegin, {});
+        for (int i = 0; i < 6; ++i)
+            wheel(Qt::ScrollUpdate, {2, -12});
+        wheel(Qt::ScrollEnd, {});
+        QVERIFY(reader->property("browsing").toBool());
+        QVERIFY(qFuzzyIsNull(sheet->x()));
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

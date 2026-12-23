@@ -16,6 +16,7 @@
 #include "backend.h"
 #include "cachednetwork.h"
 #include "portalfilepicker.h"
+#include "swipegesture.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -57,6 +58,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    SwipeGesture swipe;
+    engine.rootContext()->setContextProperty("swipe", &swipe);
     engine.addImageProvider("article", backend.takeImageProvider());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
