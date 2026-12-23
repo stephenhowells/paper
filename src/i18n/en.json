@@ -17,6 +17,7 @@
     "one": "%Ln unread",
     "other": "%Ln unread"
   },
+  "A file from %1 will open in your browser, which saves it.": "A file from %1 will open in your browser, which saves it.",
   "All caught up.": "All caught up.",
   "All files": "All files",
   "All read": "All read",
@@ -64,6 +65,8 @@
   "Create a key in Miniflux under Settings, API Keys.": "Create a key in Miniflux under Settings, API Keys.",
   "Delete (empty it first)": "Delete (empty it first)",
   "Delete Category": "Delete Category",
+  "Download": "Download",
+  "Download this file?": "Download this file?",
   "Esc clears the search": "Esc clears the search",
   "Everything in %1 will be marked as read.": "Everything in %1 will be marked as read.",
   "Export": "Export",

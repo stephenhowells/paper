@@ -9,6 +9,11 @@ Item {
     id: page
 
     property url url
+    // A link meant for a new window, to show here in place of this page;
+    // the reader decides, so the page's address has one owner.
+    signal opened(url url)
+    // A download, for the desktop's browser once the user says so.
+    signal downloadAsked(url url)
     // The keyboard is in the page, so the keys that move around in it are its own.
     readonly property bool focused: view.activeFocus
     readonly property url current: view.url
@@ -64,16 +69,22 @@ Item {
             if (scheme === "mailto")
                 Qt.openUrlExternally(request.url)
         }
-        // A link meant for a new window opens here instead.
-        onNewWindowRequested: (request) => view.url = request.requestedUrl
+        // A link clicked to open in a new window opens here instead; a
+        // window a page opens by itself, a pop-up, opens nowhere.
+        onNewWindowRequested: (request) => {
+            const scheme = request.requestedUrl.toString().split(":")[0].toLowerCase()
+            if (request.userInitiated && (scheme === "http" || scheme === "https"))
+                page.opened(request.requestedUrl)
+        }
     }
 
-    // A download goes to the desktop's browser, which knows where to keep it.
+    // A download goes to the desktop's browser, which knows where to keep
+    // it, once the user has said so.
     Connections {
         target: view.profile
         function onDownloadRequested(download) {
             download.cancel()
-            Qt.openUrlExternally(download.url)
+            page.downloadAsked(download.url)
         }
     }
 }

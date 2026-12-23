@@ -33,6 +33,7 @@
     "many": "%Ln مقالًا غير مقروء",
     "other": "%Ln مقال غير مقروء"
   },
+  "A file from %1 will open in your browser, which saves it.": "سيُفتح ملف من %1 في متصفحك، وهو الذي يحفظه.",
   "All caught up.": "قرأت كل شيء.",
   "All files": "كل الملفات",
   "All read": "كله مقروء",
@@ -80,6 +81,8 @@
   "Create a key in Miniflux under Settings, API Keys.": "أنشئ مفتاحًا في Miniflux من الإعدادات، مفاتيح API.",
   "Delete (empty it first)": "حذف (أفرغها أولًا)",
   "Delete Category": "حذف الفئة",
+  "Download": "تنزيل",
+  "Download this file?": "تنزيل هذا الملف؟",
   "Esc clears the search": "Esc يمسح البحث",
   "Everything in %1 will be marked as read.": "سيُعلَّم كل ما في %1 كمقروء.",
   "Export": "تصدير",

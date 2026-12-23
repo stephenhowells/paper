@@ -1676,6 +1676,19 @@ private slots:
         QCOMPARE(backend.entryIndex(), 1);
         QVERIFY(!reader->property("browsing").toBool());
 
+        // A link opened in a new window shows here; Esc blanks it, and V on
+        // the next article shows that article's original, not the link.
+        QTest::keyClick(window, Qt::Key_V);
+        QObject *page = item(window->contentItem(), "webPage")->property("item").value<QObject *>();
+        const QUrl link(server.url() + "/page/999");
+        QMetaObject::invokeMethod(page, "opened", Q_ARG(QUrl, link));
+        QTRY_COMPARE(view->property("url").toUrl(), link);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(view->property("url").toUrl(), QUrl("about:blank"));
+        QTest::keyClick(window, Qt::Key_J);
+        QTest::keyClick(window, Qt::Key_V);
+        QTRY_COMPARE(view->property("url").toUrl(), QUrl(backend.article().value("url").toString()));
+
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
@@ -1992,6 +2005,19 @@ private slots:
         swipe(-10);
         QTest::qWait(300);
         QVERIFY(entries->isVisible() && !reader->isVisible());
+        QTest::keyClick(window, Qt::Key_V);
+        QTest::qWait(100);
+        QVERIFY(entries->isVisible() && !reader->isVisible());
+        // Space opens the next unread and shows it.
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
+        QVERIFY(backend.entryIndex() >= 0);
+        // Another list chosen from the reader leaves nothing to read: its
+        // articles show.
+        QTest::keyClick(window, Qt::Key_G);
+        QTest::keyClick(window, Qt::Key_U);
+        QTRY_VERIFY(entries->isVisible() && !reader->isVisible());
+        QTRY_VERIFY(backend.entries()->rowCount() > 0 && !backend.loading());
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
         swipe(10);

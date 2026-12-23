@@ -88,6 +88,17 @@ ApplicationWindow {
         win.focusPane = 2
     }
 
+    // One pane at a time, a list chosen afresh (G then U, a source
+    // clicked) leaves no article: back to its list, unless the reader
+    // alone was asked for.
+    Connections {
+        target: backend
+        function onArticleChanged() {
+            if (win.shown === 1 && win.panes > 1 && win.focusPane === 2 && backend.entryIndex < 0)
+                win.focusPane = 1
+        }
+    }
+
     function moveFocus(step) {
         // One pane at a time, an empty reader is no place to go.
         const last = win.shown === 1 && backend.entryIndex < 0 ? 1 : 2
@@ -178,11 +189,19 @@ ApplicationWindow {
         sequence: "Space"
         enabled: win.paging
         onActivated: {
-            // A narrow window shows the reader for what Space reads.
-            if (!win.paneShown(2))
-                win.focusPane = 2
-            if (!reader.pageDown() && !backend.nextUnread())
+            if (win.paneShown(2)) {
+                if (!reader.pageDown() && !backend.nextUnread())
+                    toast.show(qsTr("No more unread articles here."), false)
+                return
+            }
+            // A narrow window shows the reader for what Space reads, once
+            // there is something in it.
+            if (!reader.hasArticle && !backend.nextUnread()) {
                 toast.show(qsTr("No more unread articles here."), false)
+                return
+            }
+            if (backend.entryIndex >= 0)
+                win.focusPane = 2
         }
     }
     Shortcut { sequence: "Shift+Space"; enabled: win.paging; onActivated: reader.pageUp() }
@@ -192,7 +211,9 @@ ApplicationWindow {
         sequence: "V"
         enabled: !win.typing
         onActivated: {
-            // A narrow window shows the reader for the page.
+            // A narrow window shows the reader for the page, when there is one.
+            if (!reader.browsing && !reader.hasArticle)
+                return
             if (!win.paneShown(2))
                 win.focusPane = 2
             reader.toggleOriginal()
@@ -360,6 +381,10 @@ ApplicationWindow {
                 canGoBack: win.panes >= 2 && !win.paneShown(1)
                 onPicked: win.focusPane = 2
                 onBack: win.focusPane = 1
+                onDownloadAsked: (url) => confirm.ask(qsTr("Download this file?"),
+                                                      qsTr("A file from %1 will open in your browser, which saves it.")
+                                                          .arg(url.toString().replace(/^[a-z]+:\/\/([^\/?#]+).*$/i, "$1")),
+                                                      qsTr("Download"), () => Qt.openUrlExternally(url))
             }
         }
 

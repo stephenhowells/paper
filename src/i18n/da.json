@@ -17,6 +17,7 @@
     "one": "%Ln ulæst",
     "other": "%Ln ulæste"
   },
+  "A file from %1 will open in your browser, which saves it.": "En fil fra %1 åbnes i din browser, som gemmer den.",
   "All caught up.": "Du er helt ajour.",
   "All files": "Alle filer",
   "All read": "Alt er læst",
@@ -64,6 +65,8 @@
   "Create a key in Miniflux under Settings, API Keys.": "Opret en nøgle i Miniflux under Indstillinger, API-nøgler.",
   "Delete (empty it first)": "Slet (tøm den først)",
   "Delete Category": "Slet kategori",
+  "Download": "Hent",
+  "Download this file?": "Hent denne fil?",
   "Esc clears the search": "Esc rydder søgningen",
   "Everything in %1 will be marked as read.": "Alt i %1 bliver markeret som læst.",
   "Export": "Eksportér",

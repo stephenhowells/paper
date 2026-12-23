@@ -11,6 +11,8 @@ Item {
     signal picked()
     // Asked for from the rail when the list is out of view.
     signal back()
+    // A page asked to download a file.
+    signal downloadAsked(url url)
     property bool canGoBack: false
     // A web page shown in place of the article: its original, or a link
     // from it. Empty while the article shows.
@@ -144,11 +146,16 @@ Item {
         // A new article starts at its top, and fades in.
         function onArticleChanged() {
             const id = backend.article.id
-            if (id === undefined || id === articleWatch.shownId)
+            if (id === articleWatch.shownId)
                 return
+            // No article (none chosen, another list, another server): the
+            // page goes too, and the next article starts afresh.
             articleWatch.shownId = id
             pane.page = ""
             scroll.stop()
+            wheel.stop()
+            if (id === undefined)
+                return
             flick.contentY = 0
             fadeIn.restart()
         }
@@ -307,7 +314,7 @@ Item {
         }
     }
 
-    WheelScroll { flickable: flick; notch: Math.round(pane.body * 1.18 * 3) }
+    WheelScroll { id: wheel; flickable: flick; notch: Math.round(pane.body * 1.18 * 3) }
 
     // Every action on the article, out of sight until the pointer comes
     // into the margin it sits in.
@@ -423,6 +430,12 @@ Item {
                 anchors.fill: parent
                 active: pane.webStarted
                 source: "qrc:/WebPage.qml"
+                Connections {
+                    target: web.item
+                    ignoreUnknownSignals: true
+                    function onOpened(url) { pane.page = url.toString() }
+                    function onDownloadAsked(url) { pane.downloadAsked(url) }
+                }
                 // Blanked once the sheet is away, which also stops its sound.
                 Binding {
                     target: web.item

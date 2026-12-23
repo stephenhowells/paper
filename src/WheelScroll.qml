@@ -64,6 +64,15 @@ MouseArea {
         return Math.max(-20000, Math.min(20000, v))
     }
 
+    // Lets go: whatever the page was doing stops where it is.
+    function stop() {
+        glide.stop()
+        frames.stop()
+        area.pending = 0
+        area.coast = 0
+        area.recent = []
+    }
+
     function scrollTo(y) {
         const f = area.flickable
         const top = f.originY - f.topMargin
