@@ -37,7 +37,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `F` | Fetch the full article through Miniflux |
 | `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
 | `/` | Search all articles (`Esc` clears it) |
-| `Esc` | Close the page and go back to the article, even when the page has the keyboard |
+| `Esc` | Close the page and go back to the article, even when the page has the keyboard. With one pane showing, go back a pane: the article to its list, the list to the sources |
 | `N` | Subscribe to a feed or a website |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |

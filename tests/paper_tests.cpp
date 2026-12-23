@@ -2169,6 +2169,45 @@ private slots:
         swipe(-10);
         QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
 
+        // Esc goes back a pane at a time, and from the sources nowhere.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(entries->isVisible() && !reader->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(sources->isVisible() && !entries->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::qWait(300);
+        QVERIFY(sources->isVisible() && !entries->isVisible());
+        QCOMPARE(window->property("focusPane").toInt(), 0);
+
+        // A source chosen slides its list in once the articles are there,
+        // never over the last list's rows; a slow one, with its rows hidden.
+        auto *rows = item(window->contentItem(), "entryList");
+        server.delayMs = 150;
+        w.backend->selectSource(1);
+        QMetaObject::invokeMethod(window, "showChosenList");
+        QTest::qWait(60);
+        QCOMPARE(window->property("focusPane").toInt(), 0);
+        QTRY_COMPARE(window->property("focusPane").toInt(), 1);
+        QVERIFY(!w.backend->listPending());
+        QCOMPARE(w.backend->listTitle(), QString("Starred"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(window->property("focusPane").toInt(), 0);
+        server.delayMs = 1200;
+        w.backend->selectSource(0);
+        QMetaObject::invokeMethod(window, "showChosenList");
+        QTRY_COMPARE(window->property("focusPane").toInt(), 1);
+        QVERIFY(w.backend->listPending());
+        QTRY_COMPARE(rows->opacity(), 0.0);
+        QTRY_VERIFY(!w.backend->listPending());
+        QTRY_COMPARE(rows->opacity(), 1.0);
+        server.delayMs = 0;
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(window->property("focusPane").toInt(), 0);
+        w.backend->selectEntry(0);
+        swipe(-10);
+        swipe(-10);
+        QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
+
         // Wide enough for two: the list and the reader.
         window->resize(1000, 600);
         QTest::keyClick(window, Qt::Key_L);

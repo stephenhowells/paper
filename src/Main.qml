@@ -70,6 +70,8 @@ ApplicationWindow {
     // Relative times ("5 min") move on when the window comes forward.
     onActiveChanged: if (win.active) entries.now = new Date()
     onPanesChanged: win.focusPane = Math.max(win.focusPane, 3 - win.panes)
+    // Gone to another pane meanwhile: the list no longer takes you there.
+    onFocusPaneChanged: win.listAwaited = false
 
     function paneShown(pane) {
         return pane >= win.firstPane && pane < win.firstPane + win.shown
@@ -97,6 +99,30 @@ ApplicationWindow {
             if (win.shown === 1 && win.panes > 1 && win.focusPane === 2 && backend.entryIndex < 0)
                 win.focusPane = 1
         }
+    }
+
+    // One pane at a time, a source clicked slides its list in once its
+    // articles are there, so the last list's never shows under the new
+    // name. A slow server gets a moment, then an empty pane that fills.
+    property bool listAwaited: false
+    function showChosenList() {
+        win.listAwaited = backend.listPending
+        if (win.listAwaited)
+            listWait.restart()
+        else
+            win.focusPane = 1
+    }
+    function listArrived() {
+        if (!win.listAwaited)
+            return
+        win.listAwaited = false
+        listWait.stop()
+        win.focusPane = 1
+    }
+    Timer { id: listWait; interval: 300; onTriggered: win.listArrived() }
+    Connections {
+        target: backend
+        function onListChanged() { if (!backend.listPending) win.listArrived() }
     }
 
     function moveFocus(step) {
@@ -285,12 +311,22 @@ ApplicationWindow {
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed && !backend.listPending
         onActivated: win.askUnsubscribe(backend.listFeedId, backend.listTitle)
     }
-    // Esc closes a page, even one that has the keyboard; otherwise it
-    // leaves a search.
+    // Esc closes a page, even one that has the keyboard. One pane at a
+    // time, it then goes back a pane: the article to its list, keeping a
+    // search, and the list, once out of a search, to the sources.
     Shortcut {
         sequence: "Escape"
-        enabled: !win.typing && (reader.browsing || backend.searchText !== "")
-        onActivated: reader.browsing ? reader.page = "" : entries.closeSearch()
+        enabled: !win.typing && (reader.browsing || backend.searchText !== "" || (win.shown === 1 && win.focusPane > 0))
+        onActivated: {
+            if (reader.browsing)
+                reader.page = ""
+            else if (win.shown === 1 && win.focusPane === 2)
+                win.moveFocus(-1)
+            else if (backend.searchText !== "")
+                entries.closeSearch()
+            else
+                win.moveFocus(-1)
+        }
     }
     // A page that goes, however it goes, gives the keyboard back.
     Connections {
@@ -396,7 +432,7 @@ ApplicationWindow {
                 focused: win.focusPane === 0
                 onPicked: win.focusPane = 0
                 // One pane at a time, a source clicked shows its articles.
-                onChosen: if (win.shown === 1) win.focusPane = 1
+                onChosen: if (win.shown === 1) win.showChosenList()
                 onFeedMenuRequested: (feedId, title, categoryId, fullText, at) => feedMenu.show(feedId, title, categoryId, fullText, at)
                 onCategoryMenuRequested: (categoryId, title, empty, at) => categoryMenu.show(categoryId, title, empty, at)
                 onNewCategoryRequested: win.newCategory()
@@ -412,6 +448,7 @@ ApplicationWindow {
                 Layout.fillWidth: win.paneShown(1) && !win.paneShown(2)
                 visible: Layout.preferredWidth > 0
                 focused: win.focusPane === 1
+                hideStale: win.shown === 1
                 onPicked: win.focusPane = 1
                 onOpened: if (!win.paneShown(2)) win.focusPane = 2
                 onSearchFinished: {

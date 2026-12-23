@@ -88,7 +88,7 @@ Popup {
                             { keys: "Enter", action: qsTr("Read the selected article") },
                             { keys: "1  2  3", action: qsTr("Show one, two or three panes") },
                             { keys: "/", action: qsTr("Search") },
-                            { keys: "Esc", action: qsTr("Back to the article, or clear the search") },
+                            { keys: "Esc", action: qsTr("Close the page, clear the search, or go back") },
                             { keys: "?", action: qsTr("Show or hide the shortcuts") },
                             { keys: "Q", action: qsTr("Quit") }
                         ],
