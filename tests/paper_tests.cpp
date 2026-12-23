@@ -277,6 +277,15 @@ private slots:
         QVERIFY(html.contains("1 &lt; 2 and kept"));
         QCOMPARE(article.images, (QList<QUrl>{QUrl("https://site.example/posts/pic.jpg"),
                                               QUrl("https://cdn.example/lazy.png")}));
+
+        // Written self-closing, as XHTML has them, they hold nothing: the
+        // article goes on after them.
+        const QString xhtml = ArticleHtml::sanitize(
+            "<p>Before</p><iframe src=\"https://www.youtube.com/embed/abcDEF12345\"/><svg width=\"2\"/>"
+            "<script src=\"x.js\"/><p>After</p>", QUrl("https://site.example/")).html;
+        QVERIFY2(xhtml.contains("<p>After</p>"), qPrintable(xhtml));
+        QVERIFY(xhtml.contains("https://www.youtube.com/watch?v=abcDEF12345"));
+        QVERIFY(!xhtml.contains("x.js"));
     }
 
     // Each image is drawn as the backend says, never wider than the column;

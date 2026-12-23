@@ -133,7 +133,9 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
         Reply result;
         result.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         result.body = reply->readAll();
-        result.json = QJsonDocument::fromJson(result.body);
+        // Only the API answers in JSON; a picture or a page isn't parsed.
+        if (authenticated)
+            result.json = QJsonDocument::fromJson(result.body);
         if (result.status == 0 || (reply->error() != QNetworkReply::NoError && result.status < 400)) {
             result.unreachable = true;
             result.error = reply->error() == QNetworkReply::OperationCanceledError

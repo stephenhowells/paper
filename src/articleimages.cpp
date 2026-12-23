@@ -84,8 +84,17 @@ void ArticleImages::insert(const QString &key, const QImage &image) {
     if (!m_images.contains(key))
         m_order.append(key);
     m_images.insert(key, image);
-    while (m_order.size() > Kept)
-        m_images.remove(m_order.takeFirst());
+    for (qsizetype i = 0; m_order.size() > Kept && i < m_order.size();) {
+        if (m_pinned.contains(m_order.at(i)))
+            ++i;
+        else
+            m_images.remove(m_order.takeAt(i));
+    }
+}
+
+void ArticleImages::pin(const QSet<QString> &keys) {
+    QMutexLocker locker(&m_mutex);
+    m_pinned = keys;
 }
 
 void ArticleImages::insertIcon(const QString &key, const QByteArray &data) {

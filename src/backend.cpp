@@ -77,6 +77,8 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
                                : QFileInfo(configFile).absolutePath() + "/cache/images");
     // The list's header shows its source's count.
     connect(&m_sources, &SourceModel::dataChanged, this, &Backend::listChanged);
+    // Whether the article open is being fetched in full changes with it.
+    connect(this, &Backend::articleChanged, this, &Backend::fetchingContentChanged);
     connect(&m_sources, &SourceModel::modelReset, this, &Backend::listChanged);
     if (m_picker) {
         connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { emit notice(message, true); });
@@ -225,6 +227,7 @@ void Backend::resetSession() {
     m_refreshFailures.clear();
     m_refreshRunning = 0;
     m_structure.clear();
+    m_sourceWaiters.clear();
     m_structureBusy = false;
     m_refreshDone = {};
     m_feedRevision.clear();
@@ -257,8 +260,8 @@ void Backend::resetSession() {
     m_siteUrls.clear();
     m_feedUrls.clear();
     m_categories.clear();
-    if (m_fetchingContent) {
-        m_fetchingContent = false;
+    if (!m_fetching.isEmpty()) {
+        m_fetching.clear();
         emit fetchingContentChanged();
     }
     setLoading(false);
@@ -360,20 +363,28 @@ void Backend::loadSources(std::function<void()> then) {
     const auto isArray = [](const QJsonDocument &json) { return json.isArray(); };
     const auto hasTotal = [](const QJsonDocument &json) { return json.object().value("total").isDouble(); };
     join->pending = 5;
+    // A caller waiting on the load hears once the latest load is in, or
+    // has failed: one superseded hands its waiters on to the newer one.
+    if (then)
+        m_sourceWaiters.append(std::move(then));
+    const auto flush = [this] {
+        for (const auto &waiter : std::exchange(m_sourceWaiters, {}))
+            waiter();
+    };
     join->done = [=, this] {
-        // A caller waiting on the load hears about it either way.
-        if (generation != m_sourceGeneration || *failed) {
-            if (then)
-                then();
+        if (generation != m_sourceGeneration)
+            return;
+        if (*failed) {
+            flush();
             return;
         }
         // Counts read across a write may be from before it: read them again
         // once writes have settled, rather than undo what the user did.
         if (epoch != m_writeEpoch || m_sending > 0 || m_bulk) {
             const int session = m_sessionNumber;
-            whenWritesSettle([this, then, session] {
-                if (session == m_sessionNumber)
-                    loadSources(then);
+            whenWritesSettle([this, session, generation] {
+                if (session == m_sessionNumber && generation == m_sourceGeneration)
+                    loadSources();
             });
             return;
         }
@@ -440,8 +451,7 @@ void Backend::loadSources(std::function<void()> then) {
             m_sourceIndex = index;
             emit listChanged();
         }
-        if (then)
-            then();
+        flush();
     };
 
     m_client.get("/categories", {}, m_session, collect([categories](const Miniflux::Reply &reply) {
@@ -1105,7 +1115,7 @@ QString Backend::originalUrl() {
     if (entry.isEmpty())
         return {};
     // Only a web page: a feed can name any URL, and the desktop opens any.
-    const QUrl url(entry.value("url").toString(), QUrl::StrictMode);
+    const QUrl url(entry.value("url").toString(), QUrl::TolerantMode);
     if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http")) {
         emit notice(tr("This article has no web page to open."), true);
         return {};
@@ -1115,7 +1125,7 @@ QString Backend::originalUrl() {
 
 void Backend::openOriginal() {
     if (const QString url = originalUrl(); !url.isEmpty())
-        QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
+        QDesktopServices::openUrl(QUrl(url, QUrl::TolerantMode));
 }
 
 void Backend::copyLink() {
@@ -1127,19 +1137,19 @@ void Backend::copyLink() {
 }
 
 void Backend::fetchFullContent() {
-    if (m_entryIndex < 0 || m_fetchingContent)
+    if (m_entryIndex < 0 || fetchingContent())
         return;
     const qint64 id = m_entries.at(m_entryIndex).id;
     if (m_fullShown.contains(id) || m_fullContent.contains(id)) {
         showContent(id, !m_fullShown.contains(id));
         return;
     }
-    m_fetchingContent = true;
+    m_fetching.insert(id);
     emit fetchingContentChanged();
     const qint64 feedId = m_entries.at(m_entryIndex).feedId;
     const int revision = m_feedRevision.value(feedId);
     m_client.get(QStringLiteral("/entries/%1/fetch-content").arg(id), {}, m_session, [this, id, feedId, revision](const Miniflux::Reply &reply) {
-        m_fetchingContent = false;
+        m_fetching.remove(id);
         emit fetchingContentChanged();
         if (!check(reply, tr("Couldn't fetch the full article")))
             return;
@@ -1604,33 +1614,44 @@ void Backend::setImageWidth(int width) {
 void Backend::showArticle() {
     const Entry &entry = m_entries.at(m_entryIndex);
     m_sanitized = ArticleHtml::sanitize(entry.content, QUrl(entry.url));
-    for (const QUrl &url : std::as_const(m_sanitized.images)) {
-        if (m_imageSizes.contains(url) && m_images && m_images->contains(imageKey(url)))
-            continue;
-        m_imageSizes.remove(url);
-        if (m_imageRequests.contains(url))
-            continue;
-        m_imageRequests.insert(url);
-        m_imageFailed.remove(url);
-        m_client.fetch(url, m_session, [this, url](const Miniflux::Reply &reply) {
-            if (!reply.ok()) {
-                imageDecoded(url, {});
-                return;
-            }
-            // Decoded on another thread, so a large photo never stalls the
-            // window, and handed over ready to draw.
-            QPointer<Backend> self(this);
-            QThreadPool::globalInstance()->start([self, url, data = reply.body, session = m_sessionNumber] {
-                const QImage image = ArticleImages::decode(data, DecodedWidth);
-                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, url, image, session] {
-                    // Another account's picture, decoded too late.
-                    if (self && self->m_sessionNumber == session)
-                        self->imageDecoded(url, image);
-                }, Qt::QueuedConnection);
-            });
-        });
+    if (m_images) {
+        QSet<QString> keys;
+        for (const QUrl &url : std::as_const(m_sanitized.images))
+            keys.insert(imageKey(url));
+        m_images->pin(keys);
     }
+    for (const QUrl &url : std::as_const(m_sanitized.images))
+        fetchImage(url);
     renderArticle();
+}
+
+// Fetches a picture of the article open, unless it is ready to draw or on
+// its way; from the disk cache, mostly.
+void Backend::fetchImage(const QUrl &url) {
+    if (m_imageSizes.contains(url) && m_images && m_images->contains(imageKey(url)))
+        return;
+    m_imageSizes.remove(url);
+    if (m_imageRequests.contains(url))
+        return;
+    m_imageRequests.insert(url);
+    m_imageFailed.remove(url);
+    m_client.fetch(url, m_session, [this, url](const Miniflux::Reply &reply) {
+        if (!reply.ok()) {
+            imageDecoded(url, {});
+            return;
+        }
+        // Decoded on another thread, so a large photo never stalls the
+        // window, and handed over ready to draw.
+        QPointer<Backend> self(this);
+        QThreadPool::globalInstance()->start([self, url, data = reply.body, session = m_sessionNumber] {
+            const QImage image = ArticleImages::decode(data, DecodedWidth);
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, url, image, session] {
+                // Another account's picture, decoded too late.
+                if (self && self->m_sessionNumber == session)
+                    self->imageDecoded(url, image);
+            }, Qt::QueuedConnection);
+        });
+    });
 }
 
 void Backend::imageDecoded(const QUrl &url, const QImage &image) {
@@ -1692,8 +1713,12 @@ void Backend::renderArticle() {
     };
     const QString html = ArticleHtml::render(m_sanitized, m_imageWidth, [&](int index) -> ArticleHtml::Picture {
         const QUrl &url = m_sanitized.images.at(index);
-        if (m_imageSizes.contains(url))
+        if (m_imageSizes.contains(url) && m_images && m_images->contains(imageKey(url)))
             return {"image://article/" + imageKey(url), m_imageSizes.value(url)};
+        // Let go to make room for another article's: fetched again, it
+        // holds its place meanwhile.
+        if (m_imageSizes.contains(url))
+            fetchImage(url);
         if (m_imageFailed.contains(url) || !m_imageRequests.contains(url))
             return {};
         // A picture on its way holds its place, at the size the feed gives

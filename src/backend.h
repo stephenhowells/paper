@@ -92,7 +92,8 @@ public:
     int entryIndex() const { return m_entryIndex; }
     QVariantMap article() const;
     QString articleHtml() const { return m_articleHtml; }
-    bool fetchingContent() const { return m_fetchingContent; }
+    // The article open is being fetched in full; others may be too.
+    bool fetchingContent() const { return m_entryIndex >= 0 && m_fetching.contains(m_entryId); }
     bool showingFullContent() const { return m_entryIndex >= 0 && m_fullShown.contains(m_entryId); }
     int imageWidth() const { return m_imageWidth; }
     QVariantMap placeholder() const { return m_placeholder; }
@@ -302,6 +303,7 @@ private:
     // Bumped by every new list, so a page that arrives late is dropped.
     int m_listGeneration = 0;
     int m_sourceGeneration = 0;
+    QList<std::function<void()>> m_sourceWaiters;
 
     // Changes to feeds and categories, refreshes included, one at a time.
     // Miniflux writes a feed's whole row each time, so two at once can undo
@@ -330,7 +332,7 @@ private:
     qint64 m_entryId = 0;
     ArticleHtml::Sanitized m_sanitized;
     QString m_articleHtml;
-    bool m_fetchingContent = false;
+    QSet<qint64> m_fetching;
     // Each article's full text once fetched, and the feed's own, so F
     // switches between them without asking again; and those showing it.
     QHash<qint64, QString> m_fullContent;
@@ -343,6 +345,7 @@ private:
     QSet<QUrl> m_imageFailed;
     QVariantMap m_placeholder;
     void imageDecoded(const QUrl &url, const QImage &image);
+    void fetchImage(const QUrl &url);
     QSet<QUrl> m_imageRequests;
     QList<QUrl> m_prefetchQueue;
     QSet<QUrl> m_prefetched;

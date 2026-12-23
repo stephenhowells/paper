@@ -10,6 +10,8 @@ struct Token {
     QString name;
     QList<QPair<QString, QString>> attributes;
     QString text;
+    // Written <name/>, as XHTML in an Atom feed has it: nothing inside.
+    bool selfClosing = false;
 
     QString attribute(const QString &key) const {
         for (const auto &attribute : attributes)
@@ -64,9 +66,11 @@ void tokenize(const QString &html, Visit visit) {
         // Attributes, to the closing >.
         while (j < size && html[j] != '>') {
             if (html[j].isSpace() || html[j] == '/') {
+                token.selfClosing = html[j] == '/';
                 ++j;
                 continue;
             }
+            token.selfClosing = false;
             const qsizetype keyStart = j;
             while (j < size && !html[j].isSpace() && html[j] != '=' && html[j] != '>' && html[j] != '/')
                 ++j;
@@ -96,7 +100,7 @@ void tokenize(const QString &html, Visit visit) {
         i = j < size ? j + 1 : size;
         visit(token);
         // The content of script, style and the like is never markup.
-        if (!closing && rawText.contains(token.name)) {
+        if (!closing && !token.selfClosing && rawText.contains(token.name)) {
             static const QString endTag = QStringLiteral("</");
             qsizetype end = i;
             while ((end = html.indexOf(endTag, end, Qt::CaseInsensitive)) >= 0
@@ -262,7 +266,7 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
     tokenize(html, [&](const Token &token) {
         if (skipDepth > 0) {
             if (token.name == skipping)
-                skipDepth += token.type == Token::Open ? 1 : token.type == Token::Close ? -1 : 0;
+                skipDepth += token.type == Token::Open && !token.selfClosing ? 1 : token.type == Token::Close ? -1 : 0;
             return;
         }
         if (token.type == Token::Text) {
@@ -289,7 +293,7 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
                                .arg(escapeAttribute(src.toString(QUrl::FullyEncoded)),
                                     escapeText(name == "video" ? tr("Play the video") : tr("Play the audio")));
             }
-            if (!voidElements().contains(name)) {
+            if (!voidElements().contains(name) && !token.selfClosing) {
                 skipping = name;
                 skipDepth = 1;
             }
@@ -402,14 +406,14 @@ QString ArticleHtml::excerpt(const QString &html, int length) {
     tokenize(html, [&](const Token &token) {
         if (skipDepth > 0) {
             if (token.name == skipping)
-                skipDepth += token.type == Token::Open ? 1 : token.type == Token::Close ? -1 : 0;
+                skipDepth += token.type == Token::Open && !token.selfClosing ? 1 : token.type == Token::Close ? -1 : 0;
             return;
         }
         if (token.type == Token::Text) {
             text += token.text;
         } else if (token.type == Token::Open
                    && (droppedElements().contains(token.name) || token.name == "figcaption")
-                   && !voidElements().contains(token.name)) {
+                   && !voidElements().contains(token.name) && !token.selfClosing) {
             skipping = token.name;
             skipDepth = 1;
         } else if (breaks.contains(token.name)) {
@@ -435,8 +439,10 @@ QUrl ArticleHtml::touchIcon(const QString &html, const QUrl &base) {
         const bool touch = rel.contains("apple-touch-icon") || rel.contains("apple-touch-icon-precomposed");
         if (!touch && !rel.contains("icon"))
             return;
-        int size = touch ? 180 : 0;
-        for (const QString &entry : token.attribute("sizes").toLower().split(' ', Qt::SkipEmptyParts))
+        // A touch icon without sizes is Apple's 180 px; with them, as given.
+        const QStringList sizes = token.attribute("sizes").toLower().split(' ', Qt::SkipEmptyParts);
+        int size = touch && sizes.isEmpty() ? 180 : 0;
+        for (const QString &entry : sizes)
             size = std::max(size, entry.section('x', 0, 0).toInt());
         const QUrl url = resolve(token.attribute("href"), base);
         if (size >= 64 && size > bestSize && isWebUrl(url)) {
@@ -458,10 +464,11 @@ QString ArticleHtml::firstImage(const QString &html, const QUrl &base) {
             return;
         if (skipDepth > 0) {
             if (token.name == skipping)
-                skipDepth += token.type == Token::Open ? 1 : token.type == Token::Close ? -1 : 0;
+                skipDepth += token.type == Token::Open && !token.selfClosing ? 1 : token.type == Token::Close ? -1 : 0;
             return;
         }
-        if (token.type == Token::Open && droppedElements().contains(token.name) && !voidElements().contains(token.name)) {
+        if (token.type == Token::Open && droppedElements().contains(token.name) && !voidElements().contains(token.name)
+            && !token.selfClosing) {
             skipping = token.name;
             skipDepth = 1;
             return;

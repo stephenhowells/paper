@@ -25,7 +25,9 @@ QNetworkReply *CachedNetwork::createRequest(Operation operation, const QNetworkR
     const auto *network = QNetworkInformation::instance();
     const bool online = network && network->reachability() == QNetworkInformation::Reachability::Online;
     const bool stale = meta.expirationDate().isValid() && meta.expirationDate() < QDateTime::currentDateTimeUtc();
-    if (meta.isValid() && !(stale && online))
+    // Only a picture that arrived: an error page is never kept to.
+    const bool arrived = meta.attributes().value(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200;
+    if (meta.isValid() && arrived && !(stale && online))
         cached.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysCache);
     return QNetworkAccessManager::createRequest(operation, cached, data);
 }

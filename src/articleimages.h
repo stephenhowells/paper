@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QSet>
 #include <QImage>
 #include <QMutex>
 #include <QQuickImageProvider>
@@ -22,6 +23,9 @@ public:
     ArticleImages();
 
     void insert(const QString &key, const QImage &image);
+    // The open article's pictures: kept however many there are, so a long
+    // one never loses its first pictures to its last.
+    void pin(const QSet<QString> &keys);
     // Feed icons are few and small, and never dropped.
     void insertIcon(const QString &key, const QByteArray &data);
     bool contains(const QString &key) const;
@@ -35,5 +39,6 @@ private:
     mutable QMutex m_mutex;
     QHash<QString, QImage> m_images;
     QStringList m_order;
+    QSet<QString> m_pinned;
     QHash<QString, QByteArray> m_icons;
 };
