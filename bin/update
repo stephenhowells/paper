@@ -4,6 +4,16 @@
 #   ~/Code/paper/bin/update
 set -euo pipefail
 
+# A file one of Paper's own builds installed: its program, launcher entry
+# or icon, told by what it holds.
+is_paper() {
+    case $1 in
+        *.desktop) grep -q '^Exec=paper' "$1" && grep -qi '^Name=Paper' "$1" ;;
+        *.svg) cmp -s "$1" share/paper-reader.svg ;;
+        *) grep -qa 'qrc:/Main.qml' "$1" && grep -qa 'Miniflux' "$1" ;;
+    esac
+}
+
 # Everything is in a function that bash reads whole before running, so the
 # pull can replace this file while it runs.
 main() {
@@ -20,33 +30,40 @@ main() {
     echo "==> Pulling the latest Paper"
     git pull --ff-only
 
-    # A copy installed by hand into ~/.local (cmake --install) shows up in the
-    # launcher as a second, older Paper, and one named paper-reader is
-    # started in place of the package's: both come first on the PATH and in
-    # the launcher.
-    local old
-    for old in ~/.local/bin/paper ~/.local/share/applications/paper.desktop \
-               ~/.local/share/icons/hicolor/scalable/apps/paper.svg \
-               ~/.local/bin/paper-reader ~/.local/share/applications/paper-reader.desktop \
-               ~/.local/share/icons/hicolor/scalable/apps/paper-reader.svg; do
-        if [[ -e $old ]]; then
-            echo "==> Removing the old copy: $old"
-            rm -f "$old"
-        fi
-    done
-    # Its server and key carry over, readable by you alone, as before.
-    if [[ -f ~/.config/paper/config.json && ! -e ~/.config/paper-reader/config.json ]]; then
-        echo "==> Keeping your server and key from the old copy"
-        mkdir -p -m 700 ~/.config/paper-reader
-        install -m 600 ~/.config/paper/config.json ~/.config/paper-reader/config.json
-    fi
-
     echo "==> Building and installing"
     cd packaging
     rm -f -- *.pkg.tar.zst
     # -s installs what the build needs, -i the package, -c clears the build
     # files away, and -f builds again even when the version is unchanged.
     makepkg -sicf --noconfirm
+    cd "$root"
+
+    # A copy installed by hand into ~/.local (cmake --install) shows up in the
+    # launcher as a second, older Paper, and one named paper-reader is
+    # started in place of the package's: both come first on the PATH and in
+    # the launcher. Only once the package is in, and only files that are
+    # Paper's, are moved aside, never deleted.
+    local old aside=~/.local/share/paper-reader/replaced
+    for old in ~/.local/bin/paper ~/.local/share/applications/paper.desktop \
+               ~/.local/share/icons/hicolor/scalable/apps/paper.svg \
+               ~/.local/bin/paper-reader ~/.local/share/applications/paper-reader.desktop \
+               ~/.local/share/icons/hicolor/scalable/apps/paper-reader.svg; do
+        [[ -e $old ]] || continue
+        if is_paper "$old"; then
+            echo "==> Moving the old copy aside: $old"
+            mkdir -p "$aside"
+            mv -f -- "$old" "$aside/"
+        else
+            echo "==> Left alone, since it isn't Paper's: $old"
+        fi
+    done
+    # Its server and key carry over, readable by you alone, as before.
+    if [[ -f ~/.config/paper/config.json && ! -e ~/.config/paper-reader/config.json ]] \
+       && grep -q '"api_key"' ~/.config/paper/config.json; then
+        echo "==> Keeping your server and key from the old copy"
+        mkdir -p -m 700 ~/.config/paper-reader
+        install -m 600 ~/.config/paper/config.json ~/.config/paper-reader/config.json
+    fi
 
     if pgrep -x paper-reader >/dev/null || pgrep -x paper >/dev/null; then
         echo "==> Paper is open: quit it (Q) and open it again to use the new version."

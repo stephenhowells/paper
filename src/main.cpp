@@ -1,6 +1,7 @@
 // Paper, a reader for a Miniflux server.
 
 #include <QGuiApplication>
+#include <QNetworkInformation>
 #include <QIcon>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
@@ -44,6 +45,9 @@ int main(int argc, char *argv[]) {
     // re-evaluated when the Omarchy language changes.
     Translator translator;
     app.installTranslator(&translator);
+
+    // Tells the image cache whether the network is up (NetworkManager).
+    QNetworkInformation::loadDefaultBackend();
 
     Theme theme;
     PortalFilePicker picker;

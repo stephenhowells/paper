@@ -24,9 +24,10 @@
 namespace {
 
 constexpr int PageSize = 50;
-// Pictures fetched ahead: the first few of each article listed, a few at
-// a time, so they never crowd out the article being read.
+// Pictures fetched ahead: the first few of each article near the one open,
+// a few at a time, so they never crowd out the article being read.
 constexpr int PrefetchPerArticle = 6;
+constexpr int PrefetchAhead = 8;
 // Pictures are kept no wider than this, sharp in the widest reading column
 // on a high-density screen.
 constexpr int DecodedWidth = 2400;
@@ -594,7 +595,7 @@ void Backend::loadEntries(bool reset) {
             ++m_shownGeneration;
         }
         m_total = object.value("total").toInt() + m_departed;
-        prefetchImages(page);
+        // Prefetched once the rows are in, around the article open.
         if (reset) {
             // A reload keeps the article that is open, when it is still
             // listed; another list starts with none.
@@ -616,6 +617,7 @@ void Backend::loadEntries(bool reset) {
         } else {
             m_entries.append(page);
         }
+        prefetchImages();
         emit loadingChanged();
         // Space asked for the next unread before this page was here.
         if (!reset && std::exchange(m_advanceWanted, false))
@@ -672,6 +674,7 @@ void Backend::selectEntry(int row) {
     m_entryId = m_entries.at(row).id;
     showArticle();
     emit articleChanged();
+    prefetchImages();
     // Opening an article reads it.
     if (m_entries.at(row).unread)
         change(row, Read, false);
@@ -1617,10 +1620,11 @@ void Backend::showArticle() {
             // Decoded on another thread, so a large photo never stalls the
             // window, and handed over ready to draw.
             QPointer<Backend> self(this);
-            QThreadPool::globalInstance()->start([self, url, data = reply.body] {
+            QThreadPool::globalInstance()->start([self, url, data = reply.body, session = m_sessionNumber] {
                 const QImage image = ArticleImages::decode(data, DecodedWidth);
-                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, url, image] {
-                    if (self)
+                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, url, image, session] {
+                    // Another account's picture, decoded too late.
+                    if (self && self->m_sessionNumber == session)
                         self->imageDecoded(url, image);
                 }, Qt::QueuedConnection);
             });
@@ -1649,15 +1653,19 @@ void Backend::setPlaceholder(const QVariantMap &placeholder) {
     renderArticle();
 }
 
-void Backend::prefetchImages(const QList<Entry> &entries) {
-    for (const Entry &entry : entries) {
+// Only the articles about to be read: the one open, the one before, and
+// the next few. What was queued for another part of the list, or another
+// list, is dropped; what is already on its way carries on.
+void Backend::prefetchImages() {
+    m_prefetchQueue.clear();
+    const int from = std::max(0, m_entryIndex - 1);
+    const int to = std::min<int>(m_entries.rowCount(), std::max(m_entryIndex, 0) + PrefetchAhead);
+    for (int row = from; row < to; ++row) {
+        const Entry &entry = m_entries.at(row);
         const QList<QUrl> images = ArticleHtml::sanitize(entry.content, QUrl(entry.url)).images;
-        for (const QUrl &url : images.mid(0, PrefetchPerArticle)) {
-            if (!m_prefetched.contains(url)) {
-                m_prefetched.insert(url);
+        for (const QUrl &url : images.mid(0, PrefetchPerArticle))
+            if (!m_prefetched.contains(url) && !m_imageRequests.contains(url) && !m_imageSizes.contains(url))
                 m_prefetchQueue.append(url);
-            }
-        }
     }
     prefetchNext();
 }
@@ -1666,8 +1674,10 @@ void Backend::prefetchImages(const QList<Entry> &entries) {
 // again when its article is opened.
 void Backend::prefetchNext() {
     while (m_prefetching < PrefetchParallel && !m_prefetchQueue.isEmpty()) {
+        const QUrl url = m_prefetchQueue.takeFirst();
+        m_prefetched.insert(url);
         ++m_prefetching;
-        m_client.fetch(m_prefetchQueue.takeFirst(), m_session, [this](const Miniflux::Reply &) {
+        m_client.fetch(url, m_session, [this](const Miniflux::Reply &) {
             --m_prefetching;
             prefetchNext();
         });

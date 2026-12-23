@@ -1123,9 +1123,10 @@ private slots:
         QVERIFY(backend->articleHtml().contains("width=\"1200\" height=\"600\""));
     }
 
-    // The pictures in the articles listed are fetched before any is opened,
-    // into a cache on disk: the next run asks for none of them again, and an
-    // article shows its picture with the server gone.
+    // The pictures in the next few articles are fetched before any is
+    // opened, and more as reading moves down the list, into a cache on
+    // disk: the next run asks for none of them again, and an article shows
+    // its picture with the server gone.
     void articlePicturesAreFetchedAheadAndKept() {
         FakeMiniflux server;
         server.seed();
@@ -1133,8 +1134,12 @@ private slots:
         {
             auto backend = connected(server, dir);
             QVERIFY(backend);
-            QTRY_COMPARE(server.requests.filter("GET /img/").size(), backend->entries()->rowCount());
+            QTRY_COMPARE(server.requests.filter("GET /img/").size(), 8);
+            QTest::qWait(100);
+            QCOMPARE(server.requests.filter("GET /img/").size(), 8);
             QCOMPARE(backend->entryIndex(), -1);
+            backend->selectEntry(4);
+            QTRY_COMPARE(server.requests.filter("GET /img/").size(), backend->entries()->rowCount());
             // Asked for is not yet kept: the last answers may be on their way.
             const auto kept = [&] {
                 int files = 0;

@@ -234,7 +234,7 @@ private:
     void loadIcons(const QList<Source> &rows);
     // The pictures in the articles listed, fetched into the disk cache
     // before they are opened, a few at a time.
-    void prefetchImages(const QList<Entry> &entries);
+    void prefetchImages();
     void prefetchNext();
     // Forgets everything from the previous account, and every answer still
     // on its way from it.

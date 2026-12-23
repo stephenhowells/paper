@@ -1,6 +1,8 @@
 #include "cachednetwork.h"
 
+#include <QDateTime>
 #include <QNetworkDiskCache>
+#include <QNetworkInformation>
 #include <QNetworkRequest>
 
 CachedNetwork::CachedNetwork(QObject *parent) : QNetworkAccessManager(parent) {}
@@ -15,8 +17,15 @@ void CachedNetwork::setCacheDirectory(const QString &directory, qint64 maximumBy
 QNetworkReply *CachedNetwork::createRequest(Operation operation, const QNetworkRequest &request, QIODevice *data) {
     // Qt uses a cached copy only while its headers call it fresh, and many
     // image hosts send none that do, so a copy on disk is used as it is.
+    // One whose host said when it goes stale is asked after again once it
+    // has, while the network is up; offline, any copy is better than none.
     QNetworkRequest cached(request);
-    if (operation == GetOperation && cache() && cache()->metaData(request.url()).isValid())
+    const QNetworkCacheMetaData meta = operation == GetOperation && cache() ? cache()->metaData(request.url())
+                                                                             : QNetworkCacheMetaData();
+    const auto *network = QNetworkInformation::instance();
+    const bool online = network && network->reachability() == QNetworkInformation::Reachability::Online;
+    const bool stale = meta.expirationDate().isValid() && meta.expirationDate() < QDateTime::currentDateTimeUtc();
+    if (meta.isValid() && !(stale && online))
         cached.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysCache);
     return QNetworkAccessManager::createRequest(operation, cached, data);
 }
