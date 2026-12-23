@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QInputEvent>
+#include <QLoggingCategory>
+#include <QWheelEvent>
 #include <QObject>
 
 // When the last wheel or touchpad event happened, by the compositor's clock,
@@ -18,10 +20,22 @@ public:
     }
     Q_INVOKABLE double last() const { return double(m_last); }
 
+    // Every wheel and touchpad event as it arrives, for telling how a
+    // compositor reports them: QT_LOGGING_RULES="paper.scroll=true".
+    static const QLoggingCategory &log() {
+        static const QLoggingCategory category("paper.scroll", QtWarningMsg);
+        return category;
+    }
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
-        if (event->type() == QEvent::Wheel)
-            m_last = static_cast<QInputEvent *>(event)->timestamp();
+        if (event->type() == QEvent::Wheel) {
+            const auto *wheel = static_cast<QWheelEvent *>(event);
+            m_last = wheel->timestamp();
+            qCDebug(log()) << "wheel" << wheel->phase() << "t" << wheel->timestamp() << "px" << wheel->pixelDelta()
+                           << "angle" << wheel->angleDelta() << "source" << wheel->source()
+                           << (wheel->spontaneous() ? "" : "synthetic") << watched->metaObject()->className();
+        }
         return QObject::eventFilter(watched, event);
     }
 

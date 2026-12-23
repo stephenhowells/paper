@@ -1585,7 +1585,9 @@ private slots:
         for (int i = 0; i < 5; ++i)
             wheel({0, -6}, {0, -72}, Qt::ScrollUpdate);
         QTRY_COMPARE(list->property("contentY").toReal(), before + 360);
-        // Lifted while still moving, the page carries on, and comes to rest.
+        // Lifted while still moving, the page carries on, and comes to rest;
+        // the same end again does not stop it.
+        wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
         wheel({0, 0}, {0, 0}, Qt::ScrollEnd);
         QTRY_VERIFY(list->property("contentY").toReal() > before + 360 + 20);
         qreal last = -1;

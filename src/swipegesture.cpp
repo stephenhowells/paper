@@ -1,4 +1,5 @@
 #include "swipegesture.h"
+#include "wheelclock.h"
 
 #include <QGuiApplication>
 #include <QQuickWindow>
@@ -145,12 +146,19 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
         m_moves.clear();
         m_remainder = 0;
         setState(over ? Deciding : Passing);
+        qCDebug(WheelClock::log()) << "swipe begin" << objectName() << "over" << over << "chromium" << m_scrolling;
         return false;
     }
     case Qt::ScrollEnd: {
         // The page sees the end too, so a scroll it began always finishes;
         // one at Chromium's scale ends once it has carried on.
         const bool held = active();
+        qCDebug(WheelClock::log()) << "swipe end" << objectName() << "state" << m_state << "scrolling" << m_scrolling
+                                   << "moves" << m_moves.size();
+        // The same end handed on again, while the page carries on: it
+        // already has the end it needs.
+        if (!held && !m_scrolling && m_coast.isActive())
+            return true;
         setState(Idle);
         if (held)
             emit released();

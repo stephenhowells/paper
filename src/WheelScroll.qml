@@ -32,6 +32,7 @@ MouseArea {
     // goes on to its parent, the Flickable.
     parent: flickable
     anchors.fill: parent
+    LoggingCategory { id: scrollLog; name: "paper.scroll"; defaultLogLevel: LoggingCategory.Warning }
     // Takes only the wheel: clicks, drags and hovers reach what is below.
     acceptedButtons: Qt.NoButton
 
@@ -103,7 +104,13 @@ MouseArea {
         }
         if (wheel.phase === Qt.ScrollEnd || wheel.phase === Qt.ScrollMomentum) {
             area.touching = false
+            console.debug(scrollLog, "lift at", now, "moves", JSON.stringify(area.recent))
+            // An end with no moves before it, such as the same end handed
+            // on again, leaves the page carrying on.
+            if (area.recent.length === 0)
+                return
             area.coast = area.liftSpeed(now)
+            console.debug(scrollLog, "coast", area.coast)
             area.recent = []
             if (area.coast !== 0)
                 frames.start()
