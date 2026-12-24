@@ -79,9 +79,9 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
       m_ownedImages(new ArticleImages),
       m_images(m_ownedImages) {
     // Tests keep their cache beside their config.
-    m_client.setImageCache(configFile.isEmpty()
-                               ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/images"
-                               : QFileInfo(configFile).absolutePath() + "/cache/images");
+    m_cacheDir = configFile.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+                                      : QFileInfo(configFile).absolutePath() + "/cache";
+    m_client.setImageCache(m_cacheDir + "/images");
     // The list's header shows its source's count.
     connect(&m_sources, &SourceModel::dataChanged, this, &Backend::listChanged);
     // Whether the article open is being fetched in full changes with it.
@@ -126,11 +126,18 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     m_undoTimer->setSingleShot(true);
     m_undoTimer->setInterval(UndoTime);
     connect(m_undoTimer, &QTimer::timeout, this, &Backend::clearUndo);
+    m_placesTimer = new QTimer(this);
+    m_placesTimer->setSingleShot(true);
+    m_placesTimer->setInterval(1500);
+    connect(m_placesTimer, &QTimer::timeout, this, &Backend::savePlaces);
+    loadPlaces();
     if (m_configured)
         QTimer::singleShot(0, this, &Backend::reload);
 }
 
 Backend::~Backend() {
+    if (m_placesDirty)
+        savePlaces();
     delete m_ownedImages;
 }
 
@@ -227,6 +234,10 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         }
         resetSession();
         if (otherServer) {
+            // Another server's article ids name other articles.
+            m_places = {};
+            m_placesDirty = true;
+            m_placesTimer->start();
             m_folded.clear();
             m_listOptions = {};
             emit foldedChanged();
@@ -2133,4 +2144,69 @@ int Backend::figureAt(QQuickItem *text, qreal x, qreal y) const {
         if (all.at(i).toMap().value("source").toString().endsWith('/' + key))
             return i;
     return -1;
+}
+
+namespace {
+// Places kept, the most recently read first: enough for weeks of reading.
+constexpr int PlacesKept = 400;
+
+QString placesFile(const QString &cacheDir) {
+    return cacheDir + "/places.json";
+}
+} // namespace
+
+// Only the places from this server: another one's article ids differ.
+void Backend::loadPlaces() {
+    QFile file(placesFile(m_cacheDir));
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+    if (saved.value("server").toString() == m_client.server().toString())
+        m_places = saved.value("places").toObject();
+}
+
+void Backend::savePlaces() {
+    m_placesTimer->stop();
+    m_placesDirty = false;
+    if (m_places.size() > PlacesKept) {
+        QList<QPair<double, QString>> byTime;
+        for (auto it = m_places.begin(); it != m_places.end(); ++it)
+            byTime.append({it.value().toObject().value("t").toDouble(), it.key()});
+        std::sort(byTime.begin(), byTime.end());
+        for (int i = 0; i < byTime.size() - PlacesKept; ++i)
+            m_places.remove(byTime.at(i).second);
+    }
+    if (!QDir().mkpath(m_cacheDir))
+        return;
+    QSaveFile file(placesFile(m_cacheDir));
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(json({{"server", m_client.server().toString()}, {"places", m_places}}));
+        file.commit();
+    }
+}
+
+QVariantMap Backend::place(qint64 entryId) const {
+    const QJsonObject saved = m_places.value(QString::number(entryId)).toObject();
+    if (saved.value("words").toString().isEmpty())
+        return {};
+    return {{"words", saved.value("words").toString()},
+            {"pos", saved.value("pos").toInt()},
+            {"offset", saved.value("offset").toDouble()}};
+}
+
+void Backend::setPlace(qint64 entryId, const QVariantMap &place) {
+    const QString key = QString::number(entryId);
+    const QString words = place.value("words").toString();
+    if (words.isEmpty()) {
+        if (!m_places.contains(key))
+            return;
+        m_places.remove(key);
+    } else {
+        m_places.insert(key, QJsonObject{{"words", words},
+                                         {"pos", place.value("pos").toInt()},
+                                         {"offset", place.value("offset").toDouble()},
+                                         {"t", double(QDateTime::currentSecsSinceEpoch())}});
+    }
+    m_placesDirty = true;
+    m_placesTimer->start();
 }

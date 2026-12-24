@@ -911,6 +911,33 @@ private slots:
         QVERIFY(!backend->canLoadMore());
     }
 
+    void placesLastAcrossRestarts() {
+        FakeMiniflux server, other;
+        server.seed();
+        other.seed();
+        QTemporaryDir dir;
+        const QVariantMap where{{"words", "Paragraph 12 says"}, {"pos", 2140}, {"offset", 36.5}};
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            backend->setPlace(101, where);
+            backend->setPlace(102, where);
+            backend->setPlace(102, {});
+        }
+        // Kept for this server, and the one read to its end forgotten.
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QCOMPARE(backend->place(101).value("words").toString(), QString("Paragraph 12 says"));
+        QCOMPARE(backend->place(101).value("pos").toInt(), 2140);
+        QCOMPARE(backend->place(101).value("offset").toDouble(), 36.5);
+        QVERIFY(backend->place(102).isEmpty());
+
+        // Another server's article 101 is another article.
+        backend->connectToServer(other.url(), "test-key");
+        QTRY_COMPARE(backend->serverUrl(), other.url());
+        QVERIFY(backend->place(101).isEmpty());
+    }
+
     void feedsCanBeMended() {
         FakeMiniflux server;
         server.seed();

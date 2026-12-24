@@ -62,13 +62,13 @@ Item {
     // The place in the article: the text position on the line at the top
     // of the view, how far below the view's top that line sits, and the
     // words from there, which find it again once the text itself changes
-    // (F, a picture arriving). Each article keeps its own for the session.
+    // (F, a picture arriving). Each article's is kept by the backend, across
+    // restarts.
     property var placeId
     property int placePos: -1
     property real placeOffset: 0
     property string placeWords: ""
     property bool placing: false
-    property var places: ({})
 
     // An action in the rail: an icon that names itself and its key on hover,
     // in a tip beside it rather than over the article.
@@ -188,13 +188,20 @@ Item {
         if (!pane.hasArticle || y <= 0 || flick.contentY >= end - 2) {
             pane.placePos = -1
             pane.placeWords = ""
-            return
+        } else {
+            // A picture is a single tall line that can change height as it
+            // loads: the place is the first line of words after it.
+            let pos = bodyText.positionAt(1, y + 1)
+            while (pos < bodyText.length && /[\ufffc\s]/.test(bodyText.getText(pos, pos + 1)))
+                ++pos
+            const line = bodyText.positionToRectangle(pos)
+            pane.placePos = pos
+            pane.placeOffset = pane.bodyTop() + line.y - flick.contentY
+            pane.placeWords = bodyText.getText(pos, pos + 60)
         }
-        const pos = bodyText.positionAt(1, y + 1)
-        const line = bodyText.positionToRectangle(pos)
-        pane.placePos = pos
-        pane.placeOffset = pane.bodyTop() + line.y - flick.contentY
-        pane.placeWords = bodyText.getText(pos, pos + 60)
+        if (pane.placeId !== undefined)
+            backend.setPlace(pane.placeId, pane.placePos >= 0
+                ? { words: pane.placeWords, pos: pane.placePos, offset: pane.placeOffset } : {})
     }
 
     // Where the words are now: near where they were, or anywhere.
@@ -233,19 +240,11 @@ Item {
         }
         const same = id !== undefined && id === pane.placeId
         if (!same) {
-            if (pane.placeId !== undefined) {
-                const saved = Object.assign({}, pane.places)
-                if (pane.placePos >= 0)
-                    saved[pane.placeId] = { words: pane.placeWords, pos: pane.placePos, offset: pane.placeOffset }
-                else
-                    delete saved[pane.placeId]
-                pane.places = saved
-            }
             pane.placeId = id
-            const back = id !== undefined ? pane.places[id] : undefined
-            pane.placeWords = back ? back.words : ""
-            pane.placePos = back ? back.pos : -1
-            pane.placeOffset = back ? back.offset : 0
+            const back = id !== undefined ? backend.place(id) : undefined
+            pane.placeWords = back?.words ?? ""
+            pane.placePos = back?.pos ?? -1
+            pane.placeOffset = back?.offset ?? 0
         }
         const words = pane.placeWords
         const near = pane.placePos
@@ -328,7 +327,14 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-        onContentYChanged: if (!pane.placing) placeTimer.restart()
+        // A move under a pixel is the view rounding as the text settles, not
+        // the reader scrolling: noting it would keep a place from mid-layout.
+        property real notedY: 0
+        onContentYChanged: {
+            if (!pane.placing && Math.abs(contentY - notedY) >= 1)
+                placeTimer.restart()
+            notedY = contentY
+        }
         // Retiling, a picture arriving above, or another size moves the
         // text under the view: the line being read stays where it was,
         // unless the reader is scrolling.

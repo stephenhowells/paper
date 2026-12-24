@@ -186,6 +186,10 @@ public:
     Q_INVOKABLE int updateFeed(qint64 feedId, const QVariantMap &changes);
     // One feed fetched by Miniflux now, then the sources again.
     Q_INVOKABLE void refreshFeed(qint64 feedId);
+    // Where the reader was in an article, kept across restarts: {words, pos,
+    // offset}, or empty for its top. An empty place forgets it.
+    Q_INVOKABLE QVariantMap place(qint64 entryId) const;
+    Q_INVOKABLE void setPlace(qint64 entryId, const QVariantMap &place);
     // The open article's links: {text, url, host}.
     Q_INVOKABLE QVariantList articleLinks() const;
     // The open article's pictures that have arrived: {source, caption,
@@ -442,6 +446,14 @@ private:
     // Each feed as Miniflux last described it.
     QHash<qint64, QJsonObject> m_feedJson;
     int m_feedRequest = 0;
+    // Places in articles, by entry id, with the server they belong to,
+    // written to the cache a moment after they change and on quitting.
+    QString m_cacheDir;
+    QJsonObject m_places;
+    QTimer *m_placesTimer = nullptr;
+    bool m_placesDirty = false;
+    void loadPlaces();
+    void savePlaces();
     void imageDecoded(const QUrl &url, const QImage &image);
     void fetchImage(const QUrl &url);
     QSet<QUrl> m_imageRequests;
