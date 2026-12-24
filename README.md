@@ -52,10 +52,11 @@ It runs on any Arch desktop, and is tuned for [Omarchy](https://omarchy.org): th
 
 Paper needs a [Miniflux](https://miniflux.app) server of your own or a hosted Miniflux account; it has no feed fetcher of its own. It runs on Arch, or anything built on it.
 
-**From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has a ready-built package. Install it with pacman, which can later update or remove it like any other package:
+**From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has a ready-built package. Download it, then install it with pacman, which can remove it like any other package. (pacman insists on a signature for a package given by URL, and this one isn't signed, so download it first.)
 
 ```bash
-sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.1.0/paper-reader-0.1.0-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/stephenhowells/paper/releases/download/v0.1.0/paper-reader-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./paper-reader-0.1.0-1-x86_64.pkg.tar.zst
 ```
 
 **From source.** This builds the same package from the tagged code, runs the tests, and installs it:
