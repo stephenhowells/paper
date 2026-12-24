@@ -1,8 +1,53 @@
-# Paper
+<p align="center">
+  <img src="share/paper-reader.svg" width="112" height="112" alt="Paper's icon: a page on a yellow square">
+</p>
 
-![Paper reading an article, with sources and the article list beside it](docs/screenshot.png)
+<h1 align="center">Paper</h1>
+
+<p align="center">
+  <strong>A calm, keyboard-first RSS reader for Miniflux, made for Omarchy.</strong>
+</p>
+
+<p align="center">
+  <a href="https://aur.archlinux.org/packages/paper-reader"><img src="https://img.shields.io/aur/version/paper-reader?style=flat-square&label=AUR&color=1793d1" alt="AUR version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffd60a?style=flat-square" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Qt-6-41cd52?style=flat-square" alt="Qt 6">
+  <img src="https://img.shields.io/badge/Wayland-Hyprland-58e1ff?style=flat-square" alt="Wayland and Hyprland">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#setup">Setup</a> ·
+  <a href="#keyboard">Keyboard</a> ·
+  <a href="#build-from-source">Build from source</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
+  <img src="docs/screenshot-dark.png" alt="Paper reading a Spyglass article, with the sources and the unread list beside it">
+</picture>
+
+<p align="center"><sub>Light or dark to match your GitHub theme, as Paper matches Omarchy's. Articles from Spyglass, Six Colors, kottke.org, Simon Willison and 512 Pixels, as their feeds publish them.</sub></p>
 
 Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on Omarchy. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column, and it follows the Omarchy theme, language and text size as they change. Every box shares one corner, the same as the thumbnails: it follows the desktop's rounding between 6 and 10 px, so it stays gently rounded on a square desktop.
+
+## Highlights
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><strong>The article is the interface.</strong><br>Literata for reading at a comfortable measure, Instrument Sans for everything else, and almost no chrome. Actions wait in the margin until the pointer goes there.</td>
+    <td width="50%" valign="top"><strong>Every action has a key.</strong><br><code>J</code> and <code>K</code> to move, <code>Space</code> to read on, <code>?</code> for the rest. Two-finger swipes open and close panes, and drag a web page away.</td>
+  </tr>
+  <tr>
+    <td valign="top"><strong>At home on Omarchy.</strong><br>Follows the desktop's theme, accent, text size and language as they change, with a light and dark switch of its own on <code>D</code>.</td>
+    <td valign="top"><strong>Quick, and readable offline.</strong><br>Pictures download ahead of you and stay cached. Whatever has loaded stays readable without a connection, and a failed action is reported, never dropped.</td>
+  </tr>
+  <tr>
+    <td valign="top"><strong>Full text when the feed is short.</strong><br><code>F</code> fetches the whole article through Miniflux, and <strong>Always Full Text</strong> does it for every article in a feed.</td>
+    <td valign="top"><strong>The web, in the reading pane.</strong><br><code>V</code> slides the original in over the article; <code>Esc</code> or a swipe sends it away. <code>W</code> saves it to Readwise Reader.</td>
+  </tr>
+</table>
 
 ## Install
 
