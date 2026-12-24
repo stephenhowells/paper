@@ -1,0 +1,13 @@
+// Paper's website, served by Cloudflare Workers as static assets.
+// Deploy from this directory with `npx wrangler deploy`.
+{
+  "name": "paper-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "404-page"
+  },
+  // Cloudflare makes the DNS record and certificate for this on the
+  // stephen.im zone, which has to be in the same account.
+  "routes": [{ "pattern": "paper.stephen.im", "custom_domain": true }]
+}

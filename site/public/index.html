@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper: a calm, keyboard-first RSS reader for Miniflux</title>
+<meta name="description" content="Paper is a native, keyboard-first RSS reader for Miniflux on Arch Linux and Wayland, tuned for Omarchy. Free and open source.">
+<meta property="og:title" content="Paper">
+<meta property="og:description" content="A calm, keyboard-first RSS reader for Miniflux on Arch Linux and Wayland, tuned for Omarchy.">
+<meta property="og:image" content="https://paper.stephen.im/img/og.jpg">
+<meta property="og:url" content="https://paper.stephen.im/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f6f2ea">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://paper.stephen.im/">
+<link rel="preload" href="/fonts/Literata.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/InstrumentSans.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face { font-family: "Literata"; src: url("/fonts/Literata.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+  @font-face { font-family: "Literata"; src: url("/fonts/Literata-Italic.woff2") format("woff2"); font-weight: 200 900; font-style: italic; font-display: swap; }
+  @font-face { font-family: "Instrument Sans"; src: url("/fonts/InstrumentSans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+
+  :root {
+    --paper: #f6f2ea; --card: #fffdf8; --ink: #1d1a16; --body: #3b352d; --muted: #675f54; --rule: #d9d1c3; --accent: #a63d18;
+    --serif: "Literata", Georgia, serif; --sans: "Instrument Sans", system-ui, sans-serif; --mono: ui-monospace, "JetBrains Mono", Menlo, monospace;
+    --r: 10px;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); color: var(--ink); }
+  body { margin: 0; font: 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 32px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  kbd { font: 600 13px/1 var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 6px; padding: 4px 7px; min-width: 24px; text-align: center; display: inline-block; }
+  code { font: .88em var(--mono); }
+
+  /* Dateline and a masthead that leaves room for the window */
+  .dateline { display: flex; justify-content: space-between; gap: 16px; font: 500 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 18px 0 12px; border-bottom: 1px solid var(--rule); }
+  .dateline nav a { text-decoration: none; margin-left: 22px; }
+  .dateline nav a:hover { color: var(--ink); }
+  .masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding: 18px 0 12px; border-bottom: 3px double var(--ink); }
+  .masthead .name { font: 600 clamp(44px, 6vw, 68px)/1 var(--serif); letter-spacing: -.035em; margin: 0; display: flex; align-items: center; gap: 14px; }
+  .masthead .name img { width: .62em; height: .62em; border-radius: .14em; }
+  .masthead .motto { font: italic 400 17px/1.4 var(--serif); color: var(--muted); margin: 0; text-align: right; }
+
+  /* The lead, kept short so the window shows on the first screen */
+  .lead { display: grid; grid-template-columns: 1.1fr 1fr; gap: 56px; padding: 30px 0 26px; align-items: end; }
+  .kicker { font: 600 12px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+  h1 { font: 500 clamp(34px, 4vw, 50px)/1.06 var(--serif); letter-spacing: -.025em; margin: 12px 0 0; text-wrap: balance; }
+  h1 em { font-weight: 400; }
+  .standfirst { font: 400 18px/1.55 var(--serif); color: var(--body); margin: 0 0 18px; }
+  .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; font: 600 15px/1 var(--sans); padding: 13px 19px; border-radius: var(--r); text-decoration: none; border: 1px solid var(--ink); background: none; color: var(--ink); cursor: pointer; }
+  .btn.solid { background: var(--ink); color: var(--paper); }
+  .btn.solid:hover { background: #000; }
+  .btn:not(.solid):hover { background: #ece6db; }
+  .note { font-size: 13px; color: var(--muted); }
+
+  figure.plate { margin: 0; }
+  .plate .frame { border-radius: 14px; overflow: hidden; border: 1px solid var(--rule); box-shadow: 0 30px 60px -32px rgba(40, 30, 10, .4); background: #121214; }
+  .plate img { display: block; width: 100%; height: auto; }
+  .plate figcaption { font: italic 14px/1.5 var(--serif); color: var(--muted); padding: 10px 2px 0; }
+
+  /* Sections */
+  .section-rule { border: 0; border-top: 1px solid var(--ink); margin: 72px 0 0; }
+  .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 12px 0 28px; }
+  .section-head h2 { font: 600 13px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; margin: 0; }
+  .section-head span { font: italic 15px var(--serif); color: var(--muted); text-align: right; }
+  .columns { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .columns article { padding: 0 28px; border-left: 1px solid var(--rule); }
+  .columns article:first-child { padding-left: 0; border-left: 0; }
+  .columns article:last-child { padding-right: 0; }
+  .columns h3 { font: 600 23px/1.2 var(--serif); letter-spacing: -.01em; margin: 0 0 10px; }
+  .columns p { margin: 0 0 12px; color: var(--body); }
+
+  /* The demo: a small working Paper, keys only while it has focus */
+  .try-intro { display: grid; grid-template-columns: 1fr auto; gap: 32px; align-items: end; margin-bottom: 16px; }
+  .try-intro h3 { font: 500 34px/1.1 var(--serif); letter-spacing: -.02em; margin: 0 0 8px; }
+  .try-intro p { margin: 0; color: var(--body); max-width: 36em; }
+  .themes { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 520px; }
+  .themes .label { width: 100%; text-align: right; font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+  .themes button { font: 600 13px var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: 99px; padding: 6px 11px 6px 7px; display: inline-flex; gap: 7px; align-items: center; cursor: pointer; }
+  .themes button:hover { border-color: var(--muted); }
+  .themes button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .themes i { width: 15px; height: 15px; border-radius: 50%; display: inline-block; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
+
+  .demo { --bg: #121214; --side: #0e0e10; --fg: #ececef; --muted: #a1a1ab; --accent: #ffd60a; --sel: #2a2a30; --line: #27272d;
+          position: relative; display: grid; grid-template-columns: 170px 1fr 1.35fr; height: 460px; background: var(--bg); color: var(--fg);
+          border-radius: 14px; overflow: hidden; border: 1px solid var(--rule); box-shadow: 0 30px 60px -36px rgba(40, 30, 10, .45); transition: background-color .3s, color .3s; }
+  .demo:focus { outline: none; }
+  .demo:focus-visible, .demo.active { box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--accent), 0 30px 60px -36px rgba(40, 30, 10, .45); }
+  .demo * { transition: background-color .3s, color .3s, border-color .3s; }
+  .demo .src { background: var(--side); padding: 16px 8px; font-size: 13px; }
+  .demo .src div { display: flex; justify-content: space-between; padding: 6px 10px; border-radius: 8px; color: var(--muted); }
+  .demo .src div.on { background: var(--sel); color: var(--fg); }
+  .demo .src div.cat { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; margin-top: 12px; }
+  .demo .list { border-left: 1px solid var(--line); border-right: 1px solid var(--line); padding: 16px 8px; overflow: hidden; }
+  .demo .list h4 { font: 600 20px var(--sans); margin: 0 10px; letter-spacing: -.01em; }
+  .demo .list .count { color: var(--muted); font-size: 12px; margin: 0 10px 10px; }
+  .demo .row { padding: 10px 12px; border-radius: 10px; cursor: pointer; }
+  .demo .row.on { background: var(--sel); }
+  .demo .row .meta { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; font-weight: 600; }
+  .demo .row .t { font-size: 14px; font-weight: 600; line-height: 1.3; margin-top: 3px; }
+  .demo .row.read .t { font-weight: 400; color: var(--muted); }
+  .demo .row.read.on .t { color: var(--fg); }
+  .demo .star { color: var(--accent); }
+  .demo .reader { display: flex; flex-direction: column; min-height: 0; }
+  .demo .rhead { padding: 24px 28px 12px; border-bottom: 1px solid transparent; }
+  .demo .rhead .feed { font-size: 12px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; }
+  .demo .rhead h5 { font: 600 23px/1.18 var(--sans); letter-spacing: -.015em; margin: 6px 0 0; }
+  .demo .rbody { flex: 1; overflow-y: auto; padding: 6px 28px 24px; font: 15.5px/1.7 var(--serif); scrollbar-width: thin; }
+  .demo .rbody p { margin: 0 0 13px; max-width: 34em; }
+  .demo .hint { position: absolute; left: calc(170px + (100% - 170px) / 4.7); bottom: 14px; transform: translateX(-50%); font: 600 13px var(--sans); background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 99px; pointer-events: none; transition: opacity .2s; white-space: nowrap; }
+  .demo.active .hint { opacity: 0; }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+  .controls button { font: 500 14px var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: var(--r); padding: 7px 11px 7px 7px; display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+  .controls button:hover { border-color: var(--muted); }
+  .controls button kbd { background: var(--paper); }
+  .controls button.down kbd { transform: translateY(1px); border-bottom-width: 1px; }
+  .controls .status { margin-left: auto; font-size: 13px; color: var(--muted); min-height: 1.3em; }
+
+  /* Install */
+  .install { display: grid; grid-template-columns: 1fr 1.75fr; gap: 48px; align-items: start; }
+  .install h3 { font: 500 34px/1.1 var(--serif); letter-spacing: -.02em; margin: 0 0 14px; }
+  .needs { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 18px 20px; font-size: 15px; color: var(--body); }
+  .needs strong { color: var(--ink); }
+  .needs ul { margin: 8px 0 0; padding-left: 18px; }
+  .needs li { margin-bottom: 6px; }
+  .aur { font-size: 14px; color: var(--muted); margin-top: 16px; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--rule); margin-bottom: 20px; overflow-x: auto; scrollbar-width: none; }
+  .tabs button { white-space: nowrap; }
+  .tabs button { font: 600 14px var(--sans); color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; margin-bottom: -1px; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+  .tabs button small { font-weight: 500; color: var(--accent); margin-left: 4px; }
+  .panel[hidden] { display: none; }
+  ol.steps { list-style: none; counter-reset: s; margin: 0; padding: 0; }
+  ol.steps > li { counter-increment: s; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px 12px; margin-bottom: 22px; }
+  ol.steps > li::before { content: counter(s); font: 600 14px/28px var(--serif); width: 28px; height: 28px; text-align: center; border: 1px solid var(--ink); border-radius: 50%; }
+  .steps h4 { font: 600 17px/28px var(--sans); margin: 0; }
+  .steps p { grid-column: 2; margin: 0 0 10px; color: var(--body); font-size: 15px; }
+  .cmd { grid-column: 2; position: relative; background: #1d1a16; color: #efe8db; border-radius: var(--r); }
+  .cmd pre { margin: 0; padding: 14px 92px 14px 16px; font: 13px/1.7 var(--mono); overflow-x: auto; white-space: pre; }
+  .cmd button { position: absolute; top: 8px; right: 8px; font: 600 12px var(--sans); color: #efe8db; background: #3a342c; border: 0; border-radius: 6px; padding: 6px 10px; cursor: pointer; min-width: 64px; }
+  .cmd button:hover { background: #4c443a; }
+  .fpr { grid-column: 2; font: 600 13.5px/1.5 var(--mono); letter-spacing: .02em; background: var(--card); border: 1px dashed var(--rule); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; word-spacing: .3em; }
+
+  .closing { display: grid; grid-template-columns: auto 1fr; gap: 40px; align-items: center; margin-top: 80px; padding: 36px 0; border-top: 1px solid var(--rule); }
+  .closing img { width: 150px; opacity: .8; }
+  .closing p { font: italic 400 26px/1.35 var(--serif); margin: 0; max-width: 22em; color: var(--body); }
+  footer { border-top: 3px double var(--ink); padding: 20px 0 44px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  footer a { margin-left: 18px; }
+
+  @media (max-width: 900px) {
+    .lead, .install, .try-intro { grid-template-columns: 1fr; gap: 20px; }
+    .themes { justify-content: flex-start; max-width: none; }
+    .themes .label { text-align: left; }
+    .columns { grid-template-columns: 1fr; }
+    .columns article { border-left: 0; padding: 0 0 18px; margin-bottom: 18px; border-bottom: 1px solid var(--rule); }
+    .columns article:last-child { border-bottom: 0; }
+    .demo { grid-template-columns: 1fr 1.3fr; }
+    .demo .hint { left: calc(100% / 4.6); }
+    .demo .src { display: none; }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 0 18px; }
+    .dateline nav, .masthead .motto { display: none; }
+    .masthead .name { font-size: 46px; }
+    .lead { padding-top: 18px; }
+    .demo { grid-template-columns: 1fr; grid-template-rows: auto 300px; height: auto; }
+    .demo .list { border: 0; border-bottom: 1px solid var(--line); padding: 10px 6px 8px; }
+    .demo .list h4, .demo .list .count { display: none; }
+    .demo .row { display: none; }
+    .demo .row.on, .demo .row.on + .row { display: block; }
+    .demo .rhead { padding: 16px 18px 8px; }
+    .demo .rhead h5 { font-size: 20px; }
+    .demo .rbody { padding: 4px 18px 18px; }
+    .demo .hint { display: none; }
+    .tabs { gap: 0; }
+    .tabs button { padding: 10px 9px; font-size: 13px; }
+    .tabs button small { display: none; }
+    .controls .status { width: 100%; margin-left: 0; }
+    .cmd pre { padding-right: 16px; padding-top: 44px; }
+    .closing { grid-template-columns: 1fr; }
+    .closing img { width: 110px; }
+    footer a { margin: 0 14px 0 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .demo, .demo * { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="dateline">
+    <span id="today">Free &amp; open source</span>
+    <nav aria-label="Sections"><a href="#try">Try the keys</a><a href="#install">Install</a><a href="https://github.com/stephenhowells/paper">GitHub</a></nav>
+  </div>
+
+  <header class="masthead">
+    <p class="name"><img src="/icon.svg" alt="">Paper</p>
+    <p class="motto">All the news you chose to follow, and nothing else.</p>
+  </header>
+
+  <main>
+  <section class="lead">
+    <div>
+      <span class="kicker">For Arch Linux &amp; Omarchy</span>
+      <h1>A reader that gets out of the way <em>of the reading.</em></h1>
+    </div>
+    <div>
+      <p class="standfirst">Paper is a calm, keyboard-first RSS reader for Miniflux. A native app with your sources, your articles and a comfortable reading column, in your desktop's own theme.</p>
+      <div class="actions">
+        <a class="btn solid" href="#install">Install Paper</a>
+        <a class="btn" href="https://github.com/stephenhowells/paper">Source on GitHub</a>
+        <span class="note">0.1.0 · MIT</span>
+      </div>
+    </div>
+  </section>
+
+  <figure class="plate">
+    <div class="frame">
+      <picture>
+        <source media="(max-width: 640px)" srcset="/img/article-dark.webp" width="760" height="956">
+        <img src="/img/window-1280.webp" srcset="/img/window-1280.webp 1280w, /img/window-2400.webp 2400w" sizes="(max-width: 1180px) 100vw, 1116px"
+             width="2400" height="1500" alt="Paper's window: sources, the unread list, and a Spyglass article, half in its dark theme and half in its light one">
+      </picture>
+    </div>
+    <figcaption>Paper with Spyglass, Six Colors, kottke.org and friends, dark on the left and light on the right. Articles as their feeds publish them.</figcaption>
+  </figure>
+
+  <hr class="section-rule">
+  <div class="section-head"><h2>In this edition</h2><span>Three panes, one quiet column</span></div>
+  <div class="columns">
+    <article>
+      <h3>The article is the interface</h3>
+      <p>Every article is set in Literata at a measure your eyes can follow, with the chrome out of sight. Actions wait in the margin until your pointer goes looking for them.</p>
+      <p>When a feed sends only a summary, <kbd>F</kbd> fetches the whole piece through Miniflux, once or for every article in that feed.</p>
+    </article>
+    <article>
+      <h3>Every action has a key</h3>
+      <p>Move with <kbd>J</kbd> and <kbd>K</kbd>, read on with <kbd>Space</kbd>, star with <kbd>S</kbd>. <kbd>V</kbd> slides the original web page in over the article, and <kbd>Esc</kbd> sends it away.</p>
+      <p>On a touchpad, two fingers swipe panes open and shut, and drag a web page off.</p>
+    </article>
+    <article>
+      <h3>At home on your desktop</h3>
+      <p>On Omarchy, Paper follows the theme, accent, text size and language as you change them. Elsewhere on Arch it brings its own light and dark, a <kbd>D</kbd> apart.</p>
+      <p>Pictures download ahead of you and stay cached, so what has loaded stays readable offline.</p>
+    </article>
+  </div>
+
+  <hr class="section-rule" id="try">
+  <div class="section-head"><h2>Try the keys</h2><span>A small working copy</span></div>
+  <div class="try-intro">
+    <div>
+      <h3>Click in, then read with your keyboard.</h3>
+      <p>The keys below work while the window has focus; <kbd>Esc</kbd> or a click elsewhere gives them back to the page. The buttons do the same on a touch screen.</p>
+    </div>
+    <div class="themes" role="group" aria-label="Theme for the demo window">
+      <span class="label">Wear an Omarchy theme</span>
+    </div>
+  </div>
+
+  <div class="demo" id="demo" tabindex="0" role="group" aria-label="Paper demo window" aria-describedby="demoHelp">
+    <div class="src" aria-hidden="true">
+      <div class="on"><span>Unread</span><span id="unreadCount">5</span></div><div><span>Starred</span><span id="starCount">1</span></div><div><span>Today</span><span>3</span></div>
+      <div class="cat"><span>Design</span></div><div><span>The Margin</span><span>2</span></div><div><span>Field Notes</span><span>1</span></div>
+      <div class="cat"><span>Science</span></div><div><span>Low Orbit</span><span>1</span></div>
+      <div class="cat"><span>Home</span></div><div><span>Slow Kitchen</span><span>1</span></div>
+    </div>
+    <div class="list"><h4>Unread</h4><div class="count" id="listCount"></div><div id="rows"></div></div>
+    <div class="reader">
+      <div class="rhead"><div class="feed"><span id="rFeed"></span><span id="rMeta"></span></div><h5 id="rTitle"></h5></div>
+      <div class="rbody" id="rBody"></div>
+    </div>
+    <span class="hint" aria-hidden="true">Click here, then press J</span>
+  </div>
+  <p id="demoHelp" class="sr">While this window has focus: J and K move between articles, Space pages down and then opens the next unread, S stars, M marks read or unread, Escape leaves.</p>
+  <div class="controls" aria-label="Demo controls">
+    <button type="button" data-act="prev"><kbd>K</kbd>Previous</button>
+    <button type="button" data-act="next"><kbd>J</kbd>Next</button>
+    <button type="button" data-act="page"><kbd>Space</kbd>Read on</button>
+    <button type="button" data-act="star"><kbd>S</kbd>Star</button>
+    <button type="button" data-act="read"><kbd>M</kbd>Read, unread</button>
+    <span class="status" id="status" role="status" aria-live="polite"></span>
+  </div>
+
+  <hr class="section-rule" id="install">
+  <div class="section-head"><h2>Install</h2><span>Signed packages, delivered by pacman</span></div>
+  <div class="install">
+    <div>
+      <h3>Paper reads from your Miniflux.</h3>
+      <div class="needs">
+        <strong>Before you install</strong>
+        <ul>
+          <li>A <a href="https://miniflux.app">Miniflux</a> server of your own, or a hosted Miniflux account. Miniflux fetches the feeds; Paper reads them.</li>
+          <li>Arch Linux, or a distribution built on it, on x86_64.</li>
+          <li>A Wayland desktop. Paper is tuned for Omarchy and runs on any other.</li>
+        </ul>
+      </div>
+      <p class="aur">On the AUR soon: <code>paper-reader</code> is ready and goes up once the AUR reopens new account registration.</p>
+    </div>
+    <div>
+      <div class="tabs" role="tablist" aria-label="How to install">
+        <button role="tab" id="t-repo" aria-controls="p-repo" aria-selected="true">Repository<small>recommended</small></button>
+        <button role="tab" id="t-pkg" aria-controls="p-pkg" aria-selected="false" tabindex="-1">Single package</button>
+        <button role="tab" id="t-src" aria-controls="p-src" aria-selected="false" tabindex="-1">From source</button>
+      </div>
+
+      <div class="panel" id="p-repo" role="tabpanel" aria-labelledby="t-repo">
+        <ol class="steps">
+          <li><h4>Trust Paper's release key</h4>
+            <p>Every package and the repository itself are signed with this key, and pacman refuses anything it didn't sign. Check that the fingerprint matches the one in the <a href="https://github.com/stephenhowells/paper#install">README on GitHub</a> before you sign it locally.</p>
+            <div class="fpr" aria-label="Fingerprint">174A A6DC B537 9369 E06C 7C2E 8405 ADB7 585F 8EC9</div>
+            <div class="cmd"><pre>curl -sL https://github.com/stephenhowells/paper/releases/download/repo/paper-reader.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
+          <li><h4>Add the repository</h4>
+            <p>This adds Paper's repository to <code>/etc/pacman.conf</code>, so pacman looks there for updates alongside Arch's own.</p>
+            <div class="cmd"><pre>printf '\n[paper-reader]\nServer = https://github.com/stephenhowells/paper/releases/download/repo\n' | sudo tee -a /etc/pacman.conf</pre><button type="button">Copy</button></div></li>
+          <li><h4>Install, with a full upgrade</h4>
+            <p><code>-Syu</code> upgrades the rest of your system too, because Arch doesn't support partial upgrades. From then on, every <code>pacman -Syu</code> brings new versions of Paper.</p>
+            <div class="cmd"><pre>sudo pacman -Syu paper-reader</pre><button type="button">Copy</button></div></li>
+        </ol>
+      </div>
+
+      <div class="panel" id="p-pkg" role="tabpanel" aria-labelledby="t-pkg" hidden>
+        <ol class="steps">
+          <li><h4>Trust Paper's release key</h4>
+            <p>The same key signs the package. Check the fingerprint against the <a href="https://github.com/stephenhowells/paper#install">README on GitHub</a>.</p>
+            <div class="fpr" aria-label="Fingerprint">174A A6DC B537 9369 E06C 7C2E 8405 ADB7 585F 8EC9</div>
+            <div class="cmd"><pre>curl -sL https://github.com/stephenhowells/paper/releases/download/repo/paper-reader.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
+          <li><h4>Install the release</h4>
+            <p>pacman downloads the package with its detached signature, <code>.pkg.tar.zst.sig</code>, and checks one against the other. Updates don't arrive by themselves this way; install each new release the same way, or use the repository.</p>
+            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.1.0/paper-reader-0.1.0-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
+        </ol>
+      </div>
+
+      <div class="panel" id="p-src" role="tabpanel" aria-labelledby="t-src" hidden>
+        <ol class="steps">
+          <li><h4>Build the release yourself</h4>
+            <p>This builds the tagged release with the same recipe the AUR will use, runs its tests, and installs the package. It needs <code>base-devel</code> and <code>git</code>.</p>
+            <div class="cmd"><pre>git clone --branch v0.1.0 https://github.com/stephenhowells/paper
+cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</button></div></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <section class="closing">
+    <img src="/img/reading.svg" alt="">
+    <p>Your feeds deserve a quieter room. Pour something warm, press <kbd>J</kbd>, and read.</p>
+  </section>
+  </main>
+
+  <footer>
+    <span>Paper is set in Literata and Instrument Sans. Made for Omarchy by Stephen Howells.</span>
+    <span><a href="https://github.com/stephenhowells/paper">GitHub</a><a href="https://github.com/stephenhowells/paper/releases">Releases</a><a href="https://miniflux.app">Miniflux</a></span>
+  </footer>
+</div>
+<script src="/app.js" defer></script>
+</body>
+</html>
