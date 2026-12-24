@@ -40,8 +40,9 @@
   .dateline nav a { text-decoration: none; margin-left: 22px; }
   .dateline nav a:hover { color: var(--ink); }
   .masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding: 18px 0 12px; border-bottom: 3px double var(--ink); }
-  .masthead .name { font: 600 clamp(44px, 6vw, 68px)/1 var(--serif); letter-spacing: -.035em; margin: 0; display: flex; align-items: center; gap: 14px; }
-  .masthead .name img { width: .62em; height: .62em; border-radius: .14em; }
+  .masthead .name { font: 600 clamp(44px, 6vw, 68px)/1 var(--serif); letter-spacing: -.035em; margin: 0; }
+  /* Centered on Literata's cap height: the bottom sits (cap - size) / 2 above the baseline */
+  .masthead .name img { display: inline-block; width: .62em; height: .62em; border-radius: .14em; margin-right: .24em; vertical-align: .06em; }
   .masthead .motto { font: italic 400 17px/1.4 var(--serif); color: var(--muted); margin: 0; text-align: right; }
 
   /* The lead, kept short so the window shows on the first screen */
