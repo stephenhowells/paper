@@ -1,0 +1,68 @@
+name: Release
+
+# A tag v<version> builds the package, signs it, attaches it to that tag's
+# release, and replaces the pacman repository on the "repo" release, so
+# `pacman -Syu` brings everyone who added it up to date. Run by hand to
+# publish an existing tag again.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to publish, such as v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign and publish
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Install git and the GitHub CLI
+        run: pacman -Syu --noconfirm --needed git github-cli
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Build and sign
+        env:
+          SIGNING_KEY: ${{ secrets.PACMAN_SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "The PACMAN_SIGNING_KEY secret isn't set; run bin/signing-key once." >&2
+            exit 1
+          fi
+          packaging/release.sh "$TAG" out
+
+      - name: Attach the package to the tag's release
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Paper ${TAG#v}" --generate-notes
+          gh release upload "$TAG" --clobber out/*.pkg.tar.zst out/*.pkg.tar.zst.sig
+
+      - name: Publish the pacman repository
+        run: |
+          gh release view repo >/dev/null 2>&1 || gh release create repo --prerelease --latest=false \
+            --title "Pacman repository" \
+            --notes "Paper's pacman repository. See the README to add it; pacman reads the files here, so there's nothing to download by hand."
+          files=(out/paper-reader.db out/paper-reader.db.sig out/paper-reader.files out/paper-reader.files.sig \
+                 out/paper-reader.asc out/*.pkg.tar.zst out/*.pkg.tar.zst.sig)
+          gh release upload repo --clobber "${files[@]}"
+          # Packages from earlier releases go; they stay on their own releases.
+          keep=$(printf '%s\n' "${files[@]##*/}")
+          gh release view repo --json assets --jq '.assets[].name' | while read -r name; do
+            grep -qxF "$name" <<< "$keep" || gh release delete-asset repo "$name" --yes
+          done
+          echo "Signing key: $(cat out/paper-reader.fingerprint)"

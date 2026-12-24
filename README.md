@@ -149,7 +149,7 @@ The package is built from the last commit, so commit before building. It runs th
 
 ## Releasing
 
-`packaging/aur` holds the AUR package, which builds a tagged release from GitHub. For a release: set the version in `CMakeLists.txt` and `pkgver` in `packaging/aur/PKGBUILD`, run `makepkg --printsrcinfo > .SRCINFO` there, then tag the commit `v<version>` and push the tag. Build the package with `makepkg` in `packaging/aur` and attach it to a GitHub release for that tag. Once Paper is on the AUR, push the PKGBUILD and `.SRCINFO` there too.
+`packaging/aur` holds the AUR package, which builds a tagged release from GitHub. For a release: set the version in `CMakeLists.txt` and `pkgver` in `packaging/aur/PKGBUILD`, run `makepkg --printsrcinfo > .SRCINFO` there, then tag the commit `v<version>` and push the tag. Pushing the tag starts the release workflow, which builds and tests the package, signs it, attaches it to the tag's release, and replaces the pacman repository on the `repo` release. It signs with the `PACMAN_SIGNING_KEY` secret, which `bin/signing-key` makes once. Once Paper is on the AUR, push the PKGBUILD and `.SRCINFO` there too.
 
 ## Translations
 

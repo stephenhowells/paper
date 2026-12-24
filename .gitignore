@@ -5,3 +5,4 @@
 /packaging/aur/*
 !/packaging/aur/PKGBUILD
 !/packaging/aur/.SRCINFO
+!/packaging/release.sh

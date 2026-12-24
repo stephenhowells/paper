@@ -1,0 +1,38 @@
+#!/bin/bash
+# Makes the key that signs Paper's packages and pacman repository, once:
+# stores it as the PACMAN_SIGNING_KEY secret on GitHub for the release
+# workflow, and keeps a copy that only you can read. Needs gpg, and gh
+# signed in to an account that administers the repository.
+#   bin/signing-key
+set -euo pipefail
+
+repo=stephenhowells/paper
+backup=${XDG_DATA_HOME:-$HOME/.local/share}/paper-reader/signing-key.asc
+
+if [[ -e $backup ]]; then
+    echo "A signing key is already kept at $backup; nothing was made." >&2
+    echo "To store it on GitHub again: gh secret set PACMAN_SIGNING_KEY --repo $repo < $backup" >&2
+    exit 1
+fi
+for tool in gpg gh; do
+    command -v "$tool" >/dev/null || { echo "This needs $tool installed." >&2; exit 1; }
+done
+gh auth status >/dev/null 2>&1 || { echo "Sign gh in first: gh auth login" >&2; exit 1; }
+
+# A keyring of its own, so the key never joins your personal one.
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d)
+trap 'rm -rf "$GNUPGHOME"' EXIT
+name=$(git config user.name || echo "Paper")
+email=$(git config user.email || echo "paper@localhost")
+# No passphrase: the release workflow signs unattended.
+gpg --batch --quiet --passphrase '' --quick-generate-key "$name (Paper releases) <$email>" ed25519 sign never
+fingerprint=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')
+
+mkdir -p "$(dirname "$backup")"
+(umask 077 && gpg --batch --armor --export-secret-keys "$fingerprint" > "$backup")
+gh secret set PACMAN_SIGNING_KEY --repo "$repo" < "$backup"
+
+echo "Made the signing key $fingerprint."
+echo "It's stored on GitHub as PACMAN_SIGNING_KEY, and kept at $backup,"
+echo "readable only by you. Keep a copy somewhere safe, such as a password manager."
