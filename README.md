@@ -23,13 +23,9 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshot-light.png">
-  <img src="docs/screenshot-dark.png" alt="Paper reading a Spyglass article, with the sources and the unread list beside it">
-</picture>
+<img src="docs/screenshot.png" alt="Paper reading a Spyglass article, half in its dark theme and half in its light one">
 
-<p align="center"><sub>Light or dark to match your GitHub theme, as Paper matches your desktop's. Articles from Spyglass, Six Colors, kottke.org, Simon Willison and 512 Pixels, as their feeds publish them.</sub></p>
+<p align="center"><sub>Dark and light, split down the middle. Articles from Spyglass, Six Colors, kottke.org, Simon Willison and 512 Pixels, as their feeds publish them.</sub></p>
 
 Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app), a native Qt app for Arch Linux on Wayland. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column.
 
