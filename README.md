@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://aur.archlinux.org/packages/paper-reader"><img src="https://img.shields.io/aur/version/paper-reader?style=flat-square&label=AUR&color=1793d1" alt="AUR version"></a>
+  <a href="https://github.com/stephenhowells/paper/releases/latest"><img src="https://img.shields.io/github/v/release/stephenhowells/paper?style=flat-square&label=release&color=1793d1" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffd60a?style=flat-square" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Qt-6-41cd52?style=flat-square" alt="Qt 6">
   <img src="https://img.shields.io/badge/Wayland-native-58e1ff?style=flat-square" alt="Native Wayland">
@@ -50,13 +50,22 @@ It runs on any Arch desktop, and is tuned for [Omarchy](https://omarchy.org): th
 
 ## Install
 
-Paper needs a [Miniflux](https://miniflux.app) server of your own or a hosted Miniflux account; it has no feed fetcher of its own. On Arch, or anything built on it, install Paper from the AUR:
+Paper needs a [Miniflux](https://miniflux.app) server of your own or a hosted Miniflux account; it has no feed fetcher of its own. It runs on Arch, or anything built on it.
+
+**From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has a ready-built package. Install it with pacman, which can later update or remove it like any other package:
 
 ```bash
-yay -S paper-reader
+sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.1.0/paper-reader-0.1.0-1-x86_64.pkg.tar.zst
 ```
 
-On Omarchy you can also pick **Install → AUR** from the menu and search for `paper-reader`.
+**From source.** This builds the same package from the tagged code, runs the tests, and installs it:
+
+```bash
+git clone https://github.com/stephenhowells/paper
+cd paper/packaging/aur && makepkg -si
+```
+
+**From the AUR, eventually.** Paper's AUR package (`paper-reader`) is ready, but the AUR has closed new account registration while Arch deals with a wave of automated sign-ups. Paper will go up there once registration reopens, and then `yay -S paper-reader` (or Omarchy's **Install → AUR**) will install it and keep it current.
 
 ## Setup
 
@@ -139,7 +148,7 @@ The package is built from the last commit, so commit before building. It runs th
 
 ## Releasing
 
-`packaging/aur` holds the AUR package, which builds a tagged release from GitHub. For a release: set the version in `CMakeLists.txt`, tag the commit `v<version>` and push the tag, then set `pkgver` in `packaging/aur/PKGBUILD`, run `makepkg --printsrcinfo > .SRCINFO` there, and push both files to the AUR repository.
+`packaging/aur` holds the AUR package, which builds a tagged release from GitHub. For a release: set the version in `CMakeLists.txt` and `pkgver` in `packaging/aur/PKGBUILD`, run `makepkg --printsrcinfo > .SRCINFO` there, then tag the commit `v<version>` and push the tag. Build the package with `makepkg` in `packaging/aur` and attach it to a GitHub release for that tag. Once Paper is on the AUR, push the PKGBUILD and `.SRCINFO` there too.
 
 ## Translations
 
