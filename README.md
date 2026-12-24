@@ -4,6 +4,16 @@
 
 Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on Omarchy. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column, and it follows the Omarchy theme, language and text size as they change. Every box shares one corner, the same as the thumbnails: it follows the desktop's rounding between 6 and 10 px, so it stays gently rounded on a square desktop.
 
+## Install
+
+Paper needs a [Miniflux](https://miniflux.app) server of your own or a hosted Miniflux account; it has no feed fetcher of its own. On Omarchy or any Arch system, install Paper from the AUR:
+
+```bash
+yay -S paper-reader
+```
+
+Or pick **Install → AUR** from Omarchy's menu and search for `paper-reader`.
+
 ## Setup
 
 1. In Miniflux, open **Settings → API Keys** and create a key.
@@ -41,12 +51,12 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `N` | Subscribe to a feed or a website |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |
-| `O` | Menu: subscribe, import and export OPML, switch light and dark, change server |
+| `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, change server, connect Readwise Reader |
 | `1` `2` `3` | Show one, two or three panes |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
 
-Opening an article marks it read. A right click on a feed offers **Mark All as Read** and **Unsubscribe…**.
+Opening an article marks it read. A right click on a feed offers **Mark All as Read**, **Move to**, **Always Full Text** (for feeds that only send a summary) and **Unsubscribe…**. The menu key or `Shift+F10` opens the same menu for the selected source.
 
 ## How it behaves
 
@@ -58,16 +68,6 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **Offline**, whatever has loaded stays readable. An action that fails, such as marking read, is undone and reported at the foot of the window, never silently dropped.
 
 Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.
-
-## Install
-
-On Omarchy or any Arch system, install Paper from the AUR:
-
-```bash
-yay -S paper-reader
-```
-
-Or pick **Install → AUR** from Omarchy's menu and search for `paper-reader`.
 
 ## Build from source
 
@@ -87,11 +87,15 @@ To install it as a package instead, so pacman can update and remove it:
 cd packaging && makepkg -si
 ```
 
-To update later, `bin/update` pulls the latest code, then builds and installs the package. It also removes a copy installed by hand into `~/.local` and keeps its server and key.
+To keep a checkout's package current, `bin/update` pulls the latest code, then builds and installs the package. It also moves aside a copy installed by hand into `~/.local` and keeps its server and key.
 
 The package is built from the last commit, so commit before building. It runs the tests, and its version is the one in `CMakeLists.txt`, plus the commit count and hash unless the commit is tagged `v<version>`. The finished `paper-reader-*.pkg.tar.zst` installs on any Arch machine with `sudo pacman -U <file or URL>`.
 
 `bin/test` runs against an in-process fake Miniflux, so it needs no network. To check Paper against a real server, `build/paper_live_tests` reads `MINIFLUX_URL` and `MINIFLUX_API_KEY` and only reads (feeds, entries, one entry). With `PAPER_LIVE_WRITES=1` it also marks, stars and refreshes, so point that only at a throwaway server.
+
+## Releasing
+
+`packaging/aur` holds the AUR package, which builds a tagged release from GitHub. For a release: set the version in `CMakeLists.txt`, tag the commit `v<version>` and push the tag, then set `pkgver` in `packaging/aur/PKGBUILD`, run `makepkg --printsrcinfo > .SRCINFO` there, and push both files to the AUR repository.
 
 ## Translations
 
