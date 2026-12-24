@@ -74,6 +74,12 @@
   .columns article:last-child { padding-right: 0; }
   .columns h3 { font: 600 23px/1.2 var(--serif); letter-spacing: -.01em; margin: 0 0 10px; }
   .columns p { margin: 0 0 12px; color: var(--body); }
+  /* What the latest release added, set like a stop-press box */
+  .stop-press { display: grid; grid-template-columns: auto 1fr; gap: 8px 32px; align-items: baseline; margin-top: 36px; padding: 18px 0 4px; border-top: 1px solid var(--rule); }
+  .stop-press h3 { font: italic 500 21px/1.2 var(--serif); margin: 0; white-space: nowrap; }
+  .stop-press ul { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 32px; color: var(--body); font-size: 15px; }
+  .stop-press li { break-inside: avoid; padding: 0 0 8px 14px; position: relative; }
+  .stop-press li::before { content: ""; position: absolute; left: 0; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 
   /* The demo: a small working Paper, keys only while it has focus */
   .try-intro { display: grid; grid-template-columns: 1fr auto; gap: 32px; align-items: end; margin-bottom: 16px; }
@@ -117,7 +123,8 @@
 
   .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
   .controls button { font: 500 14px var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--rule); border-radius: var(--r); padding: 7px 11px 7px 7px; display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
-  .controls button:hover { border-color: var(--muted); }
+  .controls button:hover:not(:disabled) { border-color: var(--muted); }
+  .controls button:disabled { opacity: .45; cursor: default; }
   .controls button kbd { background: var(--paper); }
   .controls button.down kbd { transform: translateY(1px); border-bottom-width: 1px; }
   .controls .status { margin-left: auto; font-size: 13px; color: var(--muted); min-height: 1.3em; }
@@ -160,6 +167,8 @@
     .columns { grid-template-columns: 1fr; }
     .columns article { border-left: 0; padding: 0 0 18px; margin-bottom: 18px; border-bottom: 1px solid var(--rule); }
     .columns article:last-child { border-bottom: 0; }
+    .stop-press { grid-template-columns: 1fr; margin-top: 0; }
+    .stop-press ul { columns: 1; }
     .demo { grid-template-columns: 1fr 1.3fr; }
     .demo .hint { left: calc(100% / 4.6); }
     .demo .src { display: none; }
@@ -235,19 +244,35 @@
     <article>
       <h3>The article is the interface</h3>
       <p>Every article is set in Literata at a measure your eyes can follow, with the chrome out of sight. Actions wait in the margin until your pointer goes looking for them.</p>
+      <p>Paper keeps your place. Resize the window, change the reading size with <kbd>Ctrl</kbd> <kbd>+</kbd>, or come back to an article later, and the line you were on stays where it was. <kbd>I</kbd> opens any picture full size.</p>
       <p>When a feed sends only a summary, <kbd>F</kbd> fetches the whole piece through Miniflux, once or for every article in that feed.</p>
     </article>
     <article>
       <h3>Every action has a key</h3>
       <p>Move with <kbd>J</kbd> and <kbd>K</kbd>, read on with <kbd>Space</kbd>, star with <kbd>S</kbd>. <kbd>V</kbd> slides the original web page in over the article, and <kbd>Esc</kbd> sends it away.</p>
+      <p><kbd>G</kbd> <kbd>G</kbd> or <kbd>Ctrl</kbd> <kbd>P</kbd> goes to any feed by name, and <kbd>G</kbd> <kbd>L</kbd> opens any link in the article. <kbd>A</kbd> marks a list read at once, and <kbd>Z</kbd> takes it back.</p>
       <p>On a touchpad, two fingers swipe panes open and shut, and drag a web page off.</p>
     </article>
     <article>
       <h3>At home on your desktop</h3>
       <p>On Omarchy, Paper follows the theme, accent, text size and language as you change them. Elsewhere on Arch it brings its own light and dark, a <kbd>D</kbd> apart.</p>
-      <p>Pictures download ahead of you and stay cached, so what has loaded stays readable offline.</p>
+      <p>Pictures download ahead of you and stay cached, so what has loaded stays readable offline. A feed Miniflux can't fetch says so quietly, and <em>Edit Feed</em> mends it without a trip to the web.</p>
     </article>
   </div>
+
+  <aside class="stop-press" aria-labelledby="new02">
+    <h3 id="new02">New in 0.2</h3>
+    <ul>
+      <li>Your place kept through resizing, a new size and full text</li>
+      <li>Any feed by name: <kbd>G</kbd> <kbd>G</kbd> or <kbd>Ctrl</kbd> <kbd>P</kbd></li>
+      <li>Links by key: <kbd>G</kbd> <kbd>L</kbd></li>
+      <li>Pictures full size: <kbd>I</kbd></li>
+      <li>Reading size: <kbd>Ctrl</kbd> <kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></li>
+      <li>Mark read at once, undo with <kbd>Z</kbd></li>
+      <li>Folding categories, oldest first, hide read</li>
+      <li>Feed health and <em>Edit Feed</em></li>
+    </ul>
+  </aside>
 
   <hr class="section-rule" id="try">
   <div class="section-head"><h2>Try the keys</h2><span>A small working copy</span></div>
@@ -275,13 +300,15 @@
     </div>
     <span class="hint" aria-hidden="true">Click here, then press J</span>
   </div>
-  <p id="demoHelp" class="sr">While this window has focus: J and K move between articles, Space pages down and then opens the next unread, S stars, M marks read or unread, Escape leaves.</p>
+  <p id="demoHelp" class="sr">While this window has focus: J and K move between articles, Space pages down and then opens the next unread, S stars, M marks read or unread, A marks everything read, Z undoes that, Escape leaves.</p>
   <div class="controls" aria-label="Demo controls">
     <button type="button" data-act="prev"><kbd>K</kbd>Previous</button>
     <button type="button" data-act="next"><kbd>J</kbd>Next</button>
     <button type="button" data-act="page"><kbd>Space</kbd>Read on</button>
     <button type="button" data-act="star"><kbd>S</kbd>Star</button>
     <button type="button" data-act="read"><kbd>M</kbd>Read, unread</button>
+    <button type="button" data-act="all"><kbd>A</kbd>All read</button>
+    <button type="button" data-act="undo" disabled><kbd>Z</kbd>Undo</button>
     <span class="status" id="status" role="status" aria-live="polite"></span>
   </div>
 

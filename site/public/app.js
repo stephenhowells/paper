@@ -88,6 +88,27 @@ const actions = {
   prev() { open(at - 1); say(articles[at].title); },
   star() { const a = articles[at]; a.starred = !a.starred; drawList(); say(a.starred ? "Starred" : "Unstarred"); },
   read() { const a = articles[at]; a.unread = !a.unread; drawList(); say(a.unread ? "Marked as unread" : "Marked as read"); },
+  // A: everything read at once; Z puts back exactly those, for a few seconds.
+  all() {
+    const marked = articles.filter(a => a.unread);
+    if (!marked.length) { say("Nothing left unread"); return; }
+    marked.forEach(a => { a.unread = false; });
+    undo = marked;
+    undoButton.disabled = false;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => { undo = []; undoButton.disabled = true; }, 8000);
+    drawList();
+    say(`${marked.length} marked as read. Z to undo.`);
+  },
+  undo() {
+    if (!undo.length) return;
+    undo.forEach(a => { a.unread = true; });
+    say(`${undo.length} marked as unread again`);
+    undo = [];
+    undoButton.disabled = true;
+    clearTimeout(undoTimer);
+    drawList();
+  },
   // Space: a page down in the article, then the next unread, as in Paper.
   page() {
     if (body.scrollTop + body.clientHeight < body.scrollHeight - 4) {
@@ -100,7 +121,9 @@ const actions = {
     open(any); say(articles[at].title);
   },
 };
-const keys = { j: "next", k: "prev", " ": "page", s: "star", m: "read" };
+const keys = { j: "next", k: "prev", " ": "page", s: "star", m: "read", a: "all", z: "undo" };
+const undoButton = document.querySelector('.controls [data-act="undo"]');
+let undo = [], undoTimer = 0;
 
 // Keys belong to the demo only while it has focus.
 demo.addEventListener("keydown", (e) => {
@@ -113,7 +136,7 @@ demo.addEventListener("keydown", (e) => {
   const button = document.querySelector(`.controls [data-act="${act}"]`);
   button.classList.add("down"); setTimeout(() => button.classList.remove("down"), 130);
 });
-demo.addEventListener("focus", () => { demo.classList.add("active"); say("Keys on: J, K, Space, S, M. Esc to leave."); });
+demo.addEventListener("focus", () => { demo.classList.add("active"); say("Keys on: J, K, Space, S, M, A, Z. Esc to leave."); });
 demo.addEventListener("blur", () => { demo.classList.remove("active"); say(""); });
 rows.addEventListener("click", (e) => { const r = e.target.closest(".row"); if (r) { open(+r.dataset.i); demo.focus({ preventScroll: true }); } });
 document.querySelectorAll(".controls button").forEach(b => b.addEventListener("click", () => actions[b.dataset.act]()));
