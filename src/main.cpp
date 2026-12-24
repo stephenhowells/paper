@@ -56,6 +56,12 @@ int main(int argc, char *argv[]) {
     // Thumbnails load through the engine's network; kept on disk, they show
     // at once the next time, and offline.
     CachedNetworkFactory thumbnails(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbnails");
+    // A page in the reader swiped away, and the panes swiped shut and open.
+    // Made before the engine, so they outlive the bindings that read them.
+    SwipeGesture swipe, paneSwipe;
+    swipe.setObjectName("sheet");
+    paneSwipe.setObjectName("panes");
+    WheelClock wheelClock;
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&thumbnails);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
@@ -63,11 +69,6 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
-    // A page in the reader swiped away, and the panes swiped shut and open.
-    SwipeGesture swipe, paneSwipe;
-    swipe.setObjectName("sheet");
-    paneSwipe.setObjectName("panes");
-    WheelClock wheelClock;
     engine.rootContext()->setContextProperty("wheelClock", &wheelClock);
     engine.rootContext()->setContextProperty("swipe", &swipe);
     engine.rootContext()->setContextProperty("paneSwipe", &paneSwipe);
