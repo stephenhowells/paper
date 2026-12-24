@@ -82,11 +82,13 @@ Popup {
                             { keys: "G  U", action: qsTr("Go to Unread") },
                             { keys: "G  S", action: qsTr("Go to Starred") },
                             { keys: "G  T", action: qsTr("Go to Today") },
+                            { keys: "G  G", action: qsTr("Go to any source by name") },
                             { keys: "H  L", action: qsTr("Move between panes") },
                             { keys: "Space", action: qsTr("Page down, then the next unread") },
                             { keys: "Shift  Space", action: qsTr("Page up") },
                             { keys: "Enter", action: qsTr("Read the selected article") },
                             { keys: "1  2  3", action: qsTr("Show one, two or three panes") },
+                            { keys: "Ctrl  +  −  0", action: qsTr("Larger, smaller or usual reading size") },
                             { keys: "/", action: qsTr("Search") },
                             { keys: "Esc", action: qsTr("Close the page, clear the search, or go back") },
                             { keys: "?", action: qsTr("Show or hide the shortcuts") },
@@ -96,9 +98,13 @@ Popup {
                             { keys: "M", action: qsTr("Mark read or unread") },
                             { keys: "S", action: qsTr("Star or unstar") },
                             { keys: "A", action: qsTr("Mark all as read") },
+                            { keys: "Shift  A", action: qsTr("Mark older ones as read") },
+                            { keys: "Z", action: qsTr("Undo marking as read") },
                             { keys: "V", action: qsTr("Show the original here") },
                             { keys: "Shift  V", action: qsTr("Open in your browser") },
-                            { keys: "C", action: qsTr("Copy the link") }
+                            { keys: "C", action: qsTr("Copy the link") },
+                            { keys: "G  L", action: qsTr("Open a link in the article") },
+                            { keys: "I", action: qsTr("Show a picture full size") }
                         ].concat(backend.readerConnected ? [
                             { keys: "W", action: qsTr("Send to Readwise Reader") }
                         ] : []).concat([

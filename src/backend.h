@@ -5,10 +5,12 @@
 #include <QDateTime>
 #include <QHash>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QObject>
 #include <QPointer>
 #include <QQuickItem>
 #include <QSet>
+#include <QTimer>
 #include <QVariantMap>
 
 #include "articlehtml.h"
@@ -60,6 +62,12 @@ class Backend : public QObject {
     Q_PROPERTY(int imageWidth READ imageWidth WRITE setImageWidth NOTIFY imageWidthChanged)
     // How a picture on its way is drawn, from the theme: {fill, ink, radius}.
     Q_PROPERTY(QVariantMap placeholder READ placeholder WRITE setPlaceholder NOTIFY placeholderChanged)
+    // The reading type's size, a share of the desktop's (Ctrl +, - and 0).
+    Q_PROPERTY(double readingScale READ readingScale WRITE setReadingScale NOTIFY readingScaleChanged)
+    // The categories folded in the sources, by id.
+    Q_PROPERTY(QVariantList folded READ folded NOTIFY foldedChanged)
+    // The last Mark as Read can still be taken back (Z).
+    Q_PROPERTY(bool undoable READ undoable NOTIFY undoableChanged)
 
 public:
     // Tests pass a temp config file and a fake file picker.
@@ -103,6 +111,10 @@ public:
     QVariantMap placeholder() const { return m_placeholder; }
     void setPlaceholder(const QVariantMap &placeholder);
     void setImageWidth(int width);
+    double readingScale() const { return m_readingScale; }
+    void setReadingScale(double scale);
+    QVariantList folded() const;
+    bool undoable() const { return !m_undoIds.isEmpty(); }
 
     // Where the server address and key are kept, readable by the user only.
     static QString defaultConfigFile();
@@ -154,6 +166,33 @@ public:
     Q_INVOKABLE void moveFeed(qint64 feedId, qint64 categoryId);
     // Everything in a feed or category marked read, shown or not.
     Q_INVOKABLE void markSourceRead(int kind, qint64 id);
+    // Every article in the list published before the one open.
+    Q_INVOKABLE void markOlderRead();
+    // Puts back as unread what the last Mark as Read changed.
+    Q_INVOKABLE void undoMarkRead();
+    // The list again, without asking Miniflux to fetch the feeds, when the
+    // window comes back after a while: the counts, and the articles when
+    // none is open.
+    Q_INVOKABLE void refreshQuietly();
+    Q_INVOKABLE void setFolded(qint64 categoryId, bool folded);
+    // A source's own way of listing: {hideRead, oldestFirst}.
+    Q_INVOKABLE QVariantMap listOptions(int kind, qint64 id) const;
+    Q_INVOKABLE void setListOption(int kind, qint64 id, const QString &name, bool on);
+    // A feed's settings as Miniflux has them: title, feedUrl, siteUrl,
+    // scraperRules, disabled, and error, why it last couldn't be fetched.
+    Q_INVOKABLE QVariantMap feedInfo(qint64 feedId) const;
+    // Writes a feed's title, feedUrl, scraperRules and disabled; answered
+    // by feedUpdated with the same request number.
+    Q_INVOKABLE int updateFeed(qint64 feedId, const QVariantMap &changes);
+    // One feed fetched by Miniflux now, then the sources again.
+    Q_INVOKABLE void refreshFeed(qint64 feedId);
+    // The open article's links: {text, url, host}.
+    Q_INVOKABLE QVariantList articleLinks() const;
+    // The open article's pictures that have arrived: {source, caption,
+    // width, height}, source drawn at full size.
+    Q_INVOKABLE QVariantList figures() const;
+    // Which of figures() the reader's text shows at x, y; -1 for none.
+    Q_INVOKABLE int figureAt(QQuickItem *text, qreal x, qreal y) const;
     // Every article of the feed in its full text, fetched by Miniflux from
     // its site, or back to the feed's own; the ones stored already too.
     Q_INVOKABLE void setFullText(qint64 feedId, bool on);
@@ -194,6 +233,12 @@ signals:
     void fetchingContentChanged();
     void imageWidthChanged();
     void placeholderChanged();
+    void readingScaleChanged();
+    void foldedChanged();
+    void undoableChanged();
+    // Articles marked read that Z can put back, said in a line.
+    void undoOffered(const QString &text);
+    void feedUpdated(int request, const QString &error);
     // Something the user should know: an action done, or one that failed.
     void notice(const QString &text, bool error);
     // Each feed as {title, url, type, subscribed}; or why none were found.
@@ -225,8 +270,20 @@ private:
 
     void loadSources(std::function<void()> then = {});
     void loadEntries(bool reset);
-    void markAllByIds(const QUrlQuery &filter, QJsonArray ids, const Miniflux::Callback &done);
-    void markBatch(const QJsonArray &ids, int from, const Miniflux::Callback &done);
+    using IdsCallback = std::function<void(const Miniflux::Reply &reply, const QJsonArray &ids)>;
+    // Every unread article the filter names marked read, by id, so the
+    // marks can be taken back; `key`, when set, is the list they must
+    // still be in.
+    void markFilteredRead(QUrlQuery filter, const QString &key);
+    void markAllByIds(const QUrlQuery &filter, QJsonArray ids, const IdsCallback &done);
+    void markBatch(const QJsonArray &ids, int from, bool unread, const Miniflux::Callback &done);
+    // The rows listed among `ids` shown read or unread, the list's length
+    // kept right where reading takes rows out of its filter.
+    void applyRead(const QJsonArray &ids, bool unread, bool sameList);
+    void clearUndo();
+    // Lists that show unread articles only: reading one takes it out.
+    bool unreadOnly(const View &view) const;
+    QString optionsKey(int kind, qint64 id) const { return QStringLiteral("%1:%2").arg(kind).arg(id); }
     void showList(Source::Kind kind, qint64 id, int index, const QString &search);
     QUrlQuery entryQuery(const View &view) const;
     View shownView() const { return {m_kind, m_kindId, m_sourceIndex, m_search}; }
@@ -372,6 +429,19 @@ private:
     // Pictures that couldn't be fetched or read, left out until tried again.
     QSet<QUrl> m_imageFailed;
     QVariantMap m_placeholder;
+    double m_readingScale = 1.0;
+    QSet<qint64> m_folded;
+    // Each source's listing options, by optionsKey.
+    QJsonObject m_listOptions;
+    // What the last Mark as Read changed, and the list it was in.
+    QJsonArray m_undoIds;
+    QString m_undoKey;
+    QTimer *m_undoTimer = nullptr;
+    // When the lists were last loaded, for refreshQuietly.
+    QDateTime m_lastLoad;
+    // Each feed as Miniflux last described it.
+    QHash<qint64, QJsonObject> m_feedJson;
+    int m_feedRequest = 0;
     void imageDecoded(const QUrl &url, const QImage &image);
     void fetchImage(const QUrl &url);
     QSet<QUrl> m_imageRequests;

@@ -695,7 +695,7 @@ private slots:
         backend->markAllRead(backend->listKey());
         backend->toggleRead();
         const qint64 kept = backend->entries()->at(0).id;
-        QTRY_VERIFY(!server.requests.filter("mark-all-as-read").isEmpty());
+        QTRY_VERIFY(!server.requests.filter("/v1/entries/ids?").isEmpty());
         QTRY_COMPARE(server.find(kept)->value("status").toString(), QString("unread"));
         QTest::qWait(400);
         QCOMPARE(server.find(kept)->value("status").toString(), QString("unread"));
@@ -803,7 +803,7 @@ private slots:
         QTRY_VERIFY(!backend->offline());
     }
 
-    void markAllReadUsesTheRightCall() {
+    void markAllReadMarksWhatWasListed() {
         FakeMiniflux server;
         server.seed();
         QTemporaryDir dir;
@@ -824,20 +824,119 @@ private slots:
         QTRY_VERIFY(!backend->loading());
         QVERIFY(server.requests.filter("mark-all-as-read").isEmpty());
 
+        // A feed by the ids of its unread articles, which Z can put back.
         backend->selectSource(backend->sources()->find(Source::Feed, 20));
         QTRY_VERIFY(!backend->loading());
+        QSignalSpy offered(backend.get(), &Backend::undoOffered);
         backend->markAllRead(backend->listKey());
-        QTRY_VERIFY(server.requests.contains("PUT /v1/feeds/20/mark-all-as-read"));
         QTRY_COMPARE(backend->sources()->at(backend->sources()->find(Source::Feed, 20)).unread, 0);
+        QVERIFY(server.requests.filter("/v1/entries/ids?").value(0).contains("feed_id=20"));
         QCOMPARE(backend->sources()->at(0).unread, 6);
+        QCOMPARE(offered.size(), 1);
+        QVERIFY(backend->undoable());
+        for (int row = 0; row < backend->entries()->rowCount(); ++row)
+            QVERIFY(!backend->entries()->at(row).unread);
+        // Undo puts back exactly those three: the one read before stays read.
+        backend->undoMarkRead();
+        QVERIFY(!backend->undoable());
+        QTRY_COMPARE(backend->sources()->at(backend->sources()->find(Source::Feed, 20)).unread, 3);
+        QCOMPARE(server.find(112)->value("status").toString(), QString("read"));
+        int unreadRows = 0;
+        for (int row = 0; row < backend->entries()->rowCount(); ++row)
+            unreadRows += backend->entries()->at(row).unread;
+        QCOMPARE(unreadRows, 3);
 
         // Starred by the ids of its unread articles: the others stay unread.
         backend->selectSource(1);
         QTRY_VERIFY(!backend->loading());
         backend->markAllRead(backend->listKey());
         QTRY_COMPARE(backend->sources()->at(1).unread, 0);
-        QVERIFY(server.requests.filter("/v1/entries/ids?").value(0).contains("starred=true&status=unread"));
-        QTRY_COMPARE(backend->sources()->at(0).unread, 4);
+        QVERIFY(server.requests.filter("/v1/entries/ids?").last().contains("starred=true&status=unread"));
+        QTRY_COMPARE(backend->sources()->at(0).unread, 6);
+    }
+
+    void markOlderReadLeavesNewerOnes() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+
+        // In Unread, from the third article down: the two above stay unread,
+        // and the ones read leave the list without breaking its paging.
+        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 9);
+        backend->selectEntry(2);
+        const QDateTime from = backend->entries()->at(2).published;
+        QTRY_VERIFY(server.requests.filter("PUT /v1/entries").size() == 1);
+        backend->markOlderRead();
+        QTRY_VERIFY(backend->undoable());
+        for (const QJsonObject &entry : server.entries) {
+            const QDateTime published = QDateTime::fromString(entry.value("published_at").toString(), Qt::ISODate);
+            if (published.toSecsSinceEpoch() < from.toSecsSinceEpoch())
+                QCOMPARE(entry.value("status").toString(), QString("read"));
+        }
+        QVERIFY(backend->entries()->at(0).unread);
+        QVERIFY(backend->entries()->at(1).unread);
+        QVERIFY(!backend->entries()->at(3).unread);
+        QTRY_COMPARE(backend->sources()->at(0).unread, 2);
+        QVERIFY(!backend->canLoadMore());
+        QCOMPARE(backend->entries()->rowCount(), 9);
+    }
+
+    void listOptionsShapeTheList() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectSource(backend->sources()->find(Source::Feed, 10));
+        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 4);
+        const qint64 newest = backend->entries()->at(0).id;
+
+        // Oldest first, then read ones hidden; both kept with the settings.
+        backend->setListOption(Source::Feed, 10, "oldestFirst", true);
+        QTRY_VERIFY(!backend->loading() && backend->entries()->at(3).id == newest);
+        backend->setListOption(Source::Feed, 10, "hideRead", true);
+        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 3);
+        QVERIFY(server.requests.last().contains("direction=asc"));
+        Backend again(dir.path() + "/config.json");
+        QCOMPARE(again.listOptions(Source::Feed, 10).value("oldestFirst").toBool(), true);
+        QCOMPARE(again.listOptions(Source::Feed, 10).value("hideRead").toBool(), true);
+        QCOMPARE(again.listOptions(Source::Feed, 20).value("hideRead").toBool(), false);
+
+        // Reading one there takes it out of the list's paging, as in Unread.
+        backend->selectEntry(0);
+        QTRY_COMPARE(backend->sources()->at(backend->sources()->find(Source::Feed, 10)).unread, 2);
+        QCOMPARE(backend->entries()->rowCount(), 3);
+        QVERIFY(!backend->canLoadMore());
+    }
+
+    void feedsCanBeMended() {
+        FakeMiniflux server;
+        server.seed();
+        server.feeds[1].error = "dial tcp: lookup orbit.example: no such host";
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+
+        const int row = backend->sources()->find(Source::Feed, 20);
+        QCOMPARE(backend->sources()->rowAt(row).value("error").toString(), server.feeds[1].error);
+        QCOMPARE(backend->feedInfo(20).value("feedUrl").toString(), QString("https://orbit.example/feed"));
+
+        QSignalSpy updated(backend.get(), &Backend::feedUpdated);
+        const int request = backend->updateFeed(20, {{"title", "  Low Orbit Daily "}, {"scraperRules", "article"},
+                                                     {"disabled", true}});
+        QTRY_COMPARE(updated.size(), 1);
+        QCOMPARE(updated[0][0].toInt(), request);
+        QCOMPARE(updated[0][1].toString(), QString());
+        QCOMPARE(server.feeds[1].title, QString("Low Orbit Daily"));
+        QCOMPARE(server.feeds[1].scraper, QString("article"));
+        QVERIFY(server.feeds[1].disabled);
+        // The address was left alone, as it wasn't asked to change.
+        QCOMPARE(server.feeds[1].url, QString("https://orbit.example/feed"));
+        QTRY_COMPARE(backend->sources()->rowAt(backend->sources()->find(Source::Feed, 20)).value("title").toString(),
+                     QString("Low Orbit Daily"));
+        QVERIFY(backend->sources()->rowAt(backend->sources()->find(Source::Feed, 20)).value("disabled").toBool());
     }
 
     void searchLooksThroughEverything() {
@@ -1623,28 +1722,32 @@ private slots:
         QCOMPARE(backend.searchText(), QString());
         QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
 
-        // Mark all read asks first, and Escape answers no.
-        auto *confirm = window->findChild<QObject *>("confirm");
+        // Mark all read acts at once and offers to take it back, which Z does.
+        auto *toast = window->findChild<QObject *>("toast");
+        const int unread = backend.sources()->at(0).unread;
         QTest::keyClick(window, Qt::Key_A);
+        QTRY_VERIFY(backend.undoable());
+        QTRY_VERIFY(toast->property("shown").toBool());
+        QVERIFY(toast->property("actionText").toString().startsWith("Undo"));
+        QTRY_VERIFY(backend.sources()->at(0).unread < unread);
+        QTest::keyClick(window, Qt::Key_Z);
+        QVERIFY(!backend.undoable());
+        QTRY_COMPARE(backend.sources()->at(0).unread, unread);
+
+        // A question asked is answered no by Escape, and by Return on Cancel.
+        auto *confirm = window->findChild<QObject *>("confirm");
+        QMetaObject::invokeMethod(window, "askUnsubscribe", Q_ARG(QVariant, 20), Q_ARG(QVariant, "Low Orbit"));
         QTRY_VERIFY(confirm->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!confirm->property("visible").toBool());
-        // So does Return on Cancel, and Return on the action answers yes.
-        QTest::keyClick(window, Qt::Key_A);
+        QMetaObject::invokeMethod(window, "askUnsubscribe", Q_ARG(QVariant, 20), Q_ARG(QVariant, "Low Orbit"));
         QTRY_VERIFY(confirm->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Tab);
         QTRY_COMPARE(window->activeFocusItem()->objectName(), QString("cancelButton"));
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!confirm->property("visible").toBool());
         QTest::qWait(100);
-        QVERIFY(server.requests.filter("mark-all-as-read").isEmpty());
-        QVERIFY(server.requests.filter("entries/ids").isEmpty());
-        QTest::keyClick(window, Qt::Key_A);
-        QTRY_VERIFY(confirm->property("opened").toBool());
-        QTest::keyClick(window, Qt::Key_Return);
-        QTRY_VERIFY(!server.requests.filter("mark-all-as-read").isEmpty()
-                    || !server.requests.filter("entries/ids").isEmpty());
-        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QVERIFY(server.requests.filter("DELETE").isEmpty());
 
         auto *subscribe = window->findChild<QObject *>("subscribeDialog");
         QTest::keyClick(window, Qt::Key_N);
@@ -1666,6 +1769,130 @@ private slots:
     // A wheel's notch scrolls a few lines even though Wayland also reports it
     // as 15 px, which is all Qt would scroll; a touchpad's gesture goes
     // further than the fingers, and on after them.
+    void windowKeepsThePlaceAndFindsTheWay() {
+        FakeMiniflux server;
+        server.seed();
+        // A long article with links and two figures, newest of all.
+        QString body;
+        for (int i = 0; i < 80; ++i)
+            body += QStringLiteral("<p>Paragraph %1 says something worth reading slowly, at length, and "
+                                   "then a little more.</p>").arg(i);
+        body.insert(body.indexOf("<p>Paragraph 3 "), QStringLiteral("<p><img src=\"%1/img/900.png\" alt=\"A chart\"></p>").arg(server.url()));
+        body.insert(body.indexOf("<p>Paragraph 50 "), QStringLiteral("<p><img src=\"%1/img/901.png\" title=\"A map\"></p>").arg(server.url()));
+        body += "<p>See <a href=\"https://margin.example/one\">the first essay</a> and "
+                "<a href=\"https://elsewhere.example/two\">another</a>.</p>";
+        QJsonObject long_ = server.entry(900, server.feeds[0], "A long one", QDateTime::currentDateTimeUtc().addSecs(60), true, false);
+        long_.insert("content", body);
+        server.entries.append(long_);
+        for (const char *name : {"/img/900.png", "/img/901.png"}) {
+            QImage picture(800, 500, QImage::Format_RGB32);
+            picture.fill(Qt::darkCyan);
+            QBuffer buffer;
+            buffer.open(QIODevice::WriteOnly);
+            picture.save(&buffer, "PNG");
+            server.files.insert(name, buffer.data());
+        }
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 10 && !w.backend->loading());
+        auto *reader = item(w.window->contentItem(), "reader");
+        auto *body_ = item(w.window->contentItem(), "articleBody");
+        QQuickItem *flick = body_;
+        while (flick && !flick->inherits("QQuickFlickable"))
+            flick = flick->parentItem();
+        QVERIFY(flick);
+
+        w.backend->selectEntry(0);
+        QTRY_COMPARE(w.backend->figures().size(), 2);
+        QCOMPARE(w.backend->figures().at(0).toMap().value("caption").toString(), QString("A chart"));
+        QCOMPARE(w.backend->figures().at(1).toMap().value("caption").toString(), QString("A map"));
+
+        // The words at the top of the view, in the article's text.
+        const auto topWords = [&] {
+            const qreal y = flick->property("contentY").toReal() - body_->mapToItem(flick->property("contentItem").value<QQuickItem *>(), QPointF()).y();
+            int pos = 0;
+            QMetaObject::invokeMethod(body_, "positionAt", Q_RETURN_ARG(int, pos), Q_ARG(qreal, 1), Q_ARG(qreal, y + 4));
+            QString words;
+            QMetaObject::invokeMethod(body_, "getText", Q_RETURN_ARG(QString, words), Q_ARG(int, pos), Q_ARG(int, pos + 16));
+            return words;
+        };
+        QTRY_VERIFY(flick->property("contentHeight").toReal() > 3000);
+        flick->setProperty("contentY", 1800);
+        QTest::qWait(200);
+        const QString reading = topWords();
+        QVERIFY(reading.contains("Paragraph"));
+
+        // Narrower and wider: the same line stays at the top.
+        w.window->resize(1000, 800);
+        QTRY_COMPARE(topWords(), reading);
+        w.window->resize(1280, 800);
+        QTRY_COMPARE(topWords(), reading);
+        // A larger reading size, the same.
+        QTest::keyClick(w.window, Qt::Key_Equal, Qt::ControlModifier);
+        QTRY_COMPARE(w.backend->readingScale(), 1.1);
+        QTRY_COMPARE(topWords(), reading);
+        // Another article starts at its top; coming back returns to the place.
+        w.backend->selectEntry(1);
+        QTRY_COMPARE(flick->property("contentY").toReal(), 0.0);
+        w.backend->selectEntry(0);
+        QTRY_COMPARE(topWords(), reading);
+        QTest::keyClick(w.window, Qt::Key_0, Qt::ControlModifier);
+        QTRY_COMPARE(w.backend->readingScale(), 1.0);
+
+        // I shows a figure; J steps to the next, Esc puts it back.
+        auto *figure = item(w.window->contentItem(), "figureView");
+        flick->setProperty("contentY", 0);
+        QTest::keyClick(w.window, Qt::Key_I);
+        QTRY_VERIFY(reader->property("figureShown").toBool());
+        QCOMPARE(figure->property("index").toInt(), 0);
+        QTest::keyClick(w.window, Qt::Key_J);
+        QCOMPARE(figure->property("index").toInt(), 1);
+        QCOMPARE(item(w.window->contentItem(), "figureCaption")->property("text").toString(), QString("A map"));
+        // While it shows, J doesn't move the list.
+        QCOMPARE(w.backend->entryIndex(), 0);
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!reader->property("figureShown").toBool());
+
+        // G L lists the links; Return opens one in the reader.
+        auto *picker = w.window->findChild<QObject *>("picker");
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::keyClick(w.window, Qt::Key_L);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(picker->property("items").toList().size(), 2);
+        typeText(w.window, "another");
+        QCOMPARE(picker->property("matches").toList().size(), 1);
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QCOMPARE(reader->property("page").toString(), QString("https://elsewhere.example/two"));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_COMPARE(reader->property("page").toString(), QString());
+
+        // G G goes to a source by part of its name.
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        typeText(w.window, "orb");
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTRY_COMPARE(w.backend->listTitle(), QString("Low Orbit"));
+
+        // A folded category hides its feeds, but not the one being read.
+        w.backend->setFolded(2, true);
+        auto *list = item(w.window->contentItem(), "sourceList");
+        QTRY_VERIFY(list);
+        w.backend->setFolded(1, true);
+        w.backend->selectSource(0);
+        QTRY_VERIFY(!w.backend->listPending());
+        // Down from Unread: Starred, Today, then the categories, past
+        // their folded feeds.
+        auto *sources = item(w.window->contentItem(), "sources");
+        QMetaObject::invokeMethod(sources, "step", Q_ARG(QVariant, 3));
+        QTRY_COMPARE(w.backend->sourceIndex(), w.backend->sources()->find(Source::Category, 1));
+        QMetaObject::invokeMethod(sources, "step", Q_ARG(QVariant, 1));
+        QTRY_COMPARE(w.backend->sourceIndex(), w.backend->sources()->find(Source::Category, 3));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     void windowScrollsANotchAtATime() {
         FakeMiniflux server;
         server.seed();

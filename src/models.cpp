@@ -14,6 +14,8 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
     case IconRole: return source.icon;
     case CategoryRole: return source.categoryId;
     case FullTextRole: return source.fullText;
+    case ErrorRole: return source.error;
+    case DisabledRole: return source.disabled;
     }
     return {};
 }
@@ -21,7 +23,8 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> SourceModel::roleNames() const {
     return {{KindRole, "kind"},     {IdRole, "sourceId"},     {TitleRole, "title"},
             {UnreadRole, "unread"}, {IsFeedRole, "isFeed"}, {IsCategoryRole, "isCategory"},
-            {IconRole, "icon"}, {CategoryRole, "categoryId"}, {FullTextRole, "fullText"}};
+            {IconRole, "icon"}, {CategoryRole, "categoryId"}, {FullTextRole, "fullText"},
+            {ErrorRole, "error"}, {DisabledRole, "disabled"}};
 }
 
 int SourceModel::find(Source::Kind kind, qint64 id) const {
@@ -39,9 +42,12 @@ void SourceModel::setRows(const QList<Source> &rows) {
     if (sameShape) {
         setCounts(rows);
         for (int i = 0; i < m_rows.size(); ++i)
-            if (m_rows[i].fullText != rows[i].fullText) {
+            if (m_rows[i].fullText != rows[i].fullText || m_rows[i].error != rows[i].error
+                || m_rows[i].disabled != rows[i].disabled) {
                 m_rows[i].fullText = rows[i].fullText;
-                emit dataChanged(index(i), index(i), {FullTextRole});
+                m_rows[i].error = rows[i].error;
+                m_rows[i].disabled = rows[i].disabled;
+                emit dataChanged(index(i), index(i), {FullTextRole, ErrorRole, DisabledRole});
             }
         return;
     }

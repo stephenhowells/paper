@@ -15,6 +15,9 @@ struct Source {
     QString icon;
     // Miniflux fetches each article's full text from its site.
     bool fullText = false;
+    // Why Miniflux last couldn't fetch the feed, or empty; and paused.
+    QString error = {};
+    bool disabled = false;
 };
 
 class SourceModel : public QAbstractListModel {
@@ -22,7 +25,7 @@ class SourceModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole, FullTextRole };
+    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole, FullTextRole, ErrorRole, DisabledRole };
 
     using QAbstractListModel::QAbstractListModel;
 
@@ -44,7 +47,8 @@ public:
         if (row < 0 || row >= m_rows.size())
             return {};
         const Source &s = m_rows.at(row);
-        return {{"kind", s.kind}, {"sourceId", s.id}, {"title", s.title}, {"categoryId", s.categoryId}, {"fullText", s.fullText}};
+        return {{"kind", s.kind}, {"sourceId", s.id}, {"title", s.title}, {"categoryId", s.categoryId}, {"fullText", s.fullText},
+                {"error", s.error}, {"disabled", s.disabled}, {"icon", s.icon}, {"unread", s.unread}};
     }
     Q_INVOKABLE qint64 categoryAt(int row) const {
         return row >= 0 && row < m_rows.size() && m_rows[row].kind >= Source::Category ? m_rows[row].categoryId : 0;

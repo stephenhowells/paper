@@ -6,6 +6,7 @@
 #include <QSize>
 #include <QDateTime>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <functional>
 
@@ -23,6 +24,14 @@ public:
         QList<QUrl> images;
         // Each image's width and height as the feed gives them, or 0.
         QList<QSize> hints;
+        // Each image's alt text, or its title, as plain text.
+        QStringList captions;
+    };
+
+    // A link in sanitized HTML: what it says and where it goes.
+    struct Link {
+        QString text;
+        QUrl url;
     };
 
     // What to draw for an image: a source and its full size, or nothing.
@@ -36,6 +45,9 @@ public:
     // The sanitized HTML with each image as picture(index) has it, drawn at
     // most maxWidth wide; an image with no source or size is left out.
     static QString render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture);
+
+    // The web and mail links in sanitized HTML, each address once, in order.
+    static QList<Link> links(const QString &html);
 
     // A size at most maxWidth wide, small ones as they are.
     static QSize fit(const QSize &size, int maxWidth);

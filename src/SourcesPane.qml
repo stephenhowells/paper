@@ -28,8 +28,9 @@ Rectangle {
         else if (row.kind === 3)
             pane.categoryMenuRequested(row.sourceId, row.title, backend.categoryEmpty(row.sourceId), at)
         else
-            pane.optionsRequested()
+            pane.listMenuRequested(row.kind, row.title, at)
     }
+    signal listMenuRequested(int kind, string title, var at)
     signal newCategoryRequested()
     signal optionsRequested()
 
@@ -55,6 +56,7 @@ Rectangle {
     }
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
+    readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property color fg: theme.foreground
     readonly property color muted: theme.quiet(0.5, pane.color)
     readonly property color selection: theme.colors.selection
@@ -69,8 +71,18 @@ Rectangle {
         return value.toLocaleString(Qt.locale(), "f", 0)
     }
 
+    // A feed in a folded category is out of sight, unless it's the one
+    // being read.
+    function hidden(row) {
+        const source = backend.sources.rowAt(row)
+        return source.kind === 4 && backend.folded.includes(source.categoryId) && row !== backend.sourceIndex
+    }
+
+    // The next source in sight, skipping folded ones.
     function step(delta) {
-        const next = backend.sourceIndex + delta
+        let next = backend.sourceIndex + delta
+        while (next >= 0 && next < list.count && pane.hidden(next))
+            next += delta
         if (next >= 0 && next < list.count)
             backend.selectSource(next)
     }
@@ -107,6 +119,12 @@ Rectangle {
             required property string icon
             required property var categoryId
             required property bool fullText
+            required property string error
+            required property bool disabled
+            readonly property bool folded: row.isCategory ? backend.folded.includes(row.sourceId)
+                                                          : row.isFeed && backend.folded.includes(row.categoryId)
+            // Folded away, unless it's the one being read.
+            readonly property bool tucked: row.isFeed && row.folded && !row.current
             // Its category is where a dragged feed would land.
             readonly property bool dropTarget: pane.dropCategory > 0 && row.categoryId === pane.dropCategory
 
@@ -117,7 +135,8 @@ Rectangle {
             readonly property real gap: row.isCategory ? pane.ui * 1.1 : 0
 
             width: ListView.view.width
-            height: Math.round(label.implicitHeight + pane.ui * 0.95 + row.gap)
+            height: row.tucked ? 0 : Math.round(label.implicitHeight + pane.ui * 0.95 + row.gap)
+            visible: !row.tucked
 
             Rectangle {
                 anchors.fill: parent
@@ -163,8 +182,12 @@ Rectangle {
                 id: label
                 horizontalAlignment: Text.AlignLeft
                 anchors.left: parent.left
-                anchors.right: count.left
+                anchors.right: problem.visible ? problem.left : count.left
                 anchors.leftMargin: row.isCategory ? 10 : Math.round(10 + pane.ui * 1.15 + pane.ui * 0.65)
+                // Room for the fold's chevron after a category's name, on
+                // the side the name ends.
+                rightPadding: row.isCategory && !pane.rightToLeft ? Math.round(pane.ui * 1.2) : 0
+                leftPadding: row.isCategory && pane.rightToLeft ? Math.round(pane.ui * 1.2) : 0
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: row.gap / 2
@@ -178,7 +201,54 @@ Rectangle {
                 font.capitalization: row.isCategory ? Font.AllUppercase : Font.MixedCase
                 color: row.dropTarget && row.isCategory ? theme.legible(theme.accent, row.surface)
                      : row.isCategory ? theme.quiet(0.5, row.surface)
+                                      : row.disabled ? theme.quiet(0.45, row.surface, 3)
                                       : row.unread > 0 || row.current ? pane.fg : theme.quiet(0.62, row.surface)
+            }
+
+            // A category folds and unfolds from the chevron after its name,
+            // shown while folded or under the pointer.
+            LineIcon {
+                id: chevron
+                objectName: "foldChevron"
+                visible: row.isCategory
+                opacity: row.folded || hover.hovered ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 120 } }
+                x: pane.rightToLeft
+                   ? Math.max(label.x + label.width - label.contentWidth - Math.round(pane.ui * 0.25) - width, count.x + count.width + 4)
+                   : Math.min(label.x + label.contentWidth + Math.round(pane.ui * 0.25), count.x - width - 4)
+                anchors.verticalCenter: label.verticalCenter
+                width: Math.round(pane.ui * 0.95)
+                height: width
+                name: "chevron"
+                // Folded, it points along the reading, as a closed list does.
+                rotation: row.folded ? (pane.rightToLeft ? 90 : -90) : 0
+                Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                color: theme.quiet(0.5, row.surface, 3)
+                TapHandler {
+                    // Wider than it looks, so it's easy to hit.
+                    margin: Math.round(pane.ui * 0.4)
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                    grabPermissions: PointerHandler.TakeOverForbidden
+                    onTapped: backend.setFolded(row.sourceId, !row.folded)
+                }
+            }
+
+            // A feed Miniflux can't fetch: a quiet mark where its count goes.
+            LineIcon {
+                id: problem
+                objectName: "feedProblem"
+                visible: row.isFeed && row.error !== ""
+                anchors.right: count.left
+                anchors.rightMargin: count.text !== "" ? 6 : 0
+                anchors.verticalCenter: label.verticalCenter
+                width: Math.round(pane.ui * 0.95)
+                height: width
+                name: "alert"
+                color: theme.quiet(0.5, row.surface, 3)
+                HoverHandler { id: problemHover }
+                ToolTip.visible: problemHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: qsTr("Miniflux couldn't fetch this feed. Right-click to see why.")
             }
 
             Label {
@@ -207,6 +277,8 @@ Rectangle {
                         pane.feedMenuRequested(row.sourceId, row.title, row.categoryId, row.fullText, null)
                     else if (button === Qt.RightButton && row.isCategory)
                         pane.categoryMenuRequested(row.sourceId, row.title, backend.categoryEmpty(row.sourceId), null)
+                    else if (button === Qt.RightButton)
+                        pane.listMenuRequested(row.kind, row.title, null)
                 }
             }
             // A feed dragged onto another category moves there.

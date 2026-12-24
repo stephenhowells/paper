@@ -53,8 +53,8 @@ ApplicationWindow {
     // is up, so typing a letter never triggers one.
     readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown
                                    || subscribeDialog.visible || confirm.visible || help.visible
-                                   || optionsMenu.visible || feedMenu.visible || categoryMenu.visible
-                                   || nameDialog.visible
+                                   || optionsMenu.visible || feedMenu.visible || categoryMenu.visible || listMenu.visible
+                                   || nameDialog.visible || picker.visible || editFeed.visible || reader.figureShown
     // A page with the keyboard keeps the keys that move around in it; the
     // letters and numbers stay Paper's, and a field in the page claims
     // every key while it's being typed in.
@@ -68,7 +68,11 @@ ApplicationWindow {
     }
 
     // Relative times ("5 min") move on when the window comes forward.
-    onActiveChanged: if (win.active) entries.now = new Date()
+    // The lists come up to date quietly too, after a while away.
+    onActiveChanged: if (win.active) {
+        entries.now = new Date()
+        backend.refreshQuietly()
+    }
     onPanesChanged: win.focusPane = Math.max(win.focusPane, 3 - win.panes)
 
     function paneShown(pane) {
@@ -124,14 +128,75 @@ ApplicationWindow {
             backend.selectEntry(Math.max(0, Math.min(count - 1, backend.entryIndex + delta)))
     }
 
-    function askMarkAllRead() {
+    // Marks at once; Z takes it back for a few seconds.
+    function markAllRead() {
         if (backend.entries.count === 0 || backend.listPending)
             return
-        // The answer applies to this list only, even if another is shown by then.
-        const key = backend.listKey
-        confirm.ask(qsTr("Mark all as read?"),
-                    qsTr("Everything in %1 will be marked as read.").arg(backend.listTitle),
-                    qsTr("Mark All Read"), () => backend.markAllRead(key))
+        backend.markAllRead(backend.listKey)
+    }
+
+    // Every source, to go to by typing part of its name (G G).
+    function jumpToSource() {
+        const items = []
+        let category = ""
+        for (let i = 0; i < backend.sources.count; ++i) {
+            const row = backend.sources.rowAt(i)
+            if (row.kind === 3)
+                category = row.title
+            items.push({
+                title: row.title,
+                detail: row.kind === 3 ? qsTr("Category") : row.kind === 4 ? category : "",
+                icon: row.kind === 4 ? row.icon : "",
+                feed: row.kind === 4,
+                glyph: ["inbox", "star", "sun"][row.kind] ?? "",
+                value: { kind: "source", row: i }
+            })
+        }
+        picker.show(items, qsTr("Go to"), qsTr("No sources yet."))
+    }
+
+    // The article's links, to open by typing part of one (G L).
+    function pickLink() {
+        if (!reader.hasArticle)
+            return
+        const items = backend.articleLinks().map((link) => ({
+            title: link.text, detail: link.host, value: { kind: "link", url: link.url }
+        }))
+        picker.show(items, qsTr("Open a link"), qsTr("This article has no links."))
+    }
+
+    function picked(item, alternate) {
+        const value = item.value
+        if (value.kind === "source") {
+            backend.selectSource(value.row)
+            // Its articles, next: in view however many panes show.
+            win.panes = Math.max(win.panes, 2)
+            win.focusPane = 1
+        } else if (value.kind === "link") {
+            // Web pages open here, or with Shift in the desktop's browser.
+            if (alternate || !/^https?:/i.test(value.url)) {
+                Qt.openUrlExternally(value.url)
+                return
+            }
+            if (!win.paneShown(2))
+                win.focusPane = 2
+            reader.page = value.url
+        }
+    }
+
+    // In the sources, Left and Right fold and unfold the category selected,
+    // following the reading direction; false when there is none to fold.
+    function fold(closing) {
+        if (win.focusPane !== 0)
+            return false
+        const row = backend.sources.rowAt(backend.sourceIndex)
+        if (row.kind !== 3)
+            return false
+        const folded = backend.folded.includes(row.sourceId)
+        if (folded === closing)
+            return false
+        backend.setFolded(row.sourceId, closing)
+        return true
     }
 
     // A new category, named in a small dialog that stays up until the
@@ -175,10 +240,8 @@ ApplicationWindow {
             nameDialog.close()
     }
 
-    function askMarkSourceRead(kind, id, title) {
-        confirm.ask(qsTr("Mark all as read?"),
-                    qsTr("Everything in %1 will be marked as read.").arg(title),
-                    qsTr("Mark All Read"), () => backend.markSourceRead(kind, id))
+    function markSourceRead(kind, id) {
+        backend.markSourceRead(kind, id)
     }
 
     // A menu at the pointer, or from the keyboard below the row it is for.
@@ -221,14 +284,21 @@ ApplicationWindow {
     Shortcut { sequence: "G, U"; enabled: !win.typing; onActivated: backend.selectSource(0) }
     Shortcut { sequence: "G, S"; enabled: !win.typing; onActivated: backend.selectSource(1) }
     Shortcut { sequence: "G, T"; enabled: !win.typing; onActivated: backend.selectSource(2) }
+    Shortcut { sequence: "G, G"; enabled: !win.typing; onActivated: win.jumpToSource() }
+    Shortcut { sequence: "G, L"; enabled: !win.typing && reader.hasArticle; onActivated: win.pickLink() }
+    Shortcut { sequence: "I"; enabled: !win.typing && reader.hasArticle; onActivated: reader.openFigure() }
+    // The reading size, kept between sessions: larger, smaller, as the desktop's.
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: !win.typing; onActivated: backend.readingScale += 0.1 }
+    Shortcut { sequence: "Ctrl+-"; enabled: !win.typing; onActivated: backend.readingScale -= 0.1 }
+    Shortcut { sequence: "Ctrl+0"; enabled: !win.typing; onActivated: backend.readingScale = 1 }
     Shortcut { sequence: "Down"; enabled: win.paging; onActivated: win.step(1) }
     Shortcut { sequence: "Up"; enabled: win.paging; onActivated: win.step(-1) }
     // H and L move toward the left and right of the screen, so they follow
     // the mirrored panes in a right-to-left language.
     Shortcut { sequence: "H"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? 1 : -1) }
     Shortcut { sequence: "L"; enabled: !win.typing; onActivated: win.moveFocus(win.rightToLeft ? -1 : 1) }
-    Shortcut { sequence: "Left"; enabled: win.paging; onActivated: win.moveFocus(win.rightToLeft ? 1 : -1) }
-    Shortcut { sequence: "Right"; enabled: win.paging; onActivated: win.moveFocus(win.rightToLeft ? -1 : 1) }
+    Shortcut { sequence: "Left"; enabled: win.paging; onActivated: if (!win.fold(!win.rightToLeft)) win.moveFocus(win.rightToLeft ? 1 : -1) }
+    Shortcut { sequence: "Right"; enabled: win.paging; onActivated: if (!win.fold(win.rightToLeft)) win.moveFocus(win.rightToLeft ? -1 : 1) }
     Shortcut { sequences: ["Return", "Enter"]; enabled: win.paging; onActivated: win.open() }
     Shortcut {
         sequence: "Space"
@@ -275,7 +345,9 @@ ApplicationWindow {
     Shortcut { sequence: "W"; enabled: !win.typing && backend.readerConnected; onActivated: backend.sendToReader() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
-    Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.askMarkAllRead() }
+    Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.markAllRead() }
+    Shortcut { sequence: "Shift+A"; enabled: !win.typing && reader.hasArticle; onActivated: backend.markOlderRead() }
+    Shortcut { sequence: "Z"; enabled: !win.typing && backend.undoable; onActivated: { toast.shown = false; backend.undoMarkRead() } }
     Shortcut { sequence: "/"; enabled: !win.typing; onActivated: { win.panes = Math.max(win.panes, 2); win.focusPane = 1; entries.openSearch() } }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: subscribeDialog.open() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
@@ -353,6 +425,8 @@ ApplicationWindow {
     Connections {
         target: backend
         function onNotice(text, error) { toast.show(text, error) }
+        function onUndoOffered(text) { toast.show(text, false, qsTr("Undo") + "  Z", () => backend.undoMarkRead(), 8000) }
+        function onUndoableChanged() { if (!backend.undoable) toast.dropAction() }
         function onCategoryCreated(request, id, error) { win.categoryAnswered(request, error) }
         function onCategoryRenamed(request, error) { win.categoryAnswered(request, error) }
         function onReaderConnectFinished(request, error) { win.categoryAnswered(request, error) }
@@ -409,6 +483,7 @@ ApplicationWindow {
                 onChosen: if (win.shown === 1) win.focusPane = 1
                 onFeedMenuRequested: (feedId, title, categoryId, fullText, at) => feedMenu.show(feedId, title, categoryId, fullText, at)
                 onCategoryMenuRequested: (categoryId, title, empty, at) => categoryMenu.show(categoryId, title, empty, at)
+                onListMenuRequested: (kind, title, at) => listMenu.show(kind, at)
                 onNewCategoryRequested: win.newCategory()
                 onOptionsRequested: win.openOptions()
                 Behavior on Layout.preferredWidth { enabled: win.shown > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
@@ -554,16 +629,53 @@ ApplicationWindow {
         property string feedTitle
         property var categoryId: 0
         property bool fullText: false
+        property bool broken: false
+        property var options: ({})
         function show(feedId, title, categoryId, fullText, at) {
             feedMenu.feedId = feedId
             feedMenu.feedTitle = title
             feedMenu.categoryId = categoryId
             feedMenu.fullText = fullText
+            feedMenu.broken = (backend.feedInfo(feedId).error ?? "") !== ""
+            feedMenu.options = backend.listOptions(4, feedId)
             win.popupAt(feedMenu, at)
+        }
+        // A feed Miniflux can't fetch says so first, and how to mend it.
+        PaperMenuItem {
+            objectName: "feedProblemItem"
+            text: qsTr("Can't Be Fetched…")
+            visible: feedMenu.broken
+            height: visible ? implicitHeight : 0
+            onTriggered: editFeed.edit(feedMenu.feedId)
+        }
+        PaperMenuItem {
+            text: qsTr("Try Again Now")
+            visible: feedMenu.broken
+            height: visible ? implicitHeight : 0
+            onTriggered: backend.refreshFeed(feedMenu.feedId)
+        }
+        MenuSeparator {
+            visible: feedMenu.broken
+            height: visible ? implicitHeight : 0
+            topPadding: Math.round(win.ui * 0.2)
+            bottomPadding: Math.round(win.ui * 0.2)
+            contentItem: Rectangle { implicitHeight: 1; color: theme.colors.selection }
         }
         PaperMenuItem {
             text: qsTr("Mark All as Read")
-            onTriggered: win.askMarkSourceRead(4, feedMenu.feedId, feedMenu.feedTitle)
+            onTriggered: win.markSourceRead(4, feedMenu.feedId)
+        }
+        PaperMenuItem {
+            text: qsTr("Hide Read Articles")
+            toggle: true
+            ticked: feedMenu.options.hideRead ?? false
+            onTriggered: backend.setListOption(4, feedMenu.feedId, "hideRead", !ticked)
+        }
+        PaperMenuItem {
+            text: qsTr("Oldest First")
+            toggle: true
+            ticked: feedMenu.options.oldestFirst ?? false
+            onTriggered: backend.setListOption(4, feedMenu.feedId, "oldestFirst", !ticked)
         }
         // Into any other category; dragging the feed there does the same.
         PaperMenu {
@@ -602,6 +714,7 @@ ApplicationWindow {
             bottomPadding: Math.round(win.ui * 0.2)
             contentItem: Rectangle { implicitHeight: 1; color: theme.colors.selection }
         }
+        PaperMenuItem { objectName: "editFeedItem"; text: qsTr("Edit Feed…"); onTriggered: editFeed.edit(feedMenu.feedId) }
         PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }
 
@@ -611,16 +724,30 @@ ApplicationWindow {
         property var categoryId: 0
         property string categoryTitle
         property bool empty: false
+        property var options: ({})
         function show(categoryId, title, empty, at) {
             categoryMenu.categoryId = categoryId
             categoryMenu.categoryTitle = title
             categoryMenu.empty = empty
+            categoryMenu.options = backend.listOptions(3, categoryId)
             win.popupAt(categoryMenu, at)
         }
         PaperMenuItem {
             text: qsTr("Mark All as Read")
             enabled: !categoryMenu.empty
-            onTriggered: win.askMarkSourceRead(3, categoryMenu.categoryId, categoryMenu.categoryTitle)
+            onTriggered: win.markSourceRead(3, categoryMenu.categoryId)
+        }
+        PaperMenuItem {
+            text: qsTr("Hide Read Articles")
+            toggle: true
+            ticked: categoryMenu.options.hideRead ?? false
+            onTriggered: backend.setListOption(3, categoryMenu.categoryId, "hideRead", !ticked)
+        }
+        PaperMenuItem {
+            text: qsTr("Oldest First")
+            toggle: true
+            ticked: categoryMenu.options.oldestFirst ?? false
+            onTriggered: backend.setListOption(3, categoryMenu.categoryId, "oldestFirst", !ticked)
         }
         PaperMenuItem { text: qsTr("Rename…"); onTriggered: win.renameCategory(categoryMenu.categoryId, categoryMenu.categoryTitle) }
         // Miniflux deletes a category's feeds with it, so only an empty one goes.
@@ -628,6 +755,34 @@ ApplicationWindow {
             text: categoryMenu.empty ? qsTr("Delete Category") : qsTr("Delete (empty it first)")
             enabled: categoryMenu.empty
             onTriggered: backend.deleteCategory(categoryMenu.categoryId)
+        }
+    }
+
+    // Unread, Starred and Today: how each lists its articles.
+    PaperMenu {
+        id: listMenu
+        objectName: "listMenu"
+        property int kind: 0
+        property var options: ({})
+        function show(kind, at) {
+            listMenu.kind = kind
+            listMenu.options = backend.listOptions(kind, 0)
+            win.popupAt(listMenu, at)
+        }
+        // Unread hides them already.
+        PaperMenuItem {
+            text: qsTr("Hide Read Articles")
+            toggle: true
+            visible: listMenu.kind !== 0
+            height: visible ? implicitHeight : 0
+            ticked: listMenu.options.hideRead ?? false
+            onTriggered: backend.setListOption(listMenu.kind, 0, "hideRead", !ticked)
+        }
+        PaperMenuItem {
+            text: qsTr("Oldest First")
+            toggle: true
+            ticked: listMenu.options.oldestFirst ?? false
+            onTriggered: backend.setListOption(listMenu.kind, 0, "oldestFirst", !ticked)
         }
     }
 
@@ -640,4 +795,10 @@ ApplicationWindow {
         property int request: -1
     }
     HelpOverlay { id: help; objectName: "help" }
+    PickerDialog {
+        id: picker
+        objectName: "picker"
+        onPicked: (item, alternate) => win.picked(item, alternate)
+    }
+    EditFeedDialog { id: editFeed; objectName: "editFeed" }
 }

@@ -317,6 +317,10 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
             out += Marker + QString::number(result.images.size()) + Marker;
             result.images.append(src);
             result.hints.append(QSize(std::max(0, w), std::max(0, h)));
+            QString caption = decodeEntities(token.attribute("alt")).simplified();
+            if (caption.isEmpty())
+                caption = decodeEntities(token.attribute("title")).simplified();
+            result.captions.append(caption);
             return;
         }
 
@@ -389,6 +393,29 @@ QString ArticleHtml::render(const Sanitized &article, int maxWidth, const std::f
                    .arg(size.height());
     }
     return out;
+}
+
+// Sanitized HTML writes every link as <a href="…"> and nests none, so a
+// pattern reads it whole.
+QList<ArticleHtml::Link> ArticleHtml::links(const QString &html) {
+    static const QRegularExpression anchor(QStringLiteral("<a href=\"([^\"]*)\">(.*?)</a>"),
+                                           QRegularExpression::DotMatchesEverythingOption);
+    // Tags, and the markers an image leaves, say nothing.
+    static const QRegularExpression tags(QStringLiteral("<[^>]*>|\\x{1}[0-9]*\\x{1}"));
+    QList<Link> found;
+    QSet<QUrl> seen;
+    for (auto it = anchor.globalMatch(html); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        const QUrl url(decodeEntities(match.captured(1)), QUrl::StrictMode);
+        if (!url.isValid() || seen.contains(url))
+            continue;
+        seen.insert(url);
+        QString text = decodeEntities(QString(match.captured(2)).remove(tags)).simplified();
+        if (text.isEmpty())
+            text = url.scheme() == "mailto" ? url.path() : url.host();
+        found.append({text, url});
+    }
+    return found;
 }
 
 QSize ArticleHtml::fit(const QSize &size, int maxWidth) {

@@ -26,6 +26,11 @@ public:
         qint64 category;
         QString url;
         bool crawler = false;
+        // Why the last fetch failed, as Miniflux keeps it; paused; and the
+        // selector for full text.
+        QString error = {};
+        bool disabled = false;
+        QString scraper = {};
     };
 
     QString apiKey = "test-key";
@@ -262,12 +267,17 @@ private:
             if (!search.isEmpty() && !entry.value("title").toString().contains(search, Qt::CaseInsensitive)
                 && !entry.value("content").toString().contains(search, Qt::CaseInsensitive))
                 continue;
-            if (after && QDateTime::fromString(entry.value("published_at").toString(), Qt::ISODate).toSecsSinceEpoch() <= after)
+            const qint64 published = QDateTime::fromString(entry.value("published_at").toString(), Qt::ISODate).toSecsSinceEpoch();
+            if (after && published <= after)
+                continue;
+            if (query.hasQueryItem("before") && published >= query.queryItemValue("before").toLongLong())
                 continue;
             found.append(entry);
         }
-        std::sort(found.begin(), found.end(), [](const QJsonObject &a, const QJsonObject &b) {
-            return a.value("published_at").toString() > b.value("published_at").toString();
+        const bool oldestFirst = query.queryItemValue("direction") == "asc";
+        std::sort(found.begin(), found.end(), [oldestFirst](const QJsonObject &a, const QJsonObject &b) {
+            return oldestFirst ? a.value("published_at").toString() < b.value("published_at").toString()
+                               : a.value("published_at").toString() > b.value("published_at").toString();
         });
         return found;
     }
@@ -299,6 +309,10 @@ private:
                                          {"feed_url", feed.url},
                                          {"site_url", this->url() + "/site/" + QString::number(feed.id)},
                                          {"crawler", feed.crawler},
+                                         {"parsing_error_count", feed.error.isEmpty() ? 0 : 3},
+                                         {"parsing_error_message", feed.error},
+                                         {"disabled", feed.disabled},
+                                         {"scraper_rules", feed.scraper},
                                          {"category", QJsonObject{{"id", feed.category}}}});
             *response = json(array);
         } else if (method == "GET" && path.startsWith("/v1/categories/") && path.endsWith("/feeds")) {
@@ -401,6 +415,10 @@ private:
                 if (feed.id == id) {
                     feed.category = request.value("category_id").toInteger(feed.category);
                     feed.crawler = request.value("crawler").toBool(feed.crawler);
+                    feed.title = request.value("title").toString(feed.title);
+                    feed.url = request.value("feed_url").toString(feed.url);
+                    feed.scraper = request.value("scraper_rules").toString(feed.scraper);
+                    feed.disabled = request.value("disabled").toBool(feed.disabled);
                 }
             *status = 201;
             *response = json(QJsonObject{{"id", id}});

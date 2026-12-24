@@ -35,7 +35,8 @@ Item {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
-    readonly property int body: Math.round(theme.textSize * 1.5)
+    // The reading size: the desktop's, scaled by Ctrl +, - and 0.
+    readonly property int body: Math.round(theme.textSize * 1.5 * backend.readingScale)
     readonly property color fg: theme.foreground
     readonly property color muted: theme.quiet(0.55, theme.background)
     // The rail's buttons are controls: 3:1 is enough, and they stay quieter.
@@ -52,7 +53,22 @@ Item {
     readonly property int railSpace: Math.round(ui * 4.4)
     // The narrowest the reader may be beside other panes: about 55
     // characters, never fewer, with the rail's room on both sides.
-    readonly property int floorWidth: Math.round(metrics.advanceWidth("abcdefghijklmnopqrstuvwxyz") * 2.07) + railSpace * 2
+    // Measured at the desktop's size, so a larger reading size never hides
+    // a pane.
+    readonly property int floorWidth: Math.round(baseMetrics.advanceWidth("abcdefghijklmnopqrstuvwxyz") * 2.07) + railSpace * 2
+    // A figure shown across the pane (I, or a click on it).
+    readonly property bool figureShown: figureView.index >= 0
+
+    // The place in the article: the text position on the line at the top
+    // of the view, how far below the view's top that line sits, and the
+    // words from there, which find it again once the text itself changes
+    // (F, a picture arriving). Each article keeps its own for the session.
+    property var placeId
+    property int placePos: -1
+    property real placeOffset: 0
+    property string placeWords: ""
+    property bool placing: false
+    property var places: ({})
 
     // An action in the rail: an icon that names itself and its key on hover,
     // in a tip beside it rather than over the article.
@@ -154,6 +170,120 @@ Item {
         font.family: pane.readingFamily
         font.pixelSize: pane.body
     }
+    FontMetrics {
+        id: baseMetrics
+        font.family: pane.readingFamily
+        font.pixelSize: Math.round(theme.textSize * 1.5)
+    }
+
+    function bodyTop() {
+        return column.y + bodyText.y
+    }
+
+    // Notes the place from where the view is now.
+    function notePlace() {
+        const y = flick.contentY - pane.bodyTop()
+        const end = Math.max(0, flick.contentHeight - flick.height)
+        // Above the text, or read to its end: next time starts at the top.
+        if (!pane.hasArticle || y <= 0 || flick.contentY >= end - 2) {
+            pane.placePos = -1
+            pane.placeWords = ""
+            return
+        }
+        const pos = bodyText.positionAt(1, y + 1)
+        const line = bodyText.positionToRectangle(pos)
+        pane.placePos = pos
+        pane.placeOffset = pane.bodyTop() + line.y - flick.contentY
+        pane.placeWords = bodyText.getText(pos, pos + 60)
+    }
+
+    // Where the words are now: near where they were, or anywhere.
+    function findPlace(words, near) {
+        if (words === "")
+            return -1
+        const text = bodyText.getText(0, bodyText.length)
+        for (const probe of [words, words.slice(0, 24)]) {
+            let at = text.indexOf(probe, Math.max(0, near - 400))
+            if (at < 0)
+                at = text.indexOf(probe)
+            if (at >= 0)
+                return at
+        }
+        return -1
+    }
+
+    // Puts the place's line back where it was in the view.
+    function keepPlace() {
+        if (pane.placePos < 0 || pane.placePos > bodyText.length)
+            return
+        const line = bodyText.positionToRectangle(pane.placePos)
+        const end = Math.max(0, flick.contentHeight - flick.height)
+        pane.placing = true
+        flick.contentY = Math.max(0, Math.min(end, pane.bodyTop() + line.y - pane.placeOffset))
+        pane.placing = false
+    }
+
+    // The article's text, set whole. Another article saves this one's place
+    // and goes to its own; the same one, changed, keeps the place.
+    function showText() {
+        const id = backend.article.id
+        if (placeTimer.running) {
+            placeTimer.stop()
+            pane.notePlace()
+        }
+        const same = id !== undefined && id === pane.placeId
+        if (!same) {
+            if (pane.placeId !== undefined) {
+                const saved = Object.assign({}, pane.places)
+                if (pane.placePos >= 0)
+                    saved[pane.placeId] = { words: pane.placeWords, pos: pane.placePos, offset: pane.placeOffset }
+                else
+                    delete saved[pane.placeId]
+                pane.places = saved
+            }
+            pane.placeId = id
+            const back = id !== undefined ? pane.places[id] : undefined
+            pane.placeWords = back ? back.words : ""
+            pane.placePos = back ? back.pos : -1
+            pane.placeOffset = back ? back.offset : 0
+        }
+        const words = pane.placeWords
+        const near = pane.placePos
+        backend.showWhole(bodyText, bodyText.html)
+        if (words === "") {
+            pane.placePos = -1
+            if (!same) {
+                pane.placing = true
+                flick.contentY = 0
+                pane.placing = false
+            }
+            return
+        }
+        pane.placePos = pane.findPlace(words, near)
+        pane.keepPlace()
+    }
+
+    Timer {
+        id: placeTimer
+        interval: 90
+        onTriggered: pane.notePlace()
+    }
+
+    // The figure nearest the top of the view, for I.
+    function openFigure() {
+        if (!pane.hasArticle || pane.browsing)
+            return
+        const top = flick.contentY - pane.bodyTop()
+        for (let y = Math.max(0, top); y < top + flick.height; y += 12) {
+            const index = backend.figureAt(bodyText, column.width / 2, y)
+            if (index >= 0) {
+                figureView.show(index)
+                return
+            }
+        }
+        if (backend.figures().length > 0)
+            figureView.show(0)
+    }
 
     NumberAnimation {
         id: scroll
@@ -176,11 +306,15 @@ Item {
             // page goes too, and the next article starts afresh.
             articleWatch.shownId = id
             pane.page = ""
+            figureView.close()
             scroll.stop()
             wheel.stop()
+            // A text that didn't change (two empty articles) still moves
+            // the place to this article.
+            if (id !== pane.placeId)
+                pane.showText()
             if (id === undefined)
                 return
-            flick.contentY = 0
             fadeIn.restart()
         }
     }
@@ -194,6 +328,11 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        onContentYChanged: if (!pane.placing) placeTimer.restart()
+        // Retiling, a picture arriving above, or another size moves the
+        // text under the view: the line being read stays where it was,
+        // unless the reader is scrolling.
+        onContentHeightChanged: if (!wheel.busy && !scroll.running && !flick.moving && !placeTimer.running) pane.keepPlace()
 
         TapHandler { onTapped: pane.picked() }
 
@@ -320,8 +459,8 @@ Item {
                       + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55, theme.background) + "; margin-top: 6px; }"
                       + "hr { color: " + pane.shade(0.8) + "; }"
                       + "</style></head><body>" + backend.articleHtml + "</body></html>"
-                onHtmlChanged: backend.showWhole(bodyText, html)
-                Component.onCompleted: backend.showWhole(bodyText, html)
+                onHtmlChanged: pane.showText()
+                Component.onCompleted: pane.showText()
                 // A web link opens here; the sanitizer lets through mail
                 // links too, which go to the desktop.
                 onLinkActivated: (link) => {
@@ -331,8 +470,21 @@ Item {
                         Qt.openUrlExternally(link)
                 }
 
+                // A picture opens across the pane; one inside a link follows it.
+                TapHandler {
+                    onTapped: (point) => {
+                        if (bodyText.hoveredLink !== "")
+                            return
+                        const index = backend.figureAt(bodyText, point.position.x, point.position.y)
+                        if (index >= 0)
+                            figureView.show(index)
+                    }
+                }
                 HoverHandler {
-                    cursorShape: bodyText.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+                    id: bodyHover
+                    readonly property bool overFigure: bodyHover.hovered
+                        && backend.figureAt(bodyText, bodyHover.point.position.x, bodyHover.point.position.y) >= 0
+                    cursorShape: bodyText.hoveredLink !== "" || bodyHover.overFigure ? Qt.PointingHandCursor : Qt.IBeamCursor
                 }
             }
         }
@@ -555,6 +707,162 @@ Item {
         sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
         fillMode: Image.PreserveAspectFit
         opacity: theme.light ? 0.12 : 0.1
+    }
+
+    // A figure across the pane on a dark ground, at its own detail: + and -
+    // zoom, the arrows pan, J and K step through the article's figures, and
+    // Esc or a click outside it puts it back.
+    Rectangle {
+        id: figureView
+        objectName: "figureView"
+        anchors.fill: parent
+        z: 5
+        property var figures: []
+        property int index: -1
+        // A share of the size that fits: 1 fits the pane.
+        property real zoom: 1
+        readonly property var figure: figureView.index >= 0 ? figureView.figures[figureView.index] : null
+        readonly property real fit: figureView.figure
+            ? Math.min(1, figureFrame.width / figureView.figure.width, figureFrame.height / figureView.figure.height) : 1
+        color: Qt.rgba(0.05, 0.05, 0.06, 1)
+        opacity: figureView.index >= 0 ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
+
+        function show(index) {
+            figureView.figures = backend.figures()
+            if (index < 0 || index >= figureView.figures.length)
+                return
+            figureView.index = index
+            figureView.zoom = 1
+            figureView.forceActiveFocus()
+        }
+        function close() {
+            if (figureView.index < 0)
+                return
+            figureView.index = -1
+            if (figureView.activeFocus)
+                pane.Window.window.contentItem.forceActiveFocus()
+        }
+        function step(delta) {
+            const next = figureView.index + delta
+            if (next >= 0 && next < figureView.figures.length) {
+                figureView.index = next
+                figureView.zoom = 1
+            }
+        }
+        function zoomBy(factor) {
+            const max = figureView.figure ? Math.max(1, 2 / figureView.fit) : 1
+            figureView.zoom = Math.max(1, Math.min(max, figureView.zoom * factor))
+        }
+        function pan(dx, dy) {
+            figureFlick.contentX = Math.max(0, Math.min(figureFlick.contentWidth - figureFlick.width, figureFlick.contentX + dx))
+            figureFlick.contentY = Math.max(0, Math.min(figureFlick.contentHeight - figureFlick.height, figureFlick.contentY + dy))
+        }
+
+        Keys.onPressed: (event) => {
+            const k = event.key
+            const panStep = Math.round(figureFlick.width * 0.15)
+            if (k === Qt.Key_Escape || k === Qt.Key_I || k === Qt.Key_Q)
+                figureView.close()
+            else if (k === Qt.Key_J || k === Qt.Key_Space)
+                figureView.step(1)
+            else if (k === Qt.Key_K)
+                figureView.step(-1)
+            else if (k === Qt.Key_Plus || k === Qt.Key_Equal)
+                figureView.zoomBy(1.5)
+            else if (k === Qt.Key_Minus)
+                figureView.zoomBy(1 / 1.5)
+            else if (k === Qt.Key_0)
+                figureView.zoom = 1
+            else if (k === Qt.Key_Left || k === Qt.Key_H)
+                figureView.zoom > 1 ? figureView.pan(-panStep, 0) : figureView.step(pane.rightToLeft ? 1 : -1)
+            else if (k === Qt.Key_Right || k === Qt.Key_L)
+                figureView.zoom > 1 ? figureView.pan(panStep, 0) : figureView.step(pane.rightToLeft ? -1 : 1)
+            else if (k === Qt.Key_Up)
+                figureView.pan(0, -panStep)
+            else if (k === Qt.Key_Down)
+                figureView.pan(0, panStep)
+            else
+                return
+            event.accepted = true
+        }
+
+        TapHandler { onTapped: figureView.close() }
+
+        Item {
+            id: figureFrame
+            anchors.fill: parent
+            anchors.margins: Math.round(pane.ui * 2.4)
+            anchors.bottomMargin: Math.round(pane.ui * 2.4) + (caption.visible ? caption.implicitHeight + Math.round(pane.ui * 0.8) : 0)
+
+            Flickable {
+                id: figureFlick
+                anchors.fill: parent
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                contentWidth: Math.max(width, picture.width)
+                contentHeight: Math.max(height, picture.height)
+                // Zoomed in, a drag pans; at rest a click outside closes.
+                interactive: figureView.zoom > 1
+
+                Image {
+                    id: picture
+                    objectName: "figureImage"
+                    width: figureView.figure ? Math.round(figureView.figure.width * figureView.fit * figureView.zoom) : 0
+                    height: figureView.figure ? Math.round(figureView.figure.height * figureView.fit * figureView.zoom) : 0
+                    x: Math.round((figureFlick.contentWidth - width) / 2)
+                    y: Math.round((figureFlick.contentHeight - height) / 2)
+                    source: figureView.figure ? figureView.figure.source : ""
+                    asynchronous: true
+                    smooth: true
+                    mipmap: true
+                    fillMode: Image.PreserveAspectFit
+                    // A click on the picture zooms it, not closes it.
+                    TapHandler { onTapped: figureView.zoom > 1 ? figureView.zoom = 1 : figureView.zoomBy(2) }
+                }
+                // Zooming keeps the middle in view.
+                onContentWidthChanged: contentX = Math.max(0, (contentWidth - width) / 2)
+                onContentHeightChanged: contentY = Math.max(0, (contentHeight - height) / 2)
+            }
+        }
+
+        Label {
+            id: caption
+            objectName: "figureCaption"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: count.top
+            anchors.leftMargin: Math.round(pane.ui * 3)
+            anchors.rightMargin: Math.round(pane.ui * 3)
+            anchors.bottomMargin: Math.round(pane.ui * 0.3)
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: figureView.figure ? figureView.figure.caption : ""
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            font.family: pane.readingFamily
+            font.italic: true
+            font.pixelSize: Math.round(pane.ui * 1.05)
+            color: "#d6d6dc"
+            visible: text !== ""
+        }
+        Label {
+            id: count
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Math.round(pane.ui * 1.2)
+            visible: figureView.figures.length > 1
+            text: {
+                void translator.language
+                return qsTr("%1 of %2").arg((figureView.index + 1).toLocaleString(Qt.locale(), "f", 0))
+                                       .arg(figureView.figures.length.toLocaleString(Qt.locale(), "f", 0))
+            }
+            font.pixelSize: Math.round(pane.ui * 0.82)
+            font.features: { "tnum": 1 }
+            color: "#9a9aa4"
+        }
     }
 
     // A picture on its way: a faint rounded box with a small picture in lines.
