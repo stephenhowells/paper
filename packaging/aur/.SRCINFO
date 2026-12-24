@@ -1,5 +1,5 @@
 pkgbase = paper-reader
-	pkgdesc = A calm, keyboard-first reader for Miniflux, made for Omarchy
+	pkgdesc = A calm, keyboard-first reader for Miniflux on Wayland, tuned for Omarchy
 	pkgver = 0.1.0
 	pkgrel = 1
 	url = https://github.com/stephenhowells/paper

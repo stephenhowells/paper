@@ -8,7 +8,7 @@
 pkgname=paper-reader
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='A calm, keyboard-first reader for Miniflux, made for Omarchy'
+pkgdesc='A calm, keyboard-first reader for Miniflux on Wayland, tuned for Omarchy'
 arch=('x86_64')
 url='https://github.com/stephenhowells/paper'
 license=('MIT' 'OFL-1.1')

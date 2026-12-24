@@ -5,14 +5,15 @@
 <h1 align="center">Paper</h1>
 
 <p align="center">
-  <strong>A calm, keyboard-first RSS reader for Miniflux, made for Omarchy.</strong>
+  <strong>A calm, keyboard-first RSS reader for Miniflux on Arch Linux and Wayland, tuned for Omarchy.</strong>
 </p>
 
 <p align="center">
   <a href="https://aur.archlinux.org/packages/paper-reader"><img src="https://img.shields.io/aur/version/paper-reader?style=flat-square&label=AUR&color=1793d1" alt="AUR version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffd60a?style=flat-square" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Qt-6-41cd52?style=flat-square" alt="Qt 6">
-  <img src="https://img.shields.io/badge/Wayland-Hyprland-58e1ff?style=flat-square" alt="Wayland and Hyprland">
+  <img src="https://img.shields.io/badge/Wayland-native-58e1ff?style=flat-square" alt="Native Wayland">
+  <img src="https://img.shields.io/badge/Omarchy-tuned-ffd60a?style=flat-square" alt="Tuned for Omarchy">
 </p>
 
 <p align="center">
@@ -28,9 +29,11 @@
   <img src="docs/screenshot-dark.png" alt="Paper reading a Spyglass article, with the sources and the unread list beside it">
 </picture>
 
-<p align="center"><sub>Light or dark to match your GitHub theme, as Paper matches Omarchy's. Articles from Spyglass, Six Colors, kottke.org, Simon Willison and 512 Pixels, as their feeds publish them.</sub></p>
+<p align="center"><sub>Light or dark to match your GitHub theme, as Paper matches your desktop's. Articles from Spyglass, Six Colors, kottke.org, Simon Willison and 512 Pixels, as their feeds publish them.</sub></p>
 
-Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on Omarchy. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column, and it follows the Omarchy theme, language and text size as they change. Every box shares one corner, the same as the thumbnails: it follows the desktop's rounding between 6 and 10 px, so it stays gently rounded on a square desktop.
+Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app), a native Qt app for Arch Linux on Wayland. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column.
+
+It runs on any Arch desktop, and is tuned for [Omarchy](https://omarchy.org): there it follows the theme, accent, language and text size as they change, and takes Hyprland's corner rounding. Elsewhere it uses its own light and dark palettes, in English. Every box shares one corner, the same as the thumbnails: it follows the desktop's rounding between 6 and 10 px, so it stays gently rounded on a square desktop.
 
 ## Highlights
 
@@ -40,7 +43,7 @@ Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on 
     <td width="50%" valign="top"><strong>Every action has a key.</strong><br><code>J</code> and <code>K</code> to move, <code>Space</code> to read on, <code>?</code> for the rest. Two-finger swipes open and close panes, and drag a web page away.</td>
   </tr>
   <tr>
-    <td valign="top"><strong>At home on Omarchy.</strong><br>Follows the desktop's theme, accent, text size and language as they change, with a light and dark switch of its own on <code>D</code>.</td>
+    <td valign="top"><strong>Tuned for Omarchy.</strong><br>Follows Omarchy's theme, accent, text size and language as they change, with a light and dark switch of its own on <code>D</code>.</td>
     <td valign="top"><strong>Quick, and readable offline.</strong><br>Pictures download ahead of you and stay cached. Whatever has loaded stays readable without a connection, and a failed action is reported, never dropped.</td>
   </tr>
   <tr>
@@ -51,13 +54,13 @@ Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app) on 
 
 ## Install
 
-Paper needs a [Miniflux](https://miniflux.app) server of your own or a hosted Miniflux account; it has no feed fetcher of its own. On Omarchy or any Arch system, install Paper from the AUR:
+Paper needs a [Miniflux](https://miniflux.app) server of your own or a hosted Miniflux account; it has no feed fetcher of its own. On Arch, or anything built on it, install Paper from the AUR:
 
 ```bash
 yay -S paper-reader
 ```
 
-Or pick **Install → AUR** from Omarchy's menu and search for `paper-reader`.
+On Omarchy you can also pick **Install → AUR** from the menu and search for `paper-reader`.
 
 ## Setup
 
@@ -109,7 +112,7 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **Articles** load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
 - **The article** is sanitized before it is shown: an allow-list of tags and attributes, links only to `http`, `https` and `mailto`, and no scripts, styles, forms or frames. A YouTube or Vimeo embed becomes a link to the video. Images load in the background and are drawn no wider than the column.
 - **Pictures are kept** in `~/.cache/paper-reader`. Those in the articles listed download in the background before you open them, and thumbnails are kept once shown, so moving around is quick and what you've seen stays readable offline. The cache keeps the most recent 512 MB of pictures and 128 MB of thumbnails.
-- **Light and dark** follow the Omarchy theme. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
+- **Light and dark** follow the Omarchy theme, or Paper's own palette elsewhere. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
 - **Offline**, whatever has loaded stays readable. An action that fails, such as marking read, is undone and reported at the foot of the window, never silently dropped.
 
 Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.
