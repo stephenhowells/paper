@@ -52,7 +52,16 @@ It runs on any Arch desktop, and is tuned for [Omarchy](https://omarchy.org): th
 
 Paper needs a [Miniflux](https://miniflux.app) server of your own or a hosted Miniflux account; it has no feed fetcher of its own. It runs on Arch, or anything built on it.
 
-**From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has a ready-built package. Download it, then install it with pacman, which can remove it like any other package. (pacman insists on a signature for a package given by URL, and this one isn't signed, so download it first.)
+**From Paper's pacman repository** (recommended). Add it once, and `pacman -Syu` keeps Paper up to date with the rest of your system. Every package and the repository itself are signed with Paper's release key, whose fingerprint is `174A A6DC B537 9369 E06C  7C2E 8405 ADB7 585F 8EC9`.
+
+```bash
+curl -sL https://github.com/stephenhowells/paper/releases/download/repo/paper-reader.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9
+printf '\n[paper-reader]\nServer = https://github.com/stephenhowells/paper/releases/download/repo\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu paper-reader
+```
+
+**From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has the same signed package, to install by itself. pacman wants a trusted signature for a package given by URL, so without the key above, download it first:
 
 ```bash
 curl -LO https://github.com/stephenhowells/paper/releases/download/v0.1.0/paper-reader-0.1.0-1-x86_64.pkg.tar.zst
@@ -66,7 +75,7 @@ git clone https://github.com/stephenhowells/paper
 cd paper/packaging/aur && makepkg -si
 ```
 
-**From the AUR, eventually.** Paper's AUR package (`paper-reader`) is ready, but the AUR has closed new account registration while Arch deals with a wave of automated sign-ups. Paper will go up there once registration reopens, and then `yay -S paper-reader` (or Omarchy's **Install → AUR**) will install it and keep it current.
+**From the AUR, eventually.** Paper's AUR package (`paper-reader`) is ready, but the AUR has closed new account registration while Arch deals with a wave of automated sign-ups. Paper will go up there once registration reopens, and then `yay -S paper-reader` (or Omarchy's **Install → AUR**) will install it too.
 
 ## Setup
 
