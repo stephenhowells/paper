@@ -1,0 +1,23 @@
+pkgbase = paper-reader
+	pkgdesc = A calm, keyboard-first reader for Miniflux, made for Omarchy
+	pkgver = 0.1.0
+	pkgrel = 1
+	url = https://github.com/stephenhowells/paper
+	arch = x86_64
+	license = MIT
+	license = OFL-1.1
+	checkdepends = dbus
+	checkdepends = noto-fonts
+	checkdepends = ttf-liberation
+	makedepends = cmake
+	makedepends = git
+	depends = qt6-base
+	depends = qt6-declarative
+	depends = qt6-svg
+	depends = qt6-wayland
+	depends = qt6-webengine
+	depends = hicolor-icon-theme
+	source = paper::git+https://github.com/stephenhowells/paper.git#tag=v0.1.0
+	sha256sums = SKIP
+
+pkgname = paper-reader

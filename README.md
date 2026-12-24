@@ -59,7 +59,17 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 
 Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.
 
-## Build and install
+## Install
+
+On Omarchy or any Arch system, install Paper from the AUR:
+
+```bash
+yay -S paper-reader
+```
+
+Or pick **Install → AUR** from Omarchy's menu and search for `paper-reader`.
+
+## Build from source
 
 Paper needs CMake, a C++17 compiler, and Qt 6's base, declarative, SVG, Wayland and WebEngine modules (`qt6-webengine` may need installing).
 

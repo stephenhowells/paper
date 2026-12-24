@@ -21,8 +21,6 @@ license=('MIT' 'OFL-1.1')
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qt6-webengine' 'hicolor-icon-theme')
 makedepends=('cmake' 'git')
 checkdepends=('dbus')
-# A debug package would carry the source files, and the package is meant to be shared without them.
-options=('!debug')
 source=("paper::git+file://$_repo")
 sha256sums=('SKIP')
 
