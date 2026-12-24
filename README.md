@@ -64,8 +64,8 @@ sudo pacman -Syu paper-reader
 **From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has the same signed package, to install by itself. pacman wants a trusted signature for a package given by URL, so without the key above, download it first:
 
 ```bash
-curl -LO https://github.com/stephenhowells/paper/releases/download/v0.1.0/paper-reader-0.1.0-1-x86_64.pkg.tar.zst
-sudo pacman -U ./paper-reader-0.1.0-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/stephenhowells/paper/releases/download/v0.2.0/paper-reader-0.2.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./paper-reader-0.2.0-1-x86_64.pkg.tar.zst
 ```
 
 **From source.** This builds the same package from the tagged code, runs the tests, and installs it:
@@ -96,7 +96,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `J` / `K` | Next or previous article (in the sources pane, the next or previous source) |
 | `Shift+J` / `Shift+K` | Next or previous source, from any pane |
 | `G` then `U`, `S` or `T` | Go to Unread, Starred or Today |
-| `G` then `G` | Go to any source by typing part of its name |
+| `G` then `G`, or `Ctrl+P` | Go to any source by typing part of its name |
 | `H` / `L` | Move between panes (in the sources, `Left` and `Right` fold and unfold the selected category) |
 | `Enter` | Open the selection |
 | `Space` | Page down in the article, then the next unread |

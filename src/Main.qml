@@ -284,7 +284,8 @@ ApplicationWindow {
     Shortcut { sequence: "G, U"; enabled: !win.typing; onActivated: backend.selectSource(0) }
     Shortcut { sequence: "G, S"; enabled: !win.typing; onActivated: backend.selectSource(1) }
     Shortcut { sequence: "G, T"; enabled: !win.typing; onActivated: backend.selectSource(2) }
-    Shortcut { sequence: "G, G"; enabled: !win.typing; onActivated: win.jumpToSource() }
+    // Ctrl+P too, where a command palette usually is.
+    Shortcut { sequences: ["G, G", "Ctrl+P"]; enabled: !win.typing; onActivated: win.jumpToSource() }
     Shortcut { sequence: "G, L"; enabled: !win.typing && reader.hasArticle; onActivated: win.pickLink() }
     Shortcut { sequence: "I"; enabled: !win.typing && reader.hasArticle; onActivated: reader.openFigure() }
     // The reading size, kept between sessions: larger, smaller, as the desktop's.

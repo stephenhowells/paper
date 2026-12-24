@@ -83,6 +83,7 @@ Popup {
                             { keys: "G  S", action: qsTr("Go to Starred") },
                             { keys: "G  T", action: qsTr("Go to Today") },
                             { keys: "G  G", action: qsTr("Go to any source by name") },
+                            { keys: "Ctrl  P", action: qsTr("Go to any source by name") },
                             { keys: "H  L", action: qsTr("Move between panes") },
                             { keys: "Space", action: qsTr("Page down, then the next unread") },
                             { keys: "Shift  Space", action: qsTr("Page up") },
