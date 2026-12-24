@@ -23,5 +23,7 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The action's default Wrangler 3 can't deploy an assets-only Worker.
+          wranglerVersion: "4"
           workingDirectory: site
           command: deploy
