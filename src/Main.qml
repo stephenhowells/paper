@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import QtQuick.Templates as T
 
 ApplicationWindow {
     id: win
@@ -60,7 +61,7 @@ ApplicationWindow {
     // every key while it's being typed in.
     // A button reached with the keyboard takes Space and Return for itself.
     readonly property bool paging: !win.typing && !reader.webFocused
-                                   && (win.activeFocusItem as Control)?.visualFocus !== true
+                                   && (win.activeFocusItem as T.Control)?.visualFocus !== true
 
     // Marks, stars and exports on their way finish before Paper quits.
     // The window stays meanwhile, so a failure can still be read.
@@ -584,12 +585,12 @@ ApplicationWindow {
     Connections {
         target: backend
         function onNotice(text, error) { toast.show(text, error) }
-        function onUndoOffered(text) { toast.show(text, false, qsTr("Undo") + "  Z", () => backend.undoMarkRead(), 8000) }
-        function onUndoableChanged() { if (!backend.undoable) toast.dropAction() }
+        function onUndoOffered(text) { toast.show(text, false, qsTr("Undo") + "  Z", () => backend.undoMarkRead(), 8000, "undo") }
+        function onUndoableChanged() { if (!backend.undoable) toast.dropAction("undo") }
         function onCategoryCreated(request, id, error) { win.categoryAnswered("category", request, error) }
         function onCategoryRenamed(request, error) { win.categoryAnswered("category", request, error) }
         function onServiceConnectFinished(request, error) { win.categoryAnswered("service", request, error) }
-        function onServiceNeedsReconnect(id, text) { toast.show(text, true, qsTr("Reconnect"), () => win.connectService(id), 10000) }
+        function onServiceNeedsReconnect(id, text) { toast.show(text, true, qsTr("Reconnect"), () => win.connectService(id), 10000, "reconnect") }
         // A subscription the dialog no longer waits on still reports failure.
         function onSubscribeFinished(request, error, added) {
             if (error !== "" && (!subscribeDialog.visible || request !== subscribeDialog.request))

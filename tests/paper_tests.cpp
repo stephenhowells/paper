@@ -1485,7 +1485,8 @@ private slots:
         QCOMPARE(backend->saveTarget(), QString("reader"));
         QTRY_COMPARE(backend->raindropCollections().size(), 3);
         // Two named alike: the nested one says where it is.
-        QVERIFY(std::any_of(backend->raindropCollections().begin(), backend->raindropCollections().end(),
+        const QVariantList collections = backend->raindropCollections();
+        QVERIFY(std::any_of(collections.cbegin(), collections.cend(),
                             [](const QVariant &c) { return c.toMap().value("title") == "Design notes / Reading"; }));
         QCOMPARE(Backend(config).saveTarget(), QString("reader"));
 
@@ -3079,12 +3080,41 @@ private slots:
         QTRY_VERIFY(picker->property("opened").toBool());
         // The list open takes the collections in as they arrive.
         QTRY_COMPARE(picker->property("items").toList().size(), 5);
-        typeText(window, "design n");
+        typeText(window, "notes");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(server.raindrops.size(), 1);
         QCOMPARE(server.raindrops[0].value("collection").toObject().value("$id").toInteger(), 11);
         // W still saves to Reader, and says so.
         QVERIFY(button->property("tip").toString().startsWith("Save to Readwise Reader"));
+
+        // A token refused offers Reconnect; Tab reaches it, and Space or
+        // Return opens the token dialog without moving the article. An
+        // older Undo running out doesn't take it away.
+        server.readwiseToken = "revoked";
+        const int at = w.backend->entryIndex();
+        QMetaObject::invokeMethod(window->findChild<QObject *>("toast"), "show",
+                                  Q_ARG(QVariant, "Marked"), Q_ARG(QVariant, false), Q_ARG(QVariant, "Undo"),
+                                  Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, 8000), Q_ARG(QVariant, "undo"));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_W);
+        auto *action = item(window->contentItem(), "toastAction");
+        QTRY_COMPARE(window->findChild<QObject *>("toast")->property("actionText").toString(), QString("Reconnect"));
+        QVERIFY(action->isVisible());
+        QMetaObject::invokeMethod(window->findChild<QObject *>("toast"), "dropAction", Q_ARG(QVariant, "undo"));
+        QVERIFY(action->isVisible());
+        for (const auto key : {Qt::Key_Space, Qt::Key_Return}) {
+            for (int i = 0; i < 30 && !action->hasActiveFocus(); ++i)
+                QTest::keyClick(window, Qt::Key_Tab);
+            QVERIFY(action->property("visualFocus").toBool());
+            QTest::keyClick(window, key);
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            QCOMPARE(w.backend->entryIndex(), at);
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+            QTest::keyClick(window, Qt::Key_W);
+            QTRY_VERIFY(action->isVisible());
+        }
+        server.readwiseToken = "rw-token";
 
         // The Integrations sheet lists both, from the menu.
         auto *integrations = window->findChild<QObject *>("integrations");

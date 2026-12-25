@@ -13,8 +13,11 @@ Rectangle {
     // its key; empty for none.
     property string actionText
     property var action: null
+    // What the action is, so one going stale drops only itself.
+    property string actionKind
 
-    function show(text, error, actionText, action, time) {
+    function show(text, error, actionText, action, time, kind) {
+        toast.actionKind = kind ?? ""
         label.text = text
         toast.error = error
         toast.actionText = actionText ?? ""
@@ -24,7 +27,9 @@ Rectangle {
         hide.restart()
     }
     // The action no longer applies: the line stays, without it.
-    function dropAction() {
+    function dropAction(kind) {
+        if (kind !== undefined && kind !== toast.actionKind)
+            return
         toast.actionText = ""
         toast.action = null
     }
