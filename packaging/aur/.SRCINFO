@@ -1,6 +1,6 @@
 pkgbase = paper-reader
 	pkgdesc = A calm, keyboard-first reader for Miniflux on Wayland, tuned for Omarchy
-	pkgver = 0.2.1
+	pkgver = 0.3.0
 	pkgrel = 1
 	url = https://github.com/stephenhowells/paper
 	arch = x86_64
@@ -17,7 +17,7 @@ pkgbase = paper-reader
 	depends = qt6-wayland
 	depends = qt6-webengine
 	depends = hicolor-icon-theme
-	source = paper::git+https://github.com/stephenhowells/paper.git#tag=v0.2.1
+	source = paper::git+https://github.com/stephenhowells/paper.git#tag=v0.3.0
 	sha256sums = SKIP
 
 pkgname = paper-reader
