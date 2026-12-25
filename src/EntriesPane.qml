@@ -163,6 +163,8 @@ Item {
             required property string feedIcon
             required property date published
             required property string excerpt
+            // In a search, the passage that matched, its words in bold.
+            required property string matched
             required property string thumbnail
             required property bool unread
             required property bool starred
@@ -280,8 +282,9 @@ Item {
                     Label {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignTop
-                        textFormat: Text.PlainText
-                        text: row.excerpt
+                        // Escaped by the backend, with only <b> added.
+                        textFormat: row.matched !== "" ? Text.StyledText : Text.PlainText
+                        text: row.matched !== "" ? row.matched : row.excerpt
                         horizontalAlignment: Text.AlignLeft
                         wrapMode: Text.Wrap
                         maximumLineCount: row.hasThumb ? 3 : 2

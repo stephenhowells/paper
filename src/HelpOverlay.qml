@@ -105,7 +105,8 @@ Popup {
                             { keys: "Shift  V", action: qsTr("Open in your browser") },
                             { keys: "C", action: qsTr("Copy the link") },
                             { keys: "G  L", action: qsTr("Open a link in the article") },
-                            { keys: "I", action: qsTr("Show a picture full size") }
+                            { keys: "I", action: qsTr("Show a picture full size") },
+                            { keys: "Ctrl  F", action: qsTr("Find in the article or page") }
                         ].concat(backend.readerConnected ? [
                             { keys: "W", action: qsTr("Send to Readwise Reader") }
                         ] : []).concat([

@@ -989,6 +989,139 @@ private slots:
         QCOMPARE(backend->entries()->rowCount(), 4);
     }
 
+    void searchShowsThePassageThatMatched() {
+        QString filler;
+        for (int i = 0; i < 20; ++i)
+            filler += "Filler words go here. ";
+        const QString html = "<p>" + filler + "</p><p>The quiet <em>lighthouse</em> keeper &amp; his dog &lt;3.</p>";
+        // From the sentence the words are in, escaped, with them in bold.
+        QCOMPARE(ArticleHtml::matchExcerpt(html, "Lighthouse  \"keeper\""),
+                 QString("…The quiet <b>lighthouse</b> <b>keeper</b> &amp; his dog &lt;3."));
+        // Near the start, from the start; a long text is cut at a word.
+        QCOMPARE(ArticleHtml::matchExcerpt(html, "filler").left(17), QString("<b>Filler</b> wor"));
+        QVERIFY(ArticleHtml::matchExcerpt(html, "filler").endsWith(QChar(0x2026)));
+        // Words Miniflux matched only by their stem are not invented.
+        QCOMPARE(ArticleHtml::matchExcerpt("<p>Reading slowly.</p>", "reads"), QString());
+
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->search("second");
+        QTRY_VERIFY(!backend->loading() && backend->listTitle() == "“second”");
+        const QModelIndex first = backend->entries()->index(0);
+        QVERIFY(backend->entries()->data(first, EntryModel::MatchedRole).toString().contains("<b>Second</b> paragraph."));
+        backend->clearSearch();
+        QTRY_VERIFY(!backend->loading() && backend->searchText().isEmpty());
+        QCOMPARE(backend->entries()->data(backend->entries()->index(0), EntryModel::MatchedRole).toString(), QString());
+    }
+
+    void aFeedCanBeKeptForBrowsing() {
+        FakeMiniflux server;
+        server.seed();
+        // Low Orbit, three of its four unread, kept out of the global lists.
+        server.feeds[1].hidden = true;
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        const auto unread = [&](Source::Kind kind, qint64 id = 0) {
+            return backend->sources()->at(backend->sources()->find(kind, id)).unread;
+        };
+        QCOMPARE(unread(Source::Unread), 6);
+        QCOMPARE(unread(Source::Feed, 20), 3);
+        QCOMPARE(backend->entries()->rowCount(), 6);
+        for (const Entry &entry : backend->entries()->entries())
+            QVERIFY(entry.feedId != 20);
+        QVERIFY(server.requests.filter("published_after").filter("limit=1").last().contains("globally_visible=true"));
+        QVERIFY(backend->feedInfo(20).value("hideGlobally").toBool());
+
+        // Read in its own list, it leaves Unread's count alone.
+        backend->selectSource(backend->sources()->find(Source::Feed, 20));
+        QTRY_VERIFY(!backend->listPending() && backend->entries()->rowCount() == 4);
+        backend->selectEntry(0);
+        QTRY_COMPARE(unread(Source::Feed, 20), 2);
+        QCOMPARE(unread(Source::Unread), 6);
+
+        // Mark All in Unread leaves it unread.
+        backend->selectSource(0);
+        QTRY_VERIFY(!backend->listPending() && !backend->loading());
+        backend->markAllRead(backend->listKey());
+        QTRY_COMPARE(unread(Source::Unread), 0);
+        int left = 0;
+        for (const QJsonObject &entry : server.entries)
+            left += entry.value("status").toString() == "unread";
+        QCOMPARE(left, 2);
+
+        // Shown again, its articles are back in Unread.
+        QSignalSpy updated(backend.get(), &Backend::feedUpdated);
+        backend->updateFeed(20, {{"hideGlobally", false}});
+        QTRY_COMPARE(updated.size(), 1);
+        QVERIFY(!server.feeds[1].hidden);
+        QTRY_COMPARE(unread(Source::Unread), 2);
+        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 2);
+    }
+
+    void linkBlogsOpenTheirLinks() {
+        FakeMiniflux server;
+        server.seed();
+        // A Margin post that points elsewhere; its others are its own.
+        for (QJsonObject &entry : server.entries)
+            if (entry.value("id").toInteger() == 101)
+                entry.insert("url", "https://elsewhere.example/story");
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectSource(backend->sources()->find(Source::Feed, 10));
+        QTRY_VERIFY(!backend->listPending() && backend->entries()->rowCount() == 4);
+        const int linked = backend->entries()->find(101);
+        backend->selectEntry(linked);
+        QCOMPARE(backend->linkedPage(), QString());
+        backend->setOpensLinks(10, true);
+        QCOMPARE(backend->linkedPage(), QString("https://elsewhere.example/story"));
+        backend->selectEntry(linked == 0 ? 1 : 0);
+        QCOMPARE(backend->linkedPage(), QString());
+        Backend again(dir.path() + "/config.json");
+        QVERIFY(again.opensLinks(10));
+        QVERIFY(!again.opensLinks(20));
+    }
+
+    void startsFromWhatWasShownLast() {
+        FakeMiniflux server, other;
+        server.seed();
+        other.seed();
+        QTemporaryDir dir;
+        qint64 read = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            backend->selectSource(backend->sources()->find(Source::Feed, 20));
+            QTRY_VERIFY(!backend->listPending() && !backend->loading() && backend->entries()->rowCount() == 4);
+            read = backend->entries()->at(0).id;
+            backend->selectEntry(0);
+            QTRY_VERIFY(!server.find(read)->value("status").toString().contains("unread"));
+        }
+        // The server can't be reached: the last list shows at once anyway,
+        // with the article read there still read, and stays.
+        server.down = true;
+        Backend backend(dir.path() + "/config.json");
+        QCOMPARE(backend.listTitle(), QString("Low Orbit"));
+        QCOMPARE(backend.sourceIndex(), backend.sources()->find(Source::Feed, 20));
+        QCOMPARE(backend.entries()->rowCount(), 4);
+        QCOMPARE(backend.entries()->at(0).id, read);
+        QVERIFY(!backend.entries()->at(0).unread);
+        QVERIFY(backend.feedInfo(20).value("title").toString() == "Low Orbit");
+        QVERIFY(backend.loading());
+        QTRY_VERIFY(backend.offline());
+        QCOMPARE(backend.entries()->rowCount(), 4);
+
+        // Another server starts empty.
+        write(dir.filePath("config.json"), QJsonDocument(QJsonObject{{"server", other.url()}, {"api_key", other.apiKey}}).toJson());
+        Backend elsewhere(dir.path() + "/config.json");
+        QCOMPARE(elsewhere.sources()->rowCount(), 0);
+        QCOMPARE(elsewhere.entries()->rowCount(), 0);
+    }
+
     void discoveryListsAWebsitesFeeds() {
         FakeMiniflux server;
         server.seed();
@@ -1881,6 +2014,43 @@ private slots:
         QTest::keyClick(w.window, Qt::Key_Escape);
         QTRY_VERIFY(!reader->property("figureShown").toBool());
 
+        // Ctrl+F finds words from the view down, steps with Enter and
+        // Shift+Enter, and Esc goes back to where the reading was.
+        auto *finder = item(w.window->contentItem(), "findBar");
+        flick->setProperty("contentY", 0);
+        QTest::keyClick(w.window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(finder->property("shown").toBool());
+        // Typed, not taken as shortcuts: the A in it marks nothing read.
+        typeText(w.window, "paragraph 6");
+        QCOMPARE(finder->property("matches").toList().size(), 11);
+        QCOMPARE(body_->property("selectedText").toString(), QString("Paragraph 6"));
+        QVERIFY(!w.backend->undoable());
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QCOMPARE(finder->property("match").toInt(), 1);
+        QTRY_VERIFY(topWords().contains("Paragraph 5"));
+        QTest::keyClick(w.window, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(finder->property("match").toInt(), 0);
+        QTest::keyClick(w.window, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(finder->property("match").toInt(), 10);
+        QTRY_VERIFY(flick->property("contentY").toReal() > 2000);
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!finder->property("shown").toBool());
+        QTRY_COMPARE(flick->property("contentY").toReal(), 0.0);
+        QCOMPARE(body_->property("selectedText").toString(), QString());
+        // Ctrl+Enter stays at the match, and the keys are Paper's again.
+        QTest::keyClick(w.window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(finder->property("shown").toBool());
+        QTest::keyClick(w.window, Qt::Key_Return, Qt::ShiftModifier);
+        QTRY_VERIFY(flick->property("contentY").toReal() > 2000);
+        QTest::keyClick(w.window, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(!finder->property("shown").toBool());
+        QTest::qWait(250);
+        QVERIFY(flick->property("contentY").toReal() > 2000);
+        QTest::keyClick(w.window, Qt::Key_I);
+        QTRY_VERIFY(reader->property("figureShown").toBool());
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!reader->property("figureShown").toBool());
+
         // G L lists the links; Return opens one in the reader.
         auto *picker = w.window->findChild<QObject *>("picker");
         QTest::keyClick(w.window, Qt::Key_G);
@@ -1995,6 +2165,11 @@ private slots:
     void windowShowsTheOriginalInTheReader() {
         FakeMiniflux server;
         server.seed();
+        // The Margin links elsewhere: to another host than its site's.
+        for (QJsonObject &entry : server.entries)
+            if (entry.value("feed_id").toInteger() == 10)
+                entry.insert("url", QString(server.url()).replace("127.0.0.1", "localhost") + "/page/"
+                                        + QString::number(entry.value("id").toInteger()));
         QTemporaryDir dir;
         Window w(dir, &server);
         QVERIFY(w.window);
@@ -2049,6 +2224,29 @@ private slots:
         QTest::keyClick(window, Qt::Key_J);
         QTest::keyClick(window, Qt::Key_V);
         QTRY_COMPARE(view->property("url").toUrl(), QUrl(backend.article().value("url").toString()));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!reader->property("browsing").toBool());
+
+        // Open Links: a link post opens its page, Esc comes back to the
+        // post, and another feed's article is read as one.
+        backend.setOpensLinks(10, true);
+        int margin = -1, orbit = -1;
+        for (int row = 0; row < backend.entries()->rowCount(); ++row) {
+            const qint64 feed = backend.entries()->at(row).feedId;
+            if (feed == 10 && margin < 0 && row != backend.entryIndex())
+                margin = row;
+            if (feed == 20 && orbit < 0 && row != backend.entryIndex())
+                orbit = row;
+        }
+        backend.selectEntry(margin);
+        QTRY_VERIFY(reader->property("browsing").toBool());
+        QCOMPARE(reader->property("page").toString(), backend.article().value("url").toString());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!reader->property("browsing").toBool());
+        QCOMPARE(backend.entryIndex(), margin);
+        backend.selectEntry(orbit);
+        QTest::qWait(100);
+        QVERIFY(!reader->property("browsing").toBool());
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

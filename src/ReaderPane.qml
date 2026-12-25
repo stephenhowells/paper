@@ -24,7 +24,12 @@ Item {
     // Qt WebEngine starts with the first page and then stays, blank while
     // no page shows, so its saved logins are never opened twice.
     property bool webStarted: false
-    onBrowsingChanged: if (pane.browsing) pane.webStarted = true
+    // A page that comes or goes takes the finding with it.
+    onBrowsingChanged: {
+        if (pane.browsing)
+            pane.webStarted = true
+        finder.close(false)
+    }
     // The keyboard is in the page.
     readonly property bool webFocused: pane.webPage ? pane.webPage.focused : false
     // The loader's page, loosely typed: naming its type would load Qt
@@ -306,6 +311,7 @@ Item {
             articleWatch.shownId = id
             pane.page = ""
             figureView.close()
+            finder.close(false)
             scroll.stop()
             wheel.stop()
             // A text that didn't change (two empty articles) still moves
@@ -315,6 +321,10 @@ Item {
             if (id === undefined)
                 return
             fadeIn.restart()
+            // A link blog's post opens the page it points to (Open Links).
+            const linked = backend.linkedPage()
+            if (linked !== "")
+                pane.page = linked
         }
     }
 
@@ -871,6 +881,190 @@ Item {
         }
     }
 
+    // Ctrl+F: a single line at the top of the pane finds words in the
+    // article, or in the page shown. Enter and Shift+Enter step through the
+    // matches; Esc goes back to where the reading was, Ctrl+Enter stays.
+    function openFind() {
+        if (!pane.hasArticle && !pane.browsing)
+            return
+        finder.open()
+    }
+
+    Rectangle {
+        id: finder
+        objectName: "findBar"
+        property bool shown: false
+        // Where each match starts in the article's text, and the one shown.
+        property var matches: []
+        property int match: -1
+        // Where the view was when the bar opened, for Esc.
+        property real fromY: 0
+        readonly property bool web: pane.browsing && pane.webPage !== null
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: Math.round(pane.ui * 0.9)
+        anchors.rightMargin: Math.round(pane.ui * 1.6)
+        z: 4
+        width: Math.min(Math.round(pane.ui * 19), parent.width - pane.ui * 2)
+        height: Math.round(pane.ui * 2.4)
+        radius: theme.corner
+        color: theme.background
+        border.color: theme.colors.selection
+        visible: opacity > 0
+        opacity: finder.shown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+
+        function open() {
+            if (!finder.shown) {
+                finder.fromY = flick.contentY
+                finder.shown = true
+            }
+            findInput.forceActiveFocus()
+            findInput.selectAll()
+            if (findInput.text !== "")
+                finder.search()
+        }
+
+        // Back where the reading was, unless staying at the match.
+        function close(restore) {
+            if (!finder.shown)
+                return
+            finder.shown = false
+            const hadFocus = findInput.activeFocus
+            if (finder.web)
+                pane.webPage.find("", false)
+            bodyText.deselect()
+            if (restore && !finder.web && finder.match >= 0) {
+                scroll.to = finder.fromY
+                scroll.restart()
+            }
+            finder.matches = []
+            finder.match = -1
+            if (hadFocus)
+                pane.Window.window.contentItem.forceActiveFocus()
+        }
+
+        function search() {
+            if (finder.web) {
+                pane.webPage.find(findInput.text, false)
+                return
+            }
+            const words = findInput.text.toLowerCase()
+            const found = []
+            if (words !== "") {
+                const text = bodyText.getText(0, bodyText.length).toLowerCase()
+                for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + words.length))
+                    found.push(at)
+            }
+            finder.matches = found
+            if (found.length === 0) {
+                finder.match = -1
+                bodyText.deselect()
+                return
+            }
+            // The first match from the top of the view on.
+            const top = bodyText.positionAt(1, Math.max(0, flick.contentY - pane.bodyTop()))
+            const next = found.findIndex((at) => at >= top)
+            finder.show(next >= 0 ? next : 0)
+        }
+
+        function step(delta) {
+            if (finder.web) {
+                pane.webPage.find(findInput.text, delta < 0)
+                return
+            }
+            if (finder.matches.length === 0)
+                return
+            finder.show((finder.match + delta + finder.matches.length) % finder.matches.length)
+        }
+
+        // Selects the match, and brings it a third of the way down the view
+        // when it's out of sight.
+        function show(index) {
+            finder.match = index
+            const at = finder.matches[index]
+            bodyText.select(at, at + findInput.text.length)
+            const line = bodyText.positionToRectangle(at)
+            const y = pane.bodyTop() + line.y
+            if (y < flick.contentY + pane.ui * 2 || y + line.height > flick.contentY + flick.height - pane.ui * 2) {
+                const end = Math.max(0, flick.contentHeight - flick.height)
+                scroll.to = Math.max(0, Math.min(end, y - flick.height / 3))
+                scroll.restart()
+            }
+        }
+
+        LineIcon {
+            id: findGlyph
+            anchors.left: parent.left
+            anchors.leftMargin: Math.round(pane.ui * 0.7)
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.round(pane.ui * 1.05)
+            height: width
+            name: "search"
+            color: pane.muted
+        }
+        TextInput {
+            id: findInput
+            objectName: "findField"
+            anchors.left: findGlyph.right
+            anchors.right: findCount.left
+            anchors.leftMargin: Math.round(pane.ui * 0.5)
+            anchors.rightMargin: Math.round(pane.ui * 0.5)
+            anchors.verticalCenter: parent.verticalCenter
+            clip: true
+            horizontalAlignment: TextInput.AlignLeft
+            font.pixelSize: Math.round(pane.ui * 0.95)
+            color: pane.fg
+            selectionColor: theme.colors.selection
+            selectedTextColor: pane.fg
+            onTextEdited: finder.search()
+            Keys.onPressed: (event) => {
+                if (event.key === Qt.Key_Escape) {
+                    finder.close(true)
+                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    if (event.modifiers & Qt.ControlModifier)
+                        finder.close(false)
+                    else
+                        finder.step(event.modifiers & Qt.ShiftModifier ? -1 : 1)
+                } else if (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)) {
+                    findInput.selectAll()
+                } else {
+                    return
+                }
+                event.accepted = true
+            }
+            Text {
+                anchors.fill: parent
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignLeft
+                visible: findInput.text === "" && findInput.preeditText === ""
+                text: finder.web ? qsTr("Find on this page") : qsTr("Find in this article")
+                font: findInput.font
+                color: pane.muted
+                elide: Text.ElideRight
+            }
+        }
+        Text {
+            id: findCount
+            anchors.right: parent.right
+            anchors.rightMargin: Math.round(pane.ui * 0.8)
+            anchors.verticalCenter: parent.verticalCenter
+            font.pixelSize: Math.round(pane.ui * 0.82)
+            font.features: { "tnum": 1 }
+            color: pane.muted
+            text: {
+                void translator.language
+                if (findInput.text === "")
+                    return ""
+                const total = finder.web ? (pane.webPage ? pane.webPage.found : 0) : finder.matches.length
+                const current = finder.web ? (pane.webPage ? pane.webPage.foundAt : 0) : finder.match + 1
+                if (total === 0)
+                    return qsTr("No matches")
+                return qsTr("%1 of %2").arg(current.toLocaleString(Qt.locale(), "f", 0))
+                                       .arg(total.toLocaleString(Qt.locale(), "f", 0))
+            }
+        }
+    }
     // A picture on its way: a faint rounded box with a small picture in lines.
     Binding {
         target: backend

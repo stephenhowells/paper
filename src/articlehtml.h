@@ -54,6 +54,10 @@ public:
 
     // The article as plain text, whitespace collapsed, cut at a word near length.
     static QString excerpt(const QString &html, int length = 220);
+    // The passage of the text where the words searched for first appear,
+    // about as long as an excerpt, as styled text with those words in bold;
+    // empty when none of them is in the text as written.
+    static QString matchExcerpt(const QString &html, const QString &search, int length = 220);
 
     // The first image worth a thumbnail: http or https, and not a tracking pixel.
     static QString firstImage(const QString &html, const QUrl &base = {});

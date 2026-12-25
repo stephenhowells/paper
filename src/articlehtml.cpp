@@ -1,5 +1,7 @@
 #include "articlehtml.h"
 
+#include <limits>
+
 #include <QRegularExpression>
 #include <QSet>
 
@@ -478,6 +480,59 @@ QUrl ArticleHtml::touchIcon(const QString &html, const QUrl &base) {
         }
     });
     return best;
+}
+
+QString ArticleHtml::matchExcerpt(const QString &html, const QString &search, int length) {
+    // Miniflux's own search matches word forms too ("reading" for "read");
+    // only words found as written are shown, so a match is never invented.
+    QStringList words;
+    for (QString word : search.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) {
+        word.remove(QRegularExpression(QStringLiteral("^[\"'(]+|[\"')]+$")));
+        if (word.size() >= 2 && !word.startsWith('-'))
+            words.append(word);
+    }
+    if (words.isEmpty())
+        return {};
+    const QString text = excerpt(html, std::numeric_limits<int>::max());
+    // Every place a word is, start to end, in the order they come.
+    QList<QPair<qsizetype, qsizetype>> hits;
+    for (const QString &word : std::as_const(words))
+        for (qsizetype at = text.indexOf(word, 0, Qt::CaseInsensitive); at >= 0;
+             at = text.indexOf(word, at + word.size(), Qt::CaseInsensitive))
+            hits.append({at, at + word.size()});
+    if (hits.isEmpty())
+        return {};
+    std::sort(hits.begin(), hits.end());
+    // From the start of the sentence the first word is in, when that is
+    // close by, else from a word or so before it.
+    const qsizetype first = hits.first().first;
+    qsizetype start = 0;
+    if (first > length / 3) {
+        start = first - length / 3;
+        const qsizetype sentence = text.lastIndexOf(QRegularExpression(QStringLiteral("[.!?]\\s")), first);
+        if (sentence >= start)
+            start = sentence + 2;
+        else if (const qsizetype space = text.indexOf(' ', start); space >= 0 && space < first)
+            start = space + 1;
+    }
+    qsizetype end = std::min(text.size(), start + length);
+    if (end < text.size()) {
+        const qsizetype space = text.lastIndexOf(' ', end);
+        if (space > first)
+            end = space;
+    }
+    QString out = start > 0 ? QString(QChar(0x2026)) : QString();
+    qsizetype at = start;
+    for (const auto &[from, to] : std::as_const(hits)) {
+        if (from < at || to > end)
+            continue;
+        out += text.mid(at, from - at).toHtmlEscaped() + "<b>" + text.mid(from, to - from).toHtmlEscaped() + "</b>";
+        at = to;
+    }
+    out += text.mid(at, end - at).toHtmlEscaped();
+    if (end < text.size())
+        out += QChar(0x2026);
+    return out;
 }
 
 QString ArticleHtml::firstImage(const QString &html, const QUrl &base) {

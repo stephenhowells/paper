@@ -179,9 +179,11 @@ public:
     Q_INVOKABLE QVariantMap listOptions(int kind, qint64 id) const;
     Q_INVOKABLE void setListOption(int kind, qint64 id, const QString &name, bool on);
     // A feed's settings as Miniflux has them: title, feedUrl, siteUrl,
-    // scraperRules, disabled, and error, why it last couldn't be fetched.
+    // scraperRules, disabled, hideGlobally (kept out of Unread and Today),
+    // and error, why it last couldn't be fetched.
     Q_INVOKABLE QVariantMap feedInfo(qint64 feedId) const;
-    // Writes a feed's title, feedUrl, scraperRules and disabled; answered
+    // Writes a feed's title, feedUrl, scraperRules, disabled and
+    // hideGlobally; answered
     // by feedUpdated with the same request number.
     Q_INVOKABLE int updateFeed(qint64 feedId, const QVariantMap &changes);
     // One feed fetched by Miniflux now, then the sources again.
@@ -200,6 +202,14 @@ public:
     // Every article of the feed in its full text, fetched by Miniflux from
     // its site, or back to the feed's own; the ones stored already too.
     Q_INVOKABLE void setFullText(qint64 feedId, bool on);
+    // A link blog's articles open the page they point to (Open Links),
+    // kept with the settings: this computer's choice, not the server's.
+    Q_INVOKABLE bool opensLinks(qint64 feedId) const { return m_openLinks.contains(feedId); }
+    Q_INVOKABLE void setOpensLinks(qint64 feedId, bool on);
+    // The page the open article points to, when its feed opens links and
+    // it points away from the feed's own site; empty otherwise, so the
+    // blog's own posts are read as articles.
+    Q_INVOKABLE QString linkedPage() const;
     // Readwise Reader. A token is checked with Readwise before it is kept,
     // and answered by readerConnectFinished with the same request number.
     bool readerConnected() const { return !m_readerToken.isEmpty(); }
@@ -454,6 +464,17 @@ private:
     bool m_placesDirty = false;
     void loadPlaces();
     void savePlaces();
+    // Feeds whose articles open the page they point to.
+    QSet<qint64> m_openLinks;
+    // What the window showed last, kept in the cache so the next start
+    // shows it at once while the server is asked: the sources, the feeds as
+    // Miniflux described them, the list and its first page.
+    QJsonArray m_startSources;
+    QJsonArray m_startFeeds;
+    QJsonObject m_startList;
+    QTimer *m_startTimer = nullptr;
+    void loadStart();
+    void saveStart();
     void imageDecoded(const QUrl &url, const QImage &image);
     void fetchImage(const QUrl &url);
     QSet<QUrl> m_imageRequests;

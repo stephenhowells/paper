@@ -30,6 +30,7 @@ Dialog {
         address.text = info.feedUrl
         rules.text = info.scraperRules
         paused.checked = info.disabled
+        hidden.checked = info.hideGlobally
         dialog.busy = false
         dialog.error = ""
         dialog.open()
@@ -48,6 +49,8 @@ Dialog {
             changes.scraperRules = rules.text
         if (paused.checked !== dialog.saved.disabled)
             changes.disabled = paused.checked
+        if (hidden.checked !== dialog.saved.hideGlobally)
+            changes.hideGlobally = hidden.checked
         if (Object.keys(changes).length === 0) {
             dialog.close()
             return
@@ -159,6 +162,28 @@ Dialog {
             text: qsTr("Paused: Miniflux stops fetching it")
             enabled: !dialog.busy
             Material.accent: theme.accent
+        }
+        // A busy feed read when wanted, from its own place in the sources.
+        CheckBox {
+            id: hidden
+            objectName: "hiddenBox"
+            Layout.leftMargin: -Math.round(dialog.ui * 0.5)
+            Layout.topMargin: -Math.round(dialog.ui * 0.6)
+            text: qsTr("Keep out of Unread and Today")
+            enabled: !dialog.busy
+            Material.accent: theme.accent
+        }
+        Label {
+            Layout.fillWidth: true
+            Layout.preferredWidth: nameField.Layout.preferredWidth
+            Layout.topMargin: -Math.round(dialog.ui * 0.6)
+            // Under the setting's words, not its box.
+            Layout.leftMargin: hidden.Layout.leftMargin + hidden.leftPadding + hidden.indicator.width + hidden.spacing
+            text: qsTr("Its articles still arrive, under its own name in the sources. Miniflux keeps this setting, so the web version follows it too.")
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignLeft
+            font.pixelSize: Math.round(dialog.ui * 0.86)
+            color: theme.quiet(0.62, theme.background, 4.5)
         }
 
         Label {

@@ -16,6 +16,7 @@ QVariant SourceModel::data(const QModelIndex &index, int role) const {
     case FullTextRole: return source.fullText;
     case ErrorRole: return source.error;
     case DisabledRole: return source.disabled;
+    case HiddenRole: return source.hidden;
     }
     return {};
 }
@@ -24,7 +25,7 @@ QHash<int, QByteArray> SourceModel::roleNames() const {
     return {{KindRole, "kind"},     {IdRole, "sourceId"},     {TitleRole, "title"},
             {UnreadRole, "unread"}, {IsFeedRole, "isFeed"}, {IsCategoryRole, "isCategory"},
             {IconRole, "icon"}, {CategoryRole, "categoryId"}, {FullTextRole, "fullText"},
-            {ErrorRole, "error"}, {DisabledRole, "disabled"}};
+            {ErrorRole, "error"}, {DisabledRole, "disabled"}, {HiddenRole, "hidden"}};
 }
 
 int SourceModel::find(Source::Kind kind, qint64 id) const {
@@ -43,11 +44,12 @@ void SourceModel::setRows(const QList<Source> &rows) {
         setCounts(rows);
         for (int i = 0; i < m_rows.size(); ++i)
             if (m_rows[i].fullText != rows[i].fullText || m_rows[i].error != rows[i].error
-                || m_rows[i].disabled != rows[i].disabled) {
+                || m_rows[i].disabled != rows[i].disabled || m_rows[i].hidden != rows[i].hidden) {
                 m_rows[i].fullText = rows[i].fullText;
                 m_rows[i].error = rows[i].error;
                 m_rows[i].disabled = rows[i].disabled;
-                emit dataChanged(index(i), index(i), {FullTextRole, ErrorRole, DisabledRole});
+                m_rows[i].hidden = rows[i].hidden;
+                emit dataChanged(index(i), index(i), {FullTextRole, ErrorRole, DisabledRole, HiddenRole});
             }
         return;
     }
@@ -93,6 +95,7 @@ QVariant EntryModel::data(const QModelIndex &index, int role) const {
     case UnreadRole: return entry.unread;
     case StarredRole: return entry.starred;
     case FeedIconRole: return entry.feedIcon;
+    case MatchedRole: return entry.matched;
     }
     return {};
 }
@@ -100,7 +103,7 @@ QVariant EntryModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> EntryModel::roleNames() const {
     return {{IdRole, "entryId"},       {TitleRole, "title"},         {FeedRole, "feed"},
             {PublishedRole, "published"}, {ExcerptRole, "excerpt"}, {ThumbnailRole, "thumbnail"},
-            {UnreadRole, "unread"},    {StarredRole, "starred"},     {FeedIconRole, "feedIcon"}};
+            {UnreadRole, "unread"},    {StarredRole, "starred"},     {FeedIconRole, "feedIcon"}, {MatchedRole, "matched"}};
 }
 
 int EntryModel::find(qint64 id) const {

@@ -3,6 +3,7 @@
 #include <QGuiApplication>
 #include <QNetworkInformation>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -87,15 +88,26 @@ int main(int argc, char *argv[]) {
             window->resize(size[0].toInt(), size[1].toInt());
         const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
-            QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
-                for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
+            QTimer::singleShot(800 + i * 300, &app, [&engine, token = keys[i], key = QKeySequence(keys[i])] {
+                QObject *root = engine.rootObjects().constFirst();
+                for (QObject *shortcut : root->findChildren<QObject *>()) {
                     if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
                         && shortcut->property("enabled").toBool()
                         && QKeySequence(shortcut->property("sequence").toString()) == key) {
                         QMetaObject::invokeMethod(shortcut, "activated");
-                        break;
+                        return;
                     }
                 }
+                // No shortcut takes it: typed, into whatever has the keyboard.
+                auto *window = qobject_cast<QQuickWindow *>(root);
+                if (!window || key.isEmpty())
+                    return;
+                const QKeyCombination combination = key[0];
+                const QString text = token == "Space" ? QStringLiteral(" ") : token.size() == 1 ? token : QString();
+                QKeyEvent press(QEvent::KeyPress, combination.key(), combination.keyboardModifiers(), text);
+                QKeyEvent release(QEvent::KeyRelease, combination.key(), combination.keyboardModifiers(), text);
+                QCoreApplication::sendEvent(window, &press);
+                QCoreApplication::sendEvent(window, &release);
             });
         }
         const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;

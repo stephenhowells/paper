@@ -31,6 +31,8 @@ public:
         QString error = {};
         bool disabled = false;
         QString scraper = {};
+        // Kept out of the global lists (hide_globally).
+        bool hidden = false;
     };
 
     QString apiKey = "test-key";
@@ -264,6 +266,12 @@ private:
                 continue;
             if (category && entry.value("feed").toObject().value("category").toObject().value("id").toInteger() != category)
                 continue;
+            // As Miniflux does: a hidden feed's articles are left out.
+            if (query.queryItemValue("globally_visible") == "true"
+                && std::any_of(feeds.begin(), feeds.end(), [&](const Feed &f) {
+                       return f.hidden && f.id == entry.value("feed_id").toInteger();
+                   }))
+                continue;
             if (!search.isEmpty() && !entry.value("title").toString().contains(search, Qt::CaseInsensitive)
                 && !entry.value("content").toString().contains(search, Qt::CaseInsensitive))
                 continue;
@@ -313,6 +321,7 @@ private:
                                          {"parsing_error_message", feed.error},
                                          {"disabled", feed.disabled},
                                          {"scraper_rules", feed.scraper},
+                                         {"hide_globally", feed.hidden},
                                          {"category", QJsonObject{{"id", feed.category}}}});
             *response = json(array);
         } else if (method == "GET" && path.startsWith("/v1/categories/") && path.endsWith("/feeds")) {
@@ -418,6 +427,7 @@ private:
                     feed.title = request.value("title").toString(feed.title);
                     feed.url = request.value("feed_url").toString(feed.url);
                     feed.scraper = request.value("scraper_rules").toString(feed.scraper);
+                    feed.hidden = request.value("hide_globally").toBool(feed.hidden);
                     feed.disabled = request.value("disabled").toBool(feed.disabled);
                 }
             *status = 201;

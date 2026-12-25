@@ -23,6 +23,9 @@ struct Entry {
     QString author;
     QString content;
     QString excerpt;
+    // In a search, the passage with the words searched for, as styled
+    // text with them in bold; empty when the words aren't in the text.
+    QString matched;
     QString thumbnail;
     QDateTime published;
     int readingTime = 0;

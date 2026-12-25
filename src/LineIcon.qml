@@ -27,6 +27,8 @@ Item {
         "open": "M14 4 L20 4 L20 10 M20 4 L11 13 M18 14 L18 19 L5 19 L5 6 L10 6",
         "document": "M6 3 L15 3 L19 7 L19 21 L6 21 Z M9.5 11 L15.5 11 M9.5 14.5 L15.5 14.5 M9.5 18 L13 18",
         "link": "M10 14 L14 10 M8.5 11.5 L6.5 13.5 A3.5 3.5 0 0 0 11.5 18.5 L13.5 16.5 M15.5 12.5 L17.5 10.5 A3.5 3.5 0 0 0 12.5 5.5 L10.5 7.5",
+        // A lens, for finding words.
+        "search": "M16 10.5 A5.5 5.5 0 1 1 5 10.5 A5.5 5.5 0 1 1 16 10.5 Z M14.5 14.5 L19.5 19.5",
         "inbox": "M4 13 L4 19 L20 19 L20 13 L17 5 L7 5 Z M4 13 L9 13 L10 15.5 L14 15.5 L15 13 L20 13",
         // Readwise Reader's app mark: its square, and inside it the serif R
         // from the official logo, filled (see `marks`).

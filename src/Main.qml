@@ -287,6 +287,16 @@ ApplicationWindow {
     // Ctrl+P too, where a command palette usually is.
     Shortcut { sequences: ["G, G", "Ctrl+P"]; enabled: !win.typing; onActivated: win.jumpToSource() }
     Shortcut { sequence: "G, L"; enabled: !win.typing && reader.hasArticle; onActivated: win.pickLink() }
+    // Words in the article, or the page shown.
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !win.typing && (reader.hasArticle || reader.browsing)
+        onActivated: {
+            if (!win.paneShown(2))
+                win.focusPane = 2
+            reader.openFind()
+        }
+    }
     Shortcut { sequence: "I"; enabled: !win.typing && reader.hasArticle; onActivated: reader.openFigure() }
     // The reading size, kept between sessions: larger, smaller, as the desktop's.
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: !win.typing; onActivated: backend.readingScale += 0.1 }
@@ -631,6 +641,7 @@ ApplicationWindow {
         property var categoryId: 0
         property bool fullText: false
         property bool broken: false
+        property bool opensLinks: false
         property var options: ({})
         function show(feedId, title, categoryId, fullText, at) {
             feedMenu.feedId = feedId
@@ -639,6 +650,7 @@ ApplicationWindow {
             feedMenu.fullText = fullText
             feedMenu.broken = (backend.feedInfo(feedId).error ?? "") !== ""
             feedMenu.options = backend.listOptions(4, feedId)
+            feedMenu.opensLinks = backend.opensLinks(feedId)
             win.popupAt(feedMenu, at)
         }
         // A feed Miniflux can't fetch says so first, and how to mend it.
@@ -701,6 +713,14 @@ ApplicationWindow {
             toggle: true
             ticked: feedMenu.fullText
             onTriggered: backend.setFullText(feedMenu.feedId, !feedMenu.fullText)
+        }
+        // For a link blog: a post that points elsewhere opens that page.
+        PaperMenuItem {
+            objectName: "openLinksItem"
+            text: qsTr("Open Links")
+            toggle: true
+            ticked: feedMenu.opensLinks
+            onTriggered: backend.setOpensLinks(feedMenu.feedId, !feedMenu.opensLinks)
         }
         // Only the articles in the feed's latest response; older ones keep
         // their text, and F fetches any of them.

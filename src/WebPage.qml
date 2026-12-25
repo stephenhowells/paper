@@ -24,6 +24,17 @@ Item {
     readonly property bool loading: view.loading && view.loadProgress < 100 && !stall.stalled
     readonly property int progress: view.loadProgress
 
+    // Matches of the last find, and which is shown (Ctrl+F).
+    property int found: 0
+    property int foundAt: 0
+    // Finds words in the page, the next match or the one before; nothing
+    // clears the matches.
+    function find(text, backward) {
+        if (text === "")
+            page.found = 0
+        view.findText(text, backward ? WebEngineView.FindBackward : 0)
+    }
+
     // Scrolls by part of the page's height (Space, Shift+Space).
     function scroll(fraction) {
         view.runJavaScript("window.scrollBy({ top: window.innerHeight * " + fraction + ", behavior: 'smooth' })")
@@ -61,6 +72,11 @@ Item {
         // A page stalled on its way shows what it has, rather than nothing.
         opacity: !view.failed && (view.loadProgress >= 60 || !view.loading || stall.stalled) ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 160 } }
+
+        onFindTextFinished: (result) => {
+            page.found = result.numberOfMatches
+            page.foundAt = result.activeMatch
+        }
 
         property bool failed: false
         onLoadingChanged: (info) => {

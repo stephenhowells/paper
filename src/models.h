@@ -18,6 +18,8 @@ struct Source {
     // Why Miniflux last couldn't fetch the feed, or empty; and paused.
     QString error = {};
     bool disabled = false;
+    // Kept out of Unread and Today, and their counts (Miniflux's hide_globally).
+    bool hidden = false;
 };
 
 class SourceModel : public QAbstractListModel {
@@ -25,7 +27,7 @@ class SourceModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole, FullTextRole, ErrorRole, DisabledRole };
+    enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole, FullTextRole, ErrorRole, DisabledRole, HiddenRole };
 
     using QAbstractListModel::QAbstractListModel;
 
@@ -48,7 +50,7 @@ public:
             return {};
         const Source &s = m_rows.at(row);
         return {{"kind", s.kind}, {"sourceId", s.id}, {"title", s.title}, {"categoryId", s.categoryId}, {"fullText", s.fullText},
-                {"error", s.error}, {"disabled", s.disabled}, {"icon", s.icon}, {"unread", s.unread}};
+                {"error", s.error}, {"disabled", s.disabled}, {"hidden", s.hidden}, {"icon", s.icon}, {"unread", s.unread}};
     }
     Q_INVOKABLE qint64 categoryAt(int row) const {
         return row >= 0 && row < m_rows.size() && m_rows[row].kind >= Source::Category ? m_rows[row].categoryId : 0;
@@ -76,6 +78,7 @@ public:
         UnreadRole,
         StarredRole,
         FeedIconRole,
+        MatchedRole,
     };
 
     using QAbstractListModel::QAbstractListModel;
