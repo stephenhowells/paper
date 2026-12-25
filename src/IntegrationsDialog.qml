@@ -5,15 +5,21 @@ import QtQuick.Layouts
 
 // The services an article can be saved to, one row each: what it does, and
 // Connect or Disconnect. With more than one connected, the reader chooses
-// which W uses; Shift+W saves a single article elsewhere.
+// which W uses; Shift+W saves a single article elsewhere. Both keys are the
+// reader's to change, to any key Paper doesn't already use.
 Dialog {
     id: dialog
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property int connectedCount: backend.services.filter((s) => s.connected).length
-    // Shift+W has somewhere else to go: another service, or a collection.
-    readonly property bool shiftHasElsewhere: backend.saveTarget === "raindrop"
+    // Whether one of Paper's other shortcuts has the key; the window knows.
+    property var isTaken: (text) => false
+    // The shortcut waiting for its new key, "save" or "pick", or none.
+    property string capturing
+    // What the Shortcuts section says under its rows, and whether it's a refusal.
+    property string shortcutMessage
+    property bool shortcutRefused
     // Asks the window for a token, in its own dialog.
     signal connectRequested(string id)
     // The service whose row asked, to give the keyboard back to.
@@ -40,6 +46,10 @@ Dialog {
         font.pixelSize: Math.round(dialog.ui * 1.43)
         font.weight: Font.DemiBold
         background: null
+    }
+    onAboutToShow: {
+        dialog.capturing = ""
+        dialog.shortcutMessage = ""
     }
     onOpened: {
         if (backend.services.some((s) => s.id === "raindrop" && s.connected))
@@ -184,11 +194,11 @@ Dialog {
                             objectName: "defaultBox"
                             Layout.leftMargin: -Math.round(dialog.ui * 0.5)
                             visible: service.connected && dialog.connectedCount > 1
-                            text: qsTr("W saves here")
+                            text: qsTr("%1 saves here").arg(backend.saveShortcut)
                             autoExclusive: false
                             checked: service.modelData.isDefault
                             Material.accent: theme.accent
-                            Accessible.name: qsTr("W saves to %1").arg(service.modelData.name)
+                            Accessible.name: qsTr("%1 saves to %2").arg(backend.saveShortcut, service.modelData.name)
                             onClicked: {
                                 backend.setSaveTarget(service.modelData.id)
                                 checked = Qt.binding(() => service.modelData.isDefault)
@@ -210,18 +220,202 @@ Dialog {
                 }
             }
 
-            Label {
+            // The keys that save, each to change in place: click it (or Space),
+            // press the new one. Esc keeps the old.
+            ColumnLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: Math.round(dialog.ui * 0.3)
-                horizontalAlignment: Text.AlignLeft
-                wrapMode: Text.Wrap
-                font.pixelSize: Math.round(dialog.ui * 0.86)
-                color: theme.quiet(0.62, theme.background, 4.5)
-                text: backend.saveTarget !== "" && (dialog.connectedCount > 1 || shiftHasElsewhere)
-                      ? qsTr("W saves to %1. Shift+W saves one article somewhere else.").arg(backend.saveTargetName)
-                      : backend.saveTarget !== "" ? qsTr("W saves to %1.").arg(backend.saveTargetName)
-                      : backend.canSave ? qsTr("Choose where W saves. Shift+W asks each time.")
-                      : qsTr("Connect a service, and W saves the article you're reading to it.")
+                visible: backend.canSave
+                spacing: Math.round(dialog.ui * 0.55)
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Math.round(dialog.ui * 0.45)
+                    implicitHeight: 1
+                    color: theme.colors.selection
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
+                    text: qsTr("Shortcuts")
+                    font.weight: Font.DemiBold
+                }
+                ShortcutRow {
+                    action: "save"
+                    label: backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…")
+                }
+                ShortcutRow {
+                    action: "pick"
+                    label: qsTr("Save somewhere else")
+                }
+                Label {
+                    objectName: "shortcutMessage"
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
+                    wrapMode: Text.Wrap
+                    font.pixelSize: Math.round(dialog.ui * 0.86)
+                    color: dialog.shortcutRefused ? theme.colors.red : theme.quiet(0.62, theme.background, 4.5)
+                    text: dialog.shortcutMessage
+                    visible: text !== ""
+                }
+            }
+        }
+    }
+
+    // A shortcut as keycaps: Ctrl+Shift+S as Ctrl, Shift, S; Ctrl++ as Ctrl, +.
+    function caps(text) {
+        return text.replace(/\+(?!$)/g, "\n").split("\n")
+    }
+
+    function capture(action) {
+        dialog.capturing = action
+        dialog.shortcutRefused = false
+        dialog.shortcutMessage = qsTr("Press the new shortcut. Esc keeps %1.")
+            .arg(action === "save" ? backend.saveShortcut : backend.pickShortcut)
+    }
+
+    function stopCapture() {
+        dialog.capturing = ""
+        if (!dialog.shortcutRefused)
+            dialog.shortcutMessage = ""
+    }
+
+    function refuse(message) {
+        dialog.shortcutRefused = true
+        dialog.shortcutMessage = message
+    }
+
+    // A key pressed while one waits. Modifiers alone wait for the rest.
+    function press(action, event) {
+        if (event.key === Qt.Key_Escape) {
+            dialog.shortcutRefused = false
+            dialog.stopCapture()
+            return
+        }
+        const text = backend.shortcutText(event.key, event.modifiers)
+        const current = action === "save" ? backend.saveShortcut : backend.pickShortcut
+        if (text === "") {
+            if ([Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_AltGr, Qt.Key_Super_L,
+                 Qt.Key_Super_R, Qt.Key_Hyper_L, Qt.Key_Hyper_R].indexOf(event.key) < 0)
+                dialog.refuse(qsTr("A shortcut needs a letter, number, symbol or F key."))
+            return
+        }
+        if (text !== current && dialog.isTaken(text)) {
+            dialog.refuse(qsTr("%1 is already taken.").arg(text))
+            return
+        }
+        const error = backend.setShortcut(action, text)
+        if (error !== "") {
+            dialog.refuse(error)
+            return
+        }
+        dialog.shortcutRefused = false
+        dialog.stopCapture()
+    }
+
+    component ShortcutRow: RowLayout {
+        id: shortcutRow
+        required property string action
+        required property string label
+        readonly property string current: action === "save" ? backend.saveShortcut : backend.pickShortcut
+        readonly property bool changed: current !== (action === "save" ? "W" : "Shift+W")
+        readonly property bool capturing: dialog.capturing === action
+        Layout.fillWidth: true
+        spacing: Math.round(dialog.ui * 0.5)
+
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            elide: Text.ElideRight
+            text: shortcutRow.label
+            color: theme.quiet(0.8, theme.background)
+        }
+        Button {
+            objectName: shortcutRow.action + "ShortcutReset"
+            visible: shortcutRow.changed && !shortcutRow.capturing
+            flat: true
+            topInset: 0
+            bottomInset: 0
+            implicitHeight: Math.round(dialog.ui * 2.1)
+            Material.roundedScale: theme.corner
+            text: qsTr("Reset")
+            Accessible.name: qsTr("Reset %1 to %2").arg(shortcutRow.label, shortcutRow.action === "save" ? "W" : "Shift+W")
+            onClicked: {
+                const error = backend.setShortcut(shortcutRow.action, "")
+                if (error !== "")
+                    dialog.refuse(error)
+                else
+                    dialog.shortcutMessage = ""
+            }
+        }
+        // The key itself, as the shortcuts sheet draws it.
+        Button {
+            id: keyField
+            objectName: shortcutRow.action + "ShortcutField"
+            flat: true
+            topInset: 0
+            bottomInset: 0
+            topPadding: 0
+            bottomPadding: 0
+            leftPadding: Math.round(dialog.ui * 0.45)
+            rightPadding: leftPadding
+            Accessible.name: qsTr("%1, shortcut %2").arg(shortcutRow.label, shortcutRow.current)
+            Accessible.description: qsTr("Press to change")
+            onClicked: shortcutRow.capturing ? dialog.stopCapture() : dialog.capture(shortcutRow.action)
+            implicitHeight: Math.round(dialog.ui * 2.1)
+            // Another control taking the keyboard stops the wait; the window
+            // losing it for a moment (to a keyboard switch) doesn't.
+            onActiveFocusChanged: if (!activeFocus && shortcutRow.capturing) Qt.callLater(() => {
+                if (shortcutRow.capturing && !keyField.activeFocus && keyField.Window.active)
+                    dialog.stopCapture()
+            })
+            // Waiting, every key is the new shortcut's, even Esc and Ctrl ones.
+            Keys.onShortcutOverride: (event) => event.accepted = shortcutRow.capturing
+            Keys.onPressed: (event) => {
+                if (!shortcutRow.capturing)
+                    return
+                // Tab still moves on, and leaves the old key.
+                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                    dialog.shortcutRefused = false
+                    dialog.stopCapture()
+                    return
+                }
+                event.accepted = true
+                dialog.press(shortcutRow.action, event)
+            }
+            background: Rectangle {
+                implicitHeight: Math.round(dialog.ui * 2.1)
+                radius: theme.corner
+                color: keyField.hovered && !shortcutRow.capturing
+                       ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05) : "transparent"
+                border.width: shortcutRow.capturing || keyField.visualFocus ? 2 : 0
+                border.color: theme.accent
+            }
+            contentItem: RowLayout {
+                spacing: 4
+                Repeater {
+                    model: shortcutRow.capturing ? [] : dialog.caps(shortcutRow.current)
+                    delegate: Rectangle {
+                        required property string modelData
+                        implicitWidth: Math.max(implicitHeight, cap.implicitWidth + Math.round(dialog.ui * 0.8))
+                        implicitHeight: Math.round(dialog.ui * 1.55)
+                        radius: theme.corner
+                        color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06)
+                        border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.14)
+                        Label {
+                            id: cap
+                            anchors.centerIn: parent
+                            text: parent.modelData
+                            font.pixelSize: Math.round(dialog.ui * 0.82)
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+                Label {
+                    visible: shortcutRow.capturing
+                    text: qsTr("Press keys…")
+                    color: theme.accent
+                    font.pixelSize: Math.round(dialog.ui * 0.86)
+                }
             }
         }
     }

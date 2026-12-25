@@ -664,7 +664,7 @@ Item {
             objectName: "saveButton"
             visible: backend.canSave
             glyph: backend.saveTarget === "reader" ? "readwise" : backend.saveTarget === "raindrop" ? "raindrop" : "bookmark"
-            tip: (backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…")) + "  W"
+            tip: (backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…")) + "  " + backend.saveShortcut
             onClicked: pane.saveAsked()
         }
     }

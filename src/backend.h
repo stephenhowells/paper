@@ -38,6 +38,10 @@ class Backend : public QObject {
     Q_PROPERTY(QString saveTargetName READ saveTargetName NOTIFY servicesChanged)
     // At least one is connected, so W and the rail's Save show.
     Q_PROPERTY(bool canSave READ canSave NOTIFY servicesChanged)
+    // The keys that save (W) and save somewhere else (Shift+W), as the
+    // reader set them on the Integrations sheet, in portable text.
+    Q_PROPERTY(QString saveShortcut READ saveShortcut NOTIFY shortcutsChanged)
+    Q_PROPERTY(QString pickShortcut READ pickShortcut NOTIFY shortcutsChanged)
     // Raindrop's collections, as last fetched: {id, title}.
     Q_PROPERTY(QVariantList raindropCollections READ raindropCollections NOTIFY raindropCollectionsChanged)
 
@@ -251,6 +255,17 @@ public:
     Q_INVOKABLE void cancelServiceConnect();
     // Which service W saves to.
     Q_INVOKABLE void setSaveTarget(const QString &id);
+    QString saveShortcut() const { return m_saveShortcut; }
+    QString pickShortcut() const { return m_pickShortcut; }
+    // A key press as a shortcut, or empty when it can't be one: a letter,
+    // number, symbol or function key, with any modifiers.
+    Q_INVOKABLE QString shortcutText(int key, int modifiers) const;
+    // A shortcut written another way (Shift+? for ?) as shortcutText has it.
+    Q_INVOKABLE QString normalShortcut(const QString &sequence) const;
+    // Sets "save" or "pick" to the shortcut, or back to its default when
+    // empty. Empty when done, otherwise why not: the other one's key, or
+    // a standard one such as Ctrl+C.
+    Q_INVOKABLE QString setShortcut(const QString &action, const QString &sequence);
     // Where Raindrop files what W saves: -1 for Unsorted.
     Q_INVOKABLE void setRaindropCollection(qint64 id, const QString &title);
     Q_INVOKABLE void loadRaindropCollections();
@@ -284,6 +299,7 @@ signals:
     void categoryCreated(int request, qint64 id, const QString &error);
     void categoryRenamed(int request, const QString &error);
     void servicesChanged();
+    void shortcutsChanged();
     void raindropCollectionsChanged();
     void serviceConnectFinished(int request, const QString &error);
     // A save the service refused for its token: Reconnect fixes it.
@@ -444,6 +460,8 @@ private:
     QHash<QString, QUrl> m_serviceServers{{QStringLiteral("reader"), QUrl(QStringLiteral("https://readwise.io"))},
                                           {QStringLiteral("raindrop"), QUrl(QStringLiteral("https://api.raindrop.io"))}};
     QString m_saveTarget;
+    QString m_saveShortcut = QStringLiteral("W");
+    QString m_pickShortcut = QStringLiteral("Shift+W");
     qint64 m_raindropCollection = -1;
     QString m_raindropCollectionTitle;
     QVariantList m_raindropCollections;

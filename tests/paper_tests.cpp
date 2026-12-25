@@ -67,7 +67,7 @@ QString fakeHyprctl(const QString &directory) {
     return command;
 }
 
-QJsonObject readCatalog(const QString &path) {
+QJsonObject readJson(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
 }
@@ -1949,7 +1949,7 @@ private slots:
         const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
         QStringList problems;
         const QMap<QString, bool> used = translatables(sources, &problems);
-        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        const QJsonObject english = readJson(sources + "/i18n/en.json");
         for (auto it = used.begin(); it != used.end(); ++it) {
             const QJsonValue value = english.value(it.key());
             if (value.isUndefined())
@@ -1971,11 +1971,11 @@ private slots:
         // it has translates something in en.json, with the same placeholders,
         // and a counted string has every form its language uses.
         const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
-        const QJsonObject english = readCatalog(folder + "/en.json");
+        const QJsonObject english = readJson(folder + "/en.json");
         QStringList problems;
         for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
             const QString code = file.completeBaseName();
-            const QJsonObject catalog = readCatalog(file.filePath());
+            const QJsonObject catalog = readJson(file.filePath());
             if (catalog.isEmpty())
                 problems << code + ": not a JSON object, or empty";
             // Some languages reach a form only at a million ("many" in French).
@@ -3128,6 +3128,50 @@ private slots:
         QTRY_VERIFY(integrations->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!integrations->property("visible").toBool());
+
+        // The sheet changes the keys that save. One Paper uses, or the
+        // other save key, or a standard one, is refused with the reason.
+        QMetaObject::invokeMethod(integrations, "open");
+        QTRY_VERIFY(integrations->property("opened").toBool());
+        auto *keyField = item(window->contentItem(), "saveShortcutField");
+        auto *message = item(window->contentItem(), "shortcutMessage");
+        QVERIFY(keyField && message);
+        keyField->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(integrations->property("capturing").toString(), QString("save"));
+        QTest::keyClick(window, Qt::Key_G); // starts G U, G S…
+        QCOMPARE(message->property("text").toString(), QString("G is already taken."));
+        QTest::keyClick(window, Qt::Key_Question, Qt::ShiftModifier); // ? shows the shortcuts
+        QCOMPARE(message->property("text").toString(), QString("? is already taken."));
+        QTest::keyClick(window, Qt::Key_W, Qt::ShiftModifier);
+        QCOMPARE(message->property("text").toString(), QString("Shift+W is already taken."));
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(message->property("text").toString(), QString("Ctrl+C is already taken."));
+        QCOMPARE(w.backend->saveShortcut(), QString("W"));
+        // Esc keeps the old one and leaves the sheet open; then B it is.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(integrations->property("visible").toBool());
+        QCOMPARE(integrations->property("capturing").toString(), QString());
+        QTest::keyClick(window, Qt::Key_Space);
+        QTest::keyClick(window, Qt::Key_B);
+        QCOMPARE(w.backend->saveShortcut(), QString("B"));
+        QCOMPARE(integrations->property("capturing").toString(), QString());
+        QCOMPARE(readJson(dir.filePath("config.json")).value("shortcuts").toObject().value("save").toString(), QString("B"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!integrations->property("visible").toBool());
+        // B saves now, and W doesn't (an article not saved yet).
+        QTest::keyClick(window, Qt::Key_J);
+        const qsizetype before = server.saved.size();
+        QTest::keyClick(window, Qt::Key_W);
+        QTest::qWait(100);
+        QCOMPARE(server.saved.size(), before);
+        QTest::keyClick(window, Qt::Key_B);
+        QTRY_COMPARE(server.saved.size(), before + 1);
+        QVERIFY(button->property("tip").toString().endsWith("  B"));
+        // Reset brings W back, and the file forgets it.
+        QCOMPARE(w.backend->setShortcut("save", QString()), QString());
+        QCOMPARE(w.backend->saveShortcut(), QString("W"));
+        QVERIFY(!readJson(dir.filePath("config.json")).contains("shortcuts"));
 
         // The same dialog names a category afterwards, with a plain field.
         QMetaObject::invokeMethod(window, "newCategory");

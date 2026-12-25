@@ -94,7 +94,7 @@ Open the menu (`O`) and choose **Integrations…** to save articles elsewhere:
 - **Readwise Reader**: paste the token from [readwise.io/access_token](https://readwise.io/access_token).
 - **Raindrop.io**: in [Raindrop's integrations settings](https://app.raindrop.io/settings/integrations), create an app and copy its test token. Articles go to **Unsorted**, or a collection you choose in the same sheet.
 
-Paper checks each token before keeping it. `W` saves the article you're reading to the one chosen as **W saves here**, and `Shift+W` saves just this one somewhere else, any Raindrop collection included. The answer names the article: **Saved**, **Already in Reader**, or, after a timeout, **Couldn't confirm**, which never saves twice on its own. A token the service no longer accepts offers **Reconnect**. The save button in the article's margin and the `W` keys appear only once a service is connected.
+Paper checks each token before keeping it. `W` saves the article you're reading to the one chosen as **W saves here**, and `Shift+W` saves just this one somewhere else, any Raindrop collection included. The answer names the article: **Saved**, **Already in Reader**, or, after a timeout, **Couldn't confirm**, which never saves twice on its own. A token the service no longer accepts offers **Reconnect**. The save button in the article's margin and the `W` keys appear only once a service is connected. Both keys are yours to change under **Shortcuts** on the same panel: click one and press the new key. Paper refuses a key it already uses, and says so.
 
 ### From the command line and links
 

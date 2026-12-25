@@ -300,6 +300,22 @@ ApplicationWindow {
     onSetupShownChanged: win.takeRequest()
 
     // Shift+W: anywhere connected, once; for Raindrop, any collection by name.
+    // Whether one of Paper's other shortcuts already has the key, or
+    // starts with it (G, for G U).
+    function shortcutTaken(text) {
+        for (const item of win.contentItem.resources) {
+            if (!(item instanceof Shortcut) || item.objectName === "saveShortcut" || item.objectName === "pickShortcut")
+                continue
+            const sequences = item.sequences.length > 0 ? item.sequences : [item.sequence]
+            if (sequences.some((sequence) => {
+                const normal = backend.normalShortcut(String(sequence))
+                return normal === text || normal.startsWith(text + ", ")
+            }))
+                return true
+        }
+        return false
+    }
+
     function pickSave() {
         if (!reader.hasArticle || !backend.canSave)
             return
@@ -489,8 +505,9 @@ ApplicationWindow {
         enabled: !win.typing && reader.browsing && reader.webPage !== null
         onActivated: reader.webPage.goForward()
     }
-    Shortcut { sequence: "W"; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
-    Shortcut { sequence: "Shift+W"; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.pickSave() }
+    // The reader's own keys for these, set on the Integrations sheet.
+    Shortcut { objectName: "saveShortcut"; sequence: backend.saveShortcut; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
+    Shortcut { objectName: "pickShortcut"; sequence: backend.pickShortcut; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.pickSave() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.markAllRead() }
@@ -1003,6 +1020,7 @@ ApplicationWindow {
     IntegrationsDialog {
         id: integrations
         objectName: "integrations"
+        isTaken: (text) => win.shortcutTaken(text)
         onConnectRequested: (id) => win.connectService(id)
     }
 }

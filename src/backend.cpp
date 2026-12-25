@@ -19,6 +19,7 @@
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QQuickTextDocument>
@@ -189,6 +190,17 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         // Paper 0.3 knew only Reader: a token kept then stays where W saves.
         if (m_saveTarget.isEmpty() && !m_tokens.isEmpty())
             m_saveTarget = m_tokens.contains("reader") ? QStringLiteral("reader") : m_tokens.begin().key();
+        // Shortcuts are the reader's, whichever account: one that reads
+        // wrong, or the same as the other's, stays the default.
+        const QJsonObject shortcuts = config.value("shortcuts").toObject();
+        const QString save = normalShortcut(shortcuts.value("save").toString());
+        const QString pick = normalShortcut(shortcuts.value("pick").toString());
+        if (!save.isEmpty())
+            m_saveShortcut = save;
+        if (!pick.isEmpty() && pick != m_saveShortcut)
+            m_pickShortcut = pick;
+        if (m_pickShortcut == m_saveShortcut)
+            m_saveShortcut = QStringLiteral("W");
         const QJsonObject collection = config.value("raindrop_collection").toObject();
         m_raindropCollection = collection.value("id").toInteger(-1);
         m_raindropCollectionTitle = collection.value("title").toString();
@@ -2056,6 +2068,76 @@ void Backend::setSaveTarget(const QString &id) {
     }
     m_saveTarget = id;
     emit servicesChanged();
+}
+
+// Shift with a symbol is the symbol itself (Shift+/ types ?), so either
+// way of writing it is the same shortcut; with a letter, Shift counts.
+static QKeyCombination plainCombination(QKeyCombination combination) {
+    const int key = combination.key();
+    Qt::KeyboardModifiers modifiers = combination.keyboardModifiers()
+        & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier);
+    const bool function = key >= Qt::Key_F1 && key <= Qt::Key_F35;
+    if (!function && key < 0x01000000 && !QChar(char32_t(key)).isLetter())
+        modifiers &= ~Qt::ShiftModifier;
+    return QKeyCombination(modifiers, Qt::Key(key));
+}
+
+QString Backend::shortcutText(int key, int modifiers) const {
+    const bool function = key >= Qt::Key_F1 && key <= Qt::Key_F35;
+    // Space, Escape, Tab, the arrows and the modifiers on their own move
+    // around and close things; they aren't anyone's to take.
+    if (!function && (key <= Qt::Key_Space || key >= 0x01000000))
+        return {};
+    const QKeyCombination combination = plainCombination(QKeyCombination(Qt::KeyboardModifiers(modifiers), Qt::Key(key)));
+    return QKeySequence(combination).toString(QKeySequence::PortableText);
+}
+
+QString Backend::normalShortcut(const QString &sequence) const {
+    const QKeySequence keys = QKeySequence::fromString(sequence, QKeySequence::PortableText);
+    if (keys.isEmpty())
+        return {};
+    QList<QKeyCombination> combinations;
+    for (int i = 0; i < keys.count(); ++i)
+        combinations.append(plainCombination(keys[i]));
+    while (combinations.size() < 4)
+        combinations.append(QKeyCombination::fromCombined(0));
+    return QKeySequence(combinations[0], combinations[1], combinations[2], combinations[3]).toString(QKeySequence::PortableText);
+}
+
+QString Backend::setShortcut(const QString &action, const QString &sequence) {
+    if (action != "save" && action != "pick")
+        return {};
+    const bool save = action == "save";
+    QString text = sequence.isEmpty() ? (save ? QStringLiteral("W") : QStringLiteral("Shift+W")) : normalShortcut(sequence);
+    const QKeySequence keys = QKeySequence::fromString(text, QKeySequence::PortableText);
+    if (keys.count() != 1 || shortcutText(keys[0].key(), keys[0].keyboardModifiers()) != text)
+        return tr("%1 can't be a shortcut.").arg(sequence);
+    if (text == (save ? m_pickShortcut : m_saveShortcut))
+        return tr("%1 is already taken.").arg(text);
+    // The ones every field and page expects: copy, paste, undo, select all.
+    for (const auto standard : {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::SelectAll,
+                                QKeySequence::Undo, QKeySequence::Redo, QKeySequence::Find, QKeySequence::Print,
+                                QKeySequence::Close, QKeySequence::Quit, QKeySequence::HelpContents}) {
+        for (const QKeySequence &binding : QKeySequence::keyBindings(standard))
+            if (binding.count() == 1 && normalShortcut(binding.toString(QKeySequence::PortableText)) == text)
+                return tr("%1 is already taken.").arg(text);
+    }
+    if (text == (save ? m_saveShortcut : m_pickShortcut))
+        return {};
+    const QString newSave = save ? text : m_saveShortcut;
+    const QString newPick = save ? m_pickShortcut : text;
+    QJsonObject shortcuts;
+    if (newSave != "W")
+        shortcuts.insert("save", newSave);
+    if (newPick != "Shift+W")
+        shortcuts.insert("pick", newPick);
+    if (const QString error = saveConfig({{"shortcuts", shortcuts.isEmpty() ? QJsonValue() : QJsonValue(shortcuts)}});
+        !error.isEmpty())
+        return error;
+    m_saveShortcut = newSave;
+    m_pickShortcut = newPick;
+    emit shortcutsChanged();
+    return {};
 }
 
 void Backend::setRaindropCollection(qint64 id, const QString &title) {
