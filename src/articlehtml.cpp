@@ -484,36 +484,51 @@ QUrl ArticleHtml::touchIcon(const QString &html, const QUrl &base) {
 
 QString ArticleHtml::matchExcerpt(const QString &html, const QString &search, int length) {
     // Miniflux's own search matches word forms too ("reading" for "read");
-    // only words found as written are shown, so a match is never invented.
-    QStringList words;
-    for (QString word : search.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) {
-        word.remove(QRegularExpression(QStringLiteral("^[\"'(]+|[\"')]+$")));
-        if (word.size() >= 2 && !word.startsWith('-'))
-            words.append(word);
+    // only words and quoted phrases found as written are shown, whole, so a
+    // match is never invented. Its operators aren't words to find.
+    QList<QRegularExpression> terms;
+    static const QRegularExpression parts(QStringLiteral("\"([^\"]+)\"|(\\S+)"));
+    for (auto it = parts.globalMatch(search); it.hasNext();) {
+        const QRegularExpressionMatch part = it.next();
+        QString term = part.captured(1).simplified();
+        if (term.isEmpty()) {
+            term = part.captured(2);
+            if (term.startsWith('-') || term.compare("or", Qt::CaseInsensitive) == 0
+                || term.compare("and", Qt::CaseInsensitive) == 0 || term.compare("not", Qt::CaseInsensitive) == 0)
+                continue;
+            term.remove(QRegularExpression(QStringLiteral("^[\"'(]+|[\"')]+$")));
+        }
+        if (term.size() < 2)
+            continue;
+        QString pattern = QRegularExpression::escape(term);
+        pattern.replace(QLatin1String("\\ "), QLatin1String("\\s+"));
+        terms.append(QRegularExpression(QStringLiteral("(?<![\\w])") + pattern + QStringLiteral("(?![\\w])"),
+                                        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption));
     }
-    if (words.isEmpty())
+    if (terms.isEmpty())
         return {};
     const QString text = excerpt(html, std::numeric_limits<int>::max());
-    // Every place a word is, start to end, in the order they come.
-    QList<QPair<qsizetype, qsizetype>> hits;
-    for (const QString &word : std::as_const(words))
-        for (qsizetype at = text.indexOf(word, 0, Qt::CaseInsensitive); at >= 0;
-             at = text.indexOf(word, at + word.size(), Qt::CaseInsensitive))
-            hits.append({at, at + word.size()});
-    if (hits.isEmpty())
+    // The earliest place any of them is.
+    qsizetype first = -1;
+    for (const QRegularExpression &term : std::as_const(terms))
+        if (const QRegularExpressionMatch hit = term.match(text); hit.hasMatch() && (first < 0 || hit.capturedStart() < first))
+            first = hit.capturedStart();
+    if (first < 0)
         return {};
-    std::sort(hits.begin(), hits.end());
-    // From the start of the sentence the first word is in, when that is
-    // close by, else from a word or so before it.
-    const qsizetype first = hits.first().first;
+    // A little before it, so it lands on the first of two lines: from its
+    // sentence's start when that is close, else from a word before it.
+    constexpr qsizetype Lead = 36;
     qsizetype start = 0;
-    if (first > length / 3) {
-        start = first - length / 3;
-        const qsizetype sentence = text.lastIndexOf(QRegularExpression(QStringLiteral("[.!?]\\s")), first);
+    if (first > Lead) {
+        start = first - Lead;
+        static const QRegularExpression sentenceEnd(QStringLiteral("[.!?]\\s"));
+        const qsizetype sentence = text.lastIndexOf(sentenceEnd, first);
         if (sentence >= start)
             start = sentence + 2;
         else if (const qsizetype space = text.indexOf(' ', start); space >= 0 && space < first)
             start = space + 1;
+        else
+            start = first;
     }
     qsizetype end = std::min(text.size(), start + length);
     if (end < text.size()) {
@@ -521,15 +536,24 @@ QString ArticleHtml::matchExcerpt(const QString &html, const QString &search, in
         if (space > first)
             end = space;
     }
+    // Every place a term is inside that passage, in order.
+    const QString passage = text.mid(start, end - start);
+    QList<QPair<qsizetype, qsizetype>> hits;
+    for (const QRegularExpression &term : std::as_const(terms))
+        for (auto it = term.globalMatch(passage); it.hasNext();) {
+            const QRegularExpressionMatch hit = it.next();
+            hits.append({hit.capturedStart(), hit.capturedEnd()});
+        }
+    std::sort(hits.begin(), hits.end());
     QString out = start > 0 ? QString(QChar(0x2026)) : QString();
-    qsizetype at = start;
+    qsizetype at = 0;
     for (const auto &[from, to] : std::as_const(hits)) {
-        if (from < at || to > end)
+        if (from < at)
             continue;
-        out += text.mid(at, from - at).toHtmlEscaped() + "<b>" + text.mid(from, to - from).toHtmlEscaped() + "</b>";
+        out += passage.mid(at, from - at).toHtmlEscaped() + "<b>" + passage.mid(from, to - from).toHtmlEscaped() + "</b>";
         at = to;
     }
-    out += text.mid(at, end - at).toHtmlEscaped();
+    out += passage.mid(at).toHtmlEscaped();
     if (end < text.size())
         out += QChar(0x2026);
     return out;

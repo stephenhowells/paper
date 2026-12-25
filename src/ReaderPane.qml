@@ -261,10 +261,12 @@ Item {
                 flick.contentY = 0
                 pane.placing = false
             }
+            finder.refresh()
             return
         }
         pane.placePos = pane.findPlace(words, near)
         pane.keepPlace()
+        finder.refresh()
     }
 
     Timer {
@@ -309,6 +311,7 @@ Item {
             // No article (none chosen, another list, another server): the
             // page goes too, and the next article starts afresh.
             articleWatch.shownId = id
+            pane.linkWanted = false
             pane.page = ""
             figureView.close()
             finder.close(false)
@@ -321,12 +324,36 @@ Item {
             if (id === undefined)
                 return
             fadeIn.restart()
-            // A link blog's post opens the page it points to (Open Links).
-            const linked = backend.linkedPage()
-            if (linked !== "")
-                pane.page = linked
+            // A link blog's post opens the page it points to (Open Links),
+            // once stepping with the keys settles on it.
+            linkTimer.restart()
         }
     }
+
+    // Open Links waits: a site is visited only for the post that stays
+    // chosen, and only once the reader is in view.
+    Timer {
+        id: linkTimer
+        interval: 280
+        onTriggered: pane.openLinked()
+    }
+    function openLinked() {
+        linkTimer.stop()
+        pane.linkWanted = true
+        if (!pane.visible)
+            return
+        pane.linkWanted = false
+        const linked = backend.linkedPage()
+        if (linked !== "" && !pane.browsing)
+            pane.page = linked
+    }
+    // A click or Enter opens it at once.
+    function openLinkedNow() {
+        if (linkTimer.running)
+            pane.openLinked()
+    }
+    property bool linkWanted: false
+    onVisibleChanged: if (pane.visible && pane.linkWanted) pane.openLinked()
 
     Flickable {
         id: flick
@@ -914,10 +941,17 @@ Item {
         opacity: finder.shown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
 
+        // The article the bar opened on, by its id, or the page, by its
+        // address: Esc goes back only within the same one.
+        property var fromDocument
+
         function open() {
             if (!finder.shown) {
-                finder.fromY = flick.contentY
                 finder.shown = true
+                finder.fromY = flick.contentY
+                finder.fromDocument = finder.web ? pane.webPage.current.toString() : pane.placeId
+                if (finder.web)
+                    pane.webPage.rememberScroll()
             }
             findInput.forceActiveFocus()
             findInput.selectAll()
@@ -931,17 +965,35 @@ Item {
                 return
             finder.shown = false
             const hadFocus = findInput.activeFocus
-            if (finder.web)
+            if (finder.web) {
                 pane.webPage.find("", false)
-            bodyText.deselect()
-            if (restore && !finder.web && finder.match >= 0) {
+                if (restore && pane.webPage.current.toString() === finder.fromDocument)
+                    pane.webPage.restoreScroll()
+            } else if (restore && pane.placeId === finder.fromDocument && Math.abs(flick.contentY - finder.fromY) >= 1) {
                 scroll.to = finder.fromY
                 scroll.restart()
             }
+            bodyText.deselect()
             finder.matches = []
             finder.match = -1
             if (hadFocus)
                 pane.Window.window.contentItem.forceActiveFocus()
+        }
+
+        // The first word of the line at the top of the view, in reading
+        // order: the line's leftmost or rightmost position, whichever is
+        // first, so an Arabic line counts from its right.
+        function topPosition() {
+            const y = flick.contentY - pane.bodyTop()
+            if (y <= 0)
+                return 0
+            return Math.min(bodyText.positionAt(1, y + 1), bodyText.positionAt(bodyText.width - 1, y + 1))
+        }
+
+        // Every match, from the backend's search of the text itself, so
+        // case is folded as the text has it.
+        function collect() {
+            finder.matches = findInput.text === "" ? [] : backend.findText(bodyText, findInput.text)
         }
 
         function search() {
@@ -949,23 +1001,31 @@ Item {
                 pane.webPage.find(findInput.text, false)
                 return
             }
-            const words = findInput.text.toLowerCase()
-            const found = []
-            if (words !== "") {
-                const text = bodyText.getText(0, bodyText.length).toLowerCase()
-                for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + words.length))
-                    found.push(at)
-            }
-            finder.matches = found
-            if (found.length === 0) {
+            finder.collect()
+            if (finder.matches.length === 0) {
                 finder.match = -1
                 bodyText.deselect()
                 return
             }
-            // The first match from the top of the view on.
-            const top = bodyText.positionAt(1, Math.max(0, flick.contentY - pane.bodyTop()))
-            const next = found.findIndex((at) => at >= top)
-            finder.show(next >= 0 ? next : 0)
+            const top = finder.topPosition()
+            const next = finder.matches.findIndex((hit) => hit[0] >= top)
+            finder.show(next >= 0 ? next : 0, true)
+        }
+
+        // The text was drawn again (a picture arrived, the full text came):
+        // the same match, or the one nearest where it was, selected again
+        // without moving the view.
+        function refresh() {
+            if (!finder.shown || finder.web || findInput.text === "")
+                return
+            const was = finder.match >= 0 && finder.match < finder.matches.length ? finder.matches[finder.match][0] : 0
+            finder.collect()
+            if (finder.matches.length === 0) {
+                finder.match = -1
+                return
+            }
+            const near = finder.matches.findIndex((hit) => hit[0] >= was)
+            finder.show(near >= 0 ? near : finder.matches.length - 1, false)
         }
 
         function step(delta) {
@@ -975,16 +1035,18 @@ Item {
             }
             if (finder.matches.length === 0)
                 return
-            finder.show((finder.match + delta + finder.matches.length) % finder.matches.length)
+            finder.show((finder.match + delta + finder.matches.length) % finder.matches.length, true)
         }
 
         // Selects the match, and brings it a third of the way down the view
         // when it's out of sight.
-        function show(index) {
+        function show(index, bring) {
             finder.match = index
-            const at = finder.matches[index]
-            bodyText.select(at, at + findInput.text.length)
-            const line = bodyText.positionToRectangle(at)
+            const hit = finder.matches[index]
+            bodyText.select(hit[0], hit[1])
+            if (!bring)
+                return
+            const line = bodyText.positionToRectangle(hit[0])
             const y = pane.bodyTop() + line.y
             if (y < flick.contentY + pane.ui * 2 || y + line.height > flick.contentY + flick.height - pane.ui * 2) {
                 const end = Math.max(0, flick.contentHeight - flick.height)

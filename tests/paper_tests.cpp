@@ -494,11 +494,11 @@ private slots:
         QCOMPARE(backend->categories().size(), 3);
         // Feeds with an icon show it; the others are drawn as their initial.
         const QModelIndex margin = backend->sources()->index(backend->sources()->find(Source::Feed, 10));
-        QTRY_COMPARE(margin.data(SourceModel::IconRole).toString(), QString("image://article/icon-0-10"));
+        QTRY_VERIFY(margin.data(SourceModel::IconRole).toString().startsWith("image://article/icon-0-10-"));
         QCOMPARE(backend->sources()->index(4).data(SourceModel::IconRole).toString(), QString());
         const int marginEntry = backend->entries()->find(101);
         QCOMPARE(backend->entries()->index(marginEntry).data(EntryModel::FeedIconRole).toString(),
-                 QString("image://article/icon-0-10"));
+                 margin.data(SourceModel::IconRole).toString());
         QCOMPARE(backend->listTitle(), QString("Unread"));
         QCOMPARE(backend->entries()->rowCount(), 9);
     }
@@ -1000,6 +1000,12 @@ private slots:
         // Near the start, from the start; a long text is cut at a word.
         QCOMPARE(ArticleHtml::matchExcerpt(html, "filler").left(17), QString("<b>Filler</b> wor"));
         QVERIFY(ArticleHtml::matchExcerpt(html, "filler").endsWith(QChar(0x2026)));
+        // Search operators aren't words, and only whole words count.
+        const QString port = ArticleHtml::matchExcerpt("<p>The north port has a ferry.</p>", "lighthouse OR ferry");
+        QCOMPARE(port, QString("The north port has a <b>ferry</b>."));
+        QCOMPARE(ArticleHtml::matchExcerpt("<p>The quiet lighthouse keeper.</p>", "\"lighthouse keeper\""),
+                 QString("The quiet <b>lighthouse keeper</b>."));
+        QCOMPARE(ArticleHtml::matchExcerpt("<p>Ferryman.</p>", "ferry"), QString());
         // Words Miniflux matched only by their stem are not invented.
         QCOMPARE(ArticleHtml::matchExcerpt("<p>Reading slowly.</p>", "reads"), QString());
 
@@ -1053,6 +1059,15 @@ private slots:
             left += entry.value("status").toString() == "unread";
         QCOMPARE(left, 2);
 
+        // A hidden category's feeds are left out too, and reading one
+        // there leaves Unread and Today alone.
+        server.hiddenCategories = {1};
+        backend->reload();
+        QTRY_VERIFY(backend->sources()->rowAt(backend->sources()->find(Source::Feed, 10)).value("hidden").toBool());
+        QVERIFY(backend->sources()->rowAt(backend->sources()->find(Source::Feed, 30)).value("hidden").toBool());
+        QVERIFY(!backend->feedInfo(10).value("hideGlobally").toBool());
+        server.hiddenCategories.clear();
+
         // Shown again, its articles are back in Unread.
         QSignalSpy updated(backend.get(), &Backend::feedUpdated);
         backend->updateFeed(20, {{"hideGlobally", false}});
@@ -1090,6 +1105,13 @@ private slots:
         FakeMiniflux server, other;
         server.seed();
         other.seed();
+        // Miniflux's fetching secrets, in a feed and in an article's feed.
+        server.feeds[1].secret = "hunter2-secret";
+        for (QJsonObject &entry : server.entries) {
+            QJsonObject feed = entry.value("feed").toObject();
+            feed.insert("cookie", "hunter2-secret");
+            entry.insert("feed", feed);
+        }
         QTemporaryDir dir;
         qint64 read = 0;
         {
@@ -1102,7 +1124,19 @@ private slots:
             QTRY_VERIFY(!backend->sources()->rowAt(backend->sources()->find(Source::Feed, 10)).value("icon").toString().isEmpty());
             backend->selectEntry(0);
             QTRY_VERIFY(!server.find(read)->value("status").toString().contains("unread"));
+            // Another list shown last, the read mark is kept all the same.
+            backend->search("zzz");
+            QTRY_VERIFY(!backend->loading() && backend->searchText() == "zzz");
         }
+        QFile start(dir.filePath("cache/start.json"));
+        QVERIFY(start.open(QIODevice::ReadOnly));
+        const QByteArray kept = start.readAll();
+        QVERIFY(!kept.contains("hunter2"));
+        QVERIFY(!kept.contains("orbit.example/feed"));
+        QCOMPARE(start.permissions() & (QFile::ReadGroup | QFile::ReadOther | QFile::WriteGroup | QFile::WriteOther),
+                 QFile::Permissions());
+        QCOMPARE(QFile::permissions(dir.filePath("cache")) & (QFile::ReadOther | QFile::ExeOther | QFile::ReadGroup),
+                 QFile::Permissions());
         // The server can't be reached: the last list shows at once anyway,
         // with the article read there still read, and stays.
         server.down = true;
@@ -1112,7 +1146,6 @@ private slots:
         QCOMPARE(backend.entries()->rowCount(), 4);
         QCOMPARE(backend.entries()->at(0).id, read);
         QVERIFY(!backend.entries()->at(0).unread);
-        QVERIFY(backend.feedInfo(20).value("title").toString() == "Low Orbit");
         // Its icon shows at once too; a feed that has none still has none.
         QVERIFY(!backend.sources()->rowAt(backend.sources()->find(Source::Feed, 10)).value("icon").toString().isEmpty());
         QVERIFY(backend.sources()->rowAt(backend.sources()->find(Source::Feed, 20)).value("icon").toString().isEmpty());
@@ -1120,11 +1153,61 @@ private slots:
         QTRY_VERIFY(backend.offline());
         QCOMPARE(backend.entries()->rowCount(), 4);
 
+        // Editing waits for the server: the cache keeps no address.
+        QVERIFY(backend.feedInfo(20).isEmpty());
+
         // Another server starts empty.
         write(dir.filePath("config.json"), QJsonDocument(QJsonObject{{"server", other.url()}, {"api_key", other.apiKey}}).toJson());
         Backend elsewhere(dir.path() + "/config.json");
         QCOMPARE(elsewhere.sources()->rowCount(), 0);
         QCOMPARE(elsewhere.entries()->rowCount(), 0);
+    }
+
+    // Another account on the same server inherits nothing: not the cached
+    // list, nor which feeds open their links.
+    void anotherAccountStartsAfresh() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            backend->setOpensLinks(10, true);
+            backend->setPlace(101, {{"words", "First paragraph"}, {"pos", 3}, {"offset", 1.0}});
+            server.userId = 8;
+            // The new account's lists are slow to come.
+            server.delayMs = 1500;
+            backend->connectToServer(server.url(), server.apiKey);
+            QTRY_VERIFY_WITH_TIMEOUT(!backend->connecting(), 5000);
+            QVERIFY(!backend->opensLinks(10));
+            QVERIFY(backend->place(101).isEmpty());
+            // Quit before the new account's lists arrive.
+        }
+        server.down = true;
+        Backend backend(dir.path() + "/config.json");
+        QCOMPARE(backend.sources()->rowCount(), 0);
+        QVERIFY(!backend.opensLinks(10));
+        QVERIFY(backend.place(101).isEmpty());
+    }
+
+    // An article opened from the cache before the server answers stays open,
+    // though reading it takes it out of the Unread the server sends.
+    void anArticleOpenedAtStartStaysOpen() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        { QVERIFY(connected(server, dir)); }
+        server.delayMs = 400;
+        Backend backend(dir.path() + "/config.json");
+        QVERIFY(backend.entries()->rowCount() > 0);
+        const qint64 id = backend.entries()->at(0).id;
+        backend.selectEntry(0);
+        QTRY_VERIFY(!backend.loading());
+        QTest::qWait(500);
+        QVERIFY(!backend.loading());
+        QCOMPARE(backend.article().value("id").toLongLong(), id);
+        QCOMPARE(backend.entries()->at(backend.entryIndex()).id, id);
+        QVERIFY(server.find(id)->value("status").toString() == "read");
     }
 
     void discoveryListsAWebsitesFeeds() {
@@ -2038,6 +2121,9 @@ private slots:
         QTest::keyClick(w.window, Qt::Key_Return, Qt::ShiftModifier);
         QCOMPARE(finder->property("match").toInt(), 10);
         QTRY_VERIFY(flick->property("contentY").toReal() > 2000);
+        // A letter more that matches nothing: Esc still goes back.
+        typeText(w.window, "x");
+        QCOMPARE(finder->property("matches").toList().size(), 0);
         QTest::keyClick(w.window, Qt::Key_Escape);
         QTRY_VERIFY(!finder->property("shown").toBool());
         QTRY_COMPARE(flick->property("contentY").toReal(), 0.0);
@@ -2045,6 +2131,7 @@ private slots:
         // Ctrl+Enter stays at the match, and the keys are Paper's again.
         QTest::keyClick(w.window, Qt::Key_F, Qt::ControlModifier);
         QTRY_VERIFY(finder->property("shown").toBool());
+        typeText(w.window, "paragraph 6");
         QTest::keyClick(w.window, Qt::Key_Return, Qt::ShiftModifier);
         QTRY_VERIFY(flick->property("contentY").toReal() > 2000);
         QTest::keyClick(w.window, Qt::Key_Return, Qt::ControlModifier);

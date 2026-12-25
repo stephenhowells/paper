@@ -92,9 +92,43 @@ Dialog {
         font.weight: Font.DemiBold
         background: null
     }
-    onOpened: nameField.forceActiveFocus()
+    onOpened: {
+        form.contentY = 0
+        nameField.forceActiveFocus()
+    }
+    // Never taller than the window: the form scrolls, and Cancel and Save
+    // stay at its foot, in reach, even with a problem shown at the top.
+    height: Math.min(implicitHeight, (parent ? parent.height : 800) - Math.round(ui * 2))
+    bottomPadding: Math.round(ui * 0.4)
+
+    contentItem: Flickable {
+        id: form
+        // The form's measure: its fields wrap to it.
+        implicitWidth: Math.round(dialog.ui * 26)
+        implicitHeight: fields.implicitHeight
+        contentWidth: width
+        contentHeight: fields.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        ScrollBar.vertical: ScrollBar { policy: form.contentHeight > form.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+        // The field being typed in, kept in view.
+        function reveal(item) {
+            if (!item || !fields.contains(fields.mapFromItem(item, 0, 0)))
+                return
+            const top = fields.mapFromItem(item, 0, 0).y
+            if (top < form.contentY)
+                form.contentY = Math.max(0, top - dialog.ui)
+            else if (top + item.height > form.contentY + form.height)
+                form.contentY = Math.min(form.contentHeight - form.height, top + item.height - form.height + dialog.ui)
+        }
+        Connections {
+            target: form.Window.window
+            function onActiveFocusItemChanged() { if (dialog.visible) form.reveal(form.Window.window.activeFocusItem) }
+        }
 
     ColumnLayout {
+        id: fields
+        width: form.width
         spacing: Math.round(dialog.ui * 0.9)
         LayoutMirroring.enabled: dialog.rightToLeft
         LayoutMirroring.childrenInherit: true
@@ -196,9 +230,36 @@ Dialog {
             color: theme.legible(theme.colors.red, theme.background)
         }
 
+    }
+    }
+
+    // More of the form below: it fades into the foot rather than ending
+    // in a cut.
+    Rectangle {
+        parent: form
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: Math.round(dialog.ui * 2.2)
+        visible: form.contentY < form.contentHeight - form.height - 1
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.rgba(theme.background.r, theme.background.g, theme.background.b, 0) }
+            GradientStop { position: 1; color: theme.background }
+        }
+    }
+
+    footer: Item {
+        implicitHeight: buttons.implicitHeight + dialog.padding
         RowLayout {
-            Layout.fillWidth: true
+            id: buttons
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: dialog.padding
+            anchors.rightMargin: dialog.padding
             spacing: 8
+            LayoutMirroring.enabled: dialog.rightToLeft
+            LayoutMirroring.childrenInherit: true
             Item { Layout.fillWidth: true }
             Button {
                 text: qsTr("Cancel")

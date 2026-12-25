@@ -197,6 +197,9 @@ public:
     // The open article's pictures that have arrived: {source, caption,
     // width, height}, source drawn at full size.
     Q_INVOKABLE QVariantList figures() const;
+    // Where the words are in the reader's text, case aside, as [start, end]
+    // pairs in its own positions, first to last.
+    Q_INVOKABLE QVariantList findText(QQuickItem *text, const QString &words) const;
     // Which of figures() the reader's text shows at x, y; -1 for none.
     Q_INVOKABLE int figureAt(QQuickItem *text, qreal x, qreal y) const;
     // Every article of the feed in its full text, fetched by Miniflux from
@@ -469,12 +472,22 @@ private:
     // What the window showed last, kept in the cache so the next start
     // shows it at once while the server is asked: the sources, the feeds as
     // Miniflux described them, the list and its first page.
-    QJsonArray m_startSources;
+    bool m_startReady = false;
     QJsonArray m_startFeeds;
     QJsonObject m_startList;
     QTimer *m_startTimer = nullptr;
     void loadStart();
     void saveStart();
+    void cacheFlags(const QSet<qint64> &ids, Field field, bool value);
+    // A file in the cache, readable by the user only.
+    bool writePrivate(const QString &path, const QByteArray &data) const;
+    // The account the key belongs to, as last verified, and what changes
+    // when it is another: per-feed choices and the cache go.
+    qint64 m_configUser = 0;
+    void adoptUser(qint64 id);
+    QJsonObject forgetAccount();
+    QHash<qint64, QByteArray> m_iconBytes;
+    int m_iconRevision = 0;
     void imageDecoded(const QUrl &url, const QImage &image);
     void fetchImage(const QUrl &url);
     QSet<QUrl> m_imageRequests;
@@ -493,7 +506,7 @@ private:
     QHash<qint64, QUrl> m_siteUrls;
     // Feeds showing a touch icon, which Miniflux's small one never replaces.
     QSet<qint64> m_sharpIcons;
-    void showIcon(qint64 feedId, const QByteArray &bytes, bool sharp);
+    void showIcon(qint64 feedId, const QByteArray &bytes, bool sharp, bool keep = true);
     // Where a feed's icon is kept between runs, for this server.
     QString iconFile(qint64 feedId, bool sharp) const;
     void loadTouchIcon(qint64 feedId, QList<QUrl> candidates, int session);

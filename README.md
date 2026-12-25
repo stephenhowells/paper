@@ -64,8 +64,8 @@ sudo pacman -Syu paper-reader
 **From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has the same signed package, to install by itself. pacman wants a trusted signature for a package given by URL, so without the key above, download it first:
 
 ```bash
-curl -LO https://github.com/stephenhowells/paper/releases/download/v0.2.1/paper-reader-0.2.1-1-x86_64.pkg.tar.zst
-sudo pacman -U ./paper-reader-0.2.1-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/stephenhowells/paper/releases/download/v0.3.0/paper-reader-0.3.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./paper-reader-0.3.0-1-x86_64.pkg.tar.zst
 ```
 
 **From source.** This builds the same package from the tagged code, runs the tests, and installs it:
@@ -135,7 +135,7 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **A feed Miniflux can't fetch** shows a quiet mark. Its menu says why, tries it again, or opens **Edit Feed…** to rename it, fix its address, set the part of its pages that holds the article (a CSS selector, for full text that comes out wrong), or pause it.
 - **A busy feed can wait for you.** **Keep out of Unread and Today**, in **Edit Feed…**, keeps its articles out of those lists, their counts and their **Mark All as Read**; they still arrive, under the feed's own name. Miniflux keeps the setting, so its web version follows it too.
 - **Link blogs open their links.** With **Open Links** on, a post that points to another site, as Daring Fireball's short posts do, opens that page in the reading pane; `Esc` comes back to the post. Posts on the blog's own site are read as articles.
-- **Paper opens where you left it.** The sidebar and the first page of the list you last read are kept in `~/.cache/paper-reader/start.json` and show at once, before Miniflux answers, and stay readable if it doesn't.
+- **Paper opens where you left it.** The sidebar, its feed icons and the first page of the list you last read are kept in `~/.cache/paper-reader` and show at once, before Miniflux answers, and stay readable if it doesn't. Only what the window shows is kept, never a feed's address, password or cookies, in files readable by you alone, and for one account: signing in as someone else starts afresh.
 - **Search results show why they matched**: the excerpt becomes the passage with your words, set in bold. A result that matched only in its title, or only a word form Miniflux found, keeps its usual excerpt.
 - **Articles** load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
 - **Mark as Read acts at once.** `A`, `Shift+A` and the menus' **Mark All as Read** change only the unread articles there were to see, and `Z`, or **Undo** at the foot of the window, puts back exactly those for a few seconds.

@@ -20,6 +20,8 @@ struct Entry {
     // The feed's icon as an image URL for QML, once it has loaded.
     QString feedIcon;
     QString url;
+    // The publisher's site, as the feed names it.
+    QString siteUrl;
     QString author;
     QString content;
     QString excerpt;

@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -33,7 +34,13 @@ public:
         QString scraper = {};
         // Kept out of the global lists (hide_globally).
         bool hidden = false;
+        // What Miniflux keeps to fetch it: never to be cached by Paper.
+        QString secret = {};
     };
+    // Categories kept out of the global lists.
+    QSet<qint64> hiddenCategories;
+    // Who the key belongs to.
+    qint64 userId = 7;
 
     QString apiKey = "test-key";
     QList<QPair<qint64, QString>> categories;
@@ -268,9 +275,10 @@ private:
                 continue;
             // As Miniflux does: a hidden feed's articles are left out.
             if (query.queryItemValue("globally_visible") == "true"
-                && std::any_of(feeds.begin(), feeds.end(), [&](const Feed &f) {
-                       return f.hidden && f.id == entry.value("feed_id").toInteger();
-                   }))
+                && (std::any_of(feeds.begin(), feeds.end(), [&](const Feed &f) {
+                        return f.hidden && f.id == entry.value("feed_id").toInteger();
+                    })
+                    || hiddenCategories.contains(entry.value("feed").toObject().value("category").toObject().value("id").toInteger())))
                 continue;
             if (!search.isEmpty() && !entry.value("title").toString().contains(search, Qt::CaseInsensitive)
                 && !entry.value("content").toString().contains(search, Qt::CaseInsensitive))
@@ -303,11 +311,11 @@ private:
             return;
         }
         if (method == "GET" && path == "/v1/me") {
-            *response = R"({"id":7,"username":"reader"})";
+            *response = QJsonDocument(QJsonObject{{"id", userId}, {"username", "reader"}}).toJson(QJsonDocument::Compact);
         } else if (method == "GET" && path == "/v1/categories") {
             QJsonArray array;
             for (const auto &[categoryId, title] : categories)
-                array.append(QJsonObject{{"id", categoryId}, {"title", title}});
+                array.append(QJsonObject{{"id", categoryId}, {"title", title}, {"hide_globally", hiddenCategories.contains(categoryId)}});
             *response = json(array);
         } else if (method == "GET" && path == "/v1/feeds") {
             QJsonArray array;
@@ -322,6 +330,8 @@ private:
                                          {"disabled", feed.disabled},
                                          {"scraper_rules", feed.scraper},
                                          {"hide_globally", feed.hidden},
+                                         {"password", feed.secret},
+                                         {"cookie", feed.secret},
                                          {"category", QJsonObject{{"id", feed.category}}}});
             *response = json(array);
         } else if (method == "GET" && path.startsWith("/v1/categories/") && path.endsWith("/feeds")) {

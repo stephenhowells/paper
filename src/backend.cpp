@@ -20,6 +20,7 @@
 #include <QStandardPaths>
 #include <QQuickTextDocument>
 #include <QRegularExpression>
+#include <QTextCursor>
 #include <QTextDocument>
 #include <QThreadPool>
 #include <QTimer>
@@ -60,6 +61,40 @@ Miniflux::Reply expect(Miniflux::Reply reply, bool shaped) {
     return reply;
 }
 
+// What the startup cache keeps of a feed and an article: what the window
+// shows, never what Miniflux keeps for fetching them (passwords, cookies,
+// the feed's own address, which can carry a private token).
+QJsonObject cachedFeed(const QJsonObject &feed) {
+    QJsonObject kept;
+    for (const char *key : {"id", "title", "site_url", "crawler", "disabled", "hide_globally", "parsing_error_count",
+                            "parsing_error_message"})
+        if (feed.contains(key))
+            kept.insert(key, feed.value(key));
+    kept.insert("category", QJsonObject{{"id", feed.value("category").toObject().value("id")}});
+    return kept;
+}
+
+QJsonObject cachedEntry(const QJsonObject &entry) {
+    QJsonObject kept;
+    for (const char *key : {"id", "feed_id", "title", "url", "author", "content", "published_at", "reading_time", "status",
+                            "starred"})
+        if (entry.contains(key))
+            kept.insert(key, entry.value(key));
+    QJsonArray pictures;
+    for (const QJsonValue &value : entry.value("enclosures").toArray())
+        if (value.toObject().value("mime_type").toString().startsWith("image/"))
+            pictures.append(QJsonObject{{"url", value.toObject().value("url")}, {"mime_type", value.toObject().value("mime_type")}});
+    kept.insert("enclosures", pictures);
+    const QJsonObject feed = entry.value("feed").toObject();
+    kept.insert("feed", QJsonObject{{"id", feed.value("id")}, {"title", feed.value("title")}, {"site_url", feed.value("site_url")},
+                                    {"category", QJsonObject{{"id", feed.value("category").toObject().value("id")}}}});
+    return kept;
+}
+
+// The startup cache's shape: an older one, or one written before only the
+// shown fields were kept, is never read.
+constexpr int StartVersion = 2;
+
 // Waits for several calls and runs `done` once the last has answered.
 struct Join {
     int pending = 0;
@@ -82,6 +117,8 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     m_cacheDir = configFile.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
                                       : QFileInfo(configFile).absolutePath() + "/cache";
     m_client.setImageCache(m_cacheDir + "/images");
+    if (QDir().mkpath(m_cacheDir))
+        QFile::setPermissions(m_cacheDir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     // The list's header shows its source's count.
     connect(&m_sources, &SourceModel::dataChanged, this, &Backend::listChanged);
     // Whether the article open is being fetched in full changes with it.
@@ -123,6 +160,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         m_listOptions = config.value("list_options").toObject();
         for (const QJsonValue &id : config.value("open_links").toArray())
             m_openLinks.insert(id.toInteger());
+        m_configUser = config.value("user_id").toInteger();
     }
     m_undoTimer = new QTimer(this);
     m_undoTimer->setSingleShot(true);
@@ -194,6 +232,53 @@ QString Backend::saveConfig(const QJsonObject &changes) const {
     return {};
 }
 
+// Everything Paper keeps in its cache is the reader's own: the directory
+// is theirs alone, and so is each file, whatever the umask.
+bool Backend::writePrivate(const QString &path, const QByteArray &data) const {
+    const QString dir = QFileInfo(path).absolutePath();
+    if (!QDir().mkpath(dir))
+        return false;
+    for (const QString &own : {m_cacheDir, dir})
+        QFile::setPermissions(own, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) < 0 || !file.commit())
+        return false;
+    return QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+}
+
+// Another account's feeds, categories and articles have other ids: the
+// choices made for them, and what was kept of them, go.
+QJsonObject Backend::forgetAccount() {
+    m_places = {};
+    m_placesDirty = true;
+    m_placesTimer->start();
+    m_folded.clear();
+    m_listOptions = {};
+    m_openLinks.clear();
+    emit foldedChanged();
+    QFile::remove(m_cacheDir + "/start.json");
+    QDir(m_cacheDir + "/icons").removeRecursively();
+    return {{"folded_categories", QJsonValue::Null}, {"list_options", QJsonValue::Null}, {"open_links", QJsonValue::Null}};
+}
+
+// The account the server says the key belongs to, kept with the settings so
+// what is cached for one account is never shown for another.
+void Backend::adoptUser(qint64 id) {
+    m_userId = id;
+    if (id == 0 || id == m_configUser)
+        return;
+    // A setup from before accounts were kept: this is its account, and
+    // places kept for it count.
+    const bool first = m_configUser == 0;
+    QJsonObject changes = first ? QJsonObject() : forgetAccount();
+    m_configUser = id;
+    changes.insert("user_id", id);
+    if (first && m_places.isEmpty())
+        loadPlaces();
+    if (const QString error = saveConfig(changes); !error.isEmpty())
+        emit notice(error, true);
+}
+
 void Backend::connectToServer(const QString &url, const QString &apiKey) {
     const QUrl server = Miniflux::normalizeServer(url);
     if (!server.isValid()) {
@@ -230,29 +315,25 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
             setSetupError(tr("That address answers, but not like a Miniflux server."));
             return;
         }
-        // Folds and list options name another server's categories and feeds.
-        QJsonObject changes{{"server", server.toString()}, {"api_key", apiKey.trimmed()}};
-        const bool otherServer = server != m_client.server();
-        if (otherServer) {
-            changes.insert("folded_categories", QJsonValue::Null);
-            changes.insert("list_options", QJsonValue::Null);
+        // Another server, or another account on this one: folds, list
+        // options, Open Links, places and the cache name its feeds,
+        // categories and articles.
+        const qint64 user = reply.json.object().value("id").toInteger();
+        const bool otherAccount = server != m_client.server() || (m_configUser != 0 && m_configUser != user);
+        QJsonObject changes{{"server", server.toString()}, {"api_key", apiKey.trimmed()}, {"user_id", user}};
+        if (otherAccount) {
+            const QJsonObject forgotten = forgetAccount();
+            for (auto it = forgotten.begin(); it != forgotten.end(); ++it)
+                changes.insert(it.key(), it.value());
         }
         if (const QString error = saveConfig(changes); !error.isEmpty()) {
             setSetupError(error);
             return;
         }
         resetSession();
-        if (otherServer) {
-            // Another server's article ids name other articles.
-            m_places = {};
-            m_placesDirty = true;
-            m_placesTimer->start();
-            m_folded.clear();
-            m_listOptions = {};
-            emit foldedChanged();
-        }
+        m_configUser = user;
         m_client.setServer(server.toString(), apiKey);
-        m_userId = reply.json.object().value("id").toInteger();
+        m_userId = user;
         m_configured = true;
         emit configuredChanged();
         reload();
@@ -303,7 +384,7 @@ void Backend::resetSession() {
     clearUndo();
     m_feedJson.clear();
     m_startTimer->stop();
-    m_startSources = {};
+    m_startReady = false;
     m_startFeeds = {};
     m_startList = {};
     m_lastLoad = {};
@@ -320,6 +401,7 @@ void Backend::resetSession() {
     m_icons.clear();
     m_iconRequests.clear();
     m_sharpIcons.clear();
+    m_iconBytes.clear();
     m_siteUrls.clear();
     m_feedUrls.clear();
     m_categories.clear();
@@ -347,7 +429,7 @@ void Backend::reload() {
     if (m_userId == 0) {
         m_client.get("/me", {}, m_session, [this](const Miniflux::Reply &reply) {
             if (check(reply, tr("Couldn't reach the server")))
-                m_userId = reply.json.object().value("id").toInteger();
+                adoptUser(reply.json.object().value("id").toInteger());
         });
     }
     m_lastLoad = QDateTime::currentDateTimeUtc();
@@ -454,10 +536,19 @@ void Backend::loadSources(std::function<void()> then) {
         }
         const QJsonObject unreads = counters->value("unreads").toObject();
         QList<Source> rows;
-        // Miniflux counts a feed kept out of Unread anyway.
+        // Miniflux counts a feed kept out of Unread anyway, and one in a
+        // category kept out; its lists leave out both.
+        QSet<qint64> hiddenCategories;
+        for (const QJsonValue &value : *categories)
+            if (value.toObject().value("hide_globally").toBool())
+                hiddenCategories.insert(value.toObject().value("id").toInteger());
+        const auto hiddenFeed = [&](const QJsonObject &feed) {
+            return feed.value("hide_globally").toBool()
+                   || hiddenCategories.contains(feed.value("category").toObject().value("id").toInteger());
+        };
         QSet<QString> hidden;
         for (const QJsonValue &value : *feeds)
-            if (value.toObject().value("hide_globally").toBool())
+            if (hiddenFeed(value.toObject()))
                 hidden.insert(QString::number(value.toObject().value("id").toInteger()));
         int total = 0;
         for (auto it = unreads.begin(); it != unreads.end(); ++it)
@@ -503,22 +594,29 @@ void Backend::loadSources(std::function<void()> then) {
                                           : QString();
                 children.append({Source::Feed, feedId, id, feed.value("title").toString(), count,
                                  m_icons.value(feedId), feed.value("crawler").toBool(), error,
-                                 feed.value("disabled").toBool(), feed.value("hide_globally").toBool()});
+                                 feed.value("disabled").toBool(), hiddenFeed(feed)});
             }
             // An empty one is listed too, for feeds to be moved into.
-            rows.append({Source::Category, id, id, category.value("title").toString(), unread, {}});
+            rows.append({Source::Category, id, id, category.value("title").toString(), unread, {}, false, {}, false,
+                         hiddenCategories.contains(id)});
             rows.append(children);
         }
         emit categoriesChanged();
         m_sources.setRows(rows);
         loadIcons(rows);
-        m_startFeeds = *feeds;
-        m_startSources = {};
-        for (const Source &row : rows)
-            m_startSources.append(QJsonObject{{"kind", row.kind}, {"id", row.id}, {"category", row.categoryId},
-                                              {"title", row.title}, {"unread", row.unread}, {"fullText", row.fullText},
-                                              {"error", row.error}, {"disabled", row.disabled}, {"hidden", row.hidden}});
+        m_startFeeds = {};
+        QSet<qint64> feedIds;
+        for (const QJsonValue &value : *feeds) {
+            m_startFeeds.append(cachedFeed(value.toObject()));
+            feedIds.insert(value.toObject().value("id").toInteger());
+        }
+        m_startReady = true;
         m_startTimer->start();
+        // Icons of feeds that have gone are let go.
+        const QString prefix = QFileInfo(iconFile(0, false)).fileName().section('-', 0, 0) + '-';
+        for (const QFileInfo &kept : QDir(m_cacheDir + "/icons").entryInfoList({prefix + "*"}, QDir::Files))
+            if (!feedIds.contains(kept.fileName().section('-', 1, 1).toLongLong()))
+                QFile::remove(kept.filePath());
 
         if (m_viewPending) {
             const int pending = m_sources.find(m_pending.kind, m_pending.id);
@@ -695,7 +793,10 @@ void Backend::loadEntries(bool reset) {
         }
         // The first page of a list, for the next start.
         if (reset && m_search.isEmpty()) {
-            m_startList = {{"kind", int(m_kind)}, {"id", m_kindId}, {"entries", rows.toArray()}};
+            QJsonArray kept;
+            for (const QJsonValue &value : rows.toArray())
+                kept.append(cachedEntry(value.toObject()));
+            m_startList = {{"kind", int(m_kind)}, {"id", m_kindId}, {"entries", kept}};
             m_startTimer->start();
         }
         if (reset) {
@@ -711,6 +812,15 @@ void Backend::loadEntries(bool reset) {
             // listed; another list starts with none.
             const qint64 open = newView ? 0 : m_entryId;
             const QString shown = m_entryIndex >= 0 ? m_entries.at(m_entryIndex).content : QString();
+            // The article being read stays, where it was, even when the
+            // server's list no longer has it (read in Unread meanwhile, or
+            // pushed down by new arrivals): it counts as one that left.
+            if (open != 0 && m_entryIndex >= 0
+                && std::none_of(page.begin(), page.end(), [open](const Entry &e) { return e.id == open; })) {
+                page.insert(std::min<qsizetype>(m_entryIndex, page.size()), m_entries.at(m_entryIndex));
+                ++m_departed;
+                ++m_total;
+            }
             m_entries.reset(page);
             m_entryIndex = m_entries.find(open);
             if (m_entryIndex < 0)
@@ -952,6 +1062,7 @@ void Backend::send(Field field, qint64 id) {
         if (filtered && shown == m_shownGeneration && it->confirmed != value)
             m_departed += value ? -1 : 1;
         it->confirmed = value;
+        cacheFlags({id}, field, value);
         send(field, id);
     });
 }
@@ -1107,6 +1218,7 @@ void Backend::applyRead(const QJsonArray &ids, bool unread, bool sameList) {
     QSet<qint64> marked;
     for (const QJsonValue &id : ids)
         marked.insert(id.toInteger());
+    cacheFlags(marked, Read, unread);
     int changed = 0;
     for (int row = 0; row < m_entries.rowCount(); ++row) {
         const qint64 id = m_entries.at(row).id;
@@ -1777,24 +1889,21 @@ void Backend::writeExport(const QUrl &target) {
     });
 }
 
-void Backend::showIcon(qint64 id, const QByteArray &bytes, bool sharp) {
+void Backend::showIcon(qint64 id, const QByteArray &bytes, bool sharp, bool keep) {
     if (!m_images)
         return;
     if (sharp)
         m_sharpIcons.insert(id);
+    // The same picture as shown already, from the cache: nothing to do.
+    if (m_iconBytes.value(id) == bytes)
+        return;
+    m_iconBytes.insert(id, bytes);
     // Kept, so the next start shows it before the server answers.
-    if (QFile kept(iconFile(id, sharp)); !kept.open(QIODevice::ReadOnly) || kept.readAll() != bytes) {
-        kept.close();
-        QDir().mkpath(QFileInfo(kept).absolutePath());
-        QSaveFile file(kept.fileName());
-        if (file.open(QIODevice::WriteOnly)) {
-            file.write(bytes);
-            file.commit();
-        }
-    }
-    // Feed ids repeat between servers, so the key names the session; a
-    // sharper icon has a key of its own, so what shows the old one reloads.
-    const QString key = QStringLiteral("%1-%2-%3").arg(sharp ? "touch" : "icon").arg(m_sessionNumber).arg(id);
+    if (keep)
+        writePrivate(iconFile(id, sharp), bytes);
+    // Feed ids repeat between servers, so the key names the session; each
+    // new picture has a key of its own, so what shows the old one reloads.
+    const QString key = QStringLiteral("%1-%2-%3-%4").arg(sharp ? "touch" : "icon").arg(m_sessionNumber).arg(id).arg(++m_iconRevision);
     m_images->insertIcon(key, bytes);
     const QString url = "image://article/" + key;
     m_icons.insert(id, url);
@@ -1805,8 +1914,9 @@ void Backend::showIcon(qint64 id, const QByteArray &bytes, bool sharp) {
 }
 
 QString Backend::iconFile(qint64 id, bool sharp) const {
-    // Feed ids repeat between servers, so the file names the server.
-    const QByteArray server = QCryptographicHash::hash(m_client.server().toString().toUtf8(), QCryptographicHash::Sha1).toHex().left(12);
+    // Feed ids repeat between servers and accounts, so the file names both.
+    const QByteArray server = QCryptographicHash::hash((m_client.server().toString() + '#' + QString::number(m_configUser)).toUtf8(),
+                                                       QCryptographicHash::Sha1).toHex().left(12);
     return QStringLiteral("%1/icons/%2-%3-%4").arg(m_cacheDir, QString::fromLatin1(server)).arg(id).arg(sharp ? "touch" : "icon");
 }
 
@@ -2089,7 +2199,8 @@ void Backend::setListOption(int kind, qint64 id, const QString &name, bool on) {
 
 QVariantMap Backend::feedInfo(qint64 feedId) const {
     const QJsonObject feed = m_feedJson.value(feedId);
-    if (feed.isEmpty())
+    // From the startup cache only, which keeps no address: wait for the server.
+    if (feed.isEmpty() || !feed.contains("feed_url"))
         return {};
     return {{"title", feed.value("title").toString()},
             {"feedUrl", feed.value("feed_url").toString()},
@@ -2196,6 +2307,17 @@ QVariantList Backend::figures() const {
     return figures;
 }
 
+QVariantList Backend::findText(QQuickItem *text, const QString &words) const {
+    auto *document = text ? text->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+    QVariantList found;
+    if (!document || words.isEmpty())
+        return found;
+    const QTextDocument *doc = document->textDocument();
+    for (QTextCursor at = doc->find(words); !at.isNull(); at = doc->find(words, at))
+        found.append(QVariant(QVariantList{at.selectionStart(), at.selectionEnd()}));
+    return found;
+}
+
 int Backend::figureAt(QQuickItem *text, qreal x, qreal y) const {
     auto *document = text ? text->property("textDocument").value<QQuickTextDocument *>() : nullptr;
     if (!document)
@@ -2227,7 +2349,9 @@ void Backend::loadPlaces() {
     if (!file.open(QIODevice::ReadOnly))
         return;
     const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
-    if (saved.value("server").toString() == m_client.server().toString())
+    // Places from before accounts were kept count as this account's.
+    if (saved.value("server").toString() == m_client.server().toString()
+        && (!saved.contains("user") || saved.value("user").toInteger() == m_configUser))
         m_places = saved.value("places").toObject();
 }
 
@@ -2242,13 +2366,10 @@ void Backend::savePlaces() {
         for (int i = 0; i < byTime.size() - PlacesKept; ++i)
             m_places.remove(byTime.at(i).second);
     }
-    if (!QDir().mkpath(m_cacheDir))
-        return;
-    QSaveFile file(placesFile(m_cacheDir));
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(json({{"server", m_client.server().toString()}, {"places", m_places}}));
-        file.commit();
-    }
+    QJsonObject saved{{"server", m_client.server().toString()}, {"places", m_places}};
+    if (m_configUser != 0)
+        saved.insert("user", m_configUser);
+    writePrivate(placesFile(m_cacheDir), json(saved));
 }
 
 QVariantMap Backend::place(qint64 entryId) const {
@@ -2298,12 +2419,18 @@ QString Backend::linkedPage() const {
     if (url.scheme() != "https" && url.scheme() != "http")
         return {};
     const auto host = [](const QUrl &url) {
-        const QString host = url.host().toLower();
+        QString host = url.host().toLower();
+        if (host.endsWith('.'))
+            host.chop(1);
         return host.startsWith("www.") ? host.mid(4) : host;
     };
-    QUrl site = m_siteUrls.value(entry.feedId);
-    if (site.host().isEmpty())
-        site = QUrl(m_feedJson.value(entry.feedId).value("feed_url").toString());
+    // The publisher's site, as the article or the feed names it; without
+    // one, nothing says the post points away, so it stays a post.
+    QUrl site(entry.siteUrl);
+    if (host(site).isEmpty())
+        site = m_siteUrls.value(entry.feedId);
+    if (host(site).isEmpty() || host(url).isEmpty())
+        return {};
     return host(url) == host(site) ? QString() : url.toString(QUrl::FullyEncoded);
 }
 
@@ -2313,14 +2440,15 @@ QString startFile(const QString &cacheDir) {
 }
 } // namespace
 
-// What the window showed when Paper last ran, if it was this server's, in
+// What the window showed when Paper last ran, if it was this account's, in
 // place until the server answers; and what stays readable if it doesn't.
 void Backend::loadStart() {
     QFile file(startFile(m_cacheDir));
-    if (!file.open(QIODevice::ReadOnly))
+    if (m_configUser == 0 || !file.open(QIODevice::ReadOnly))
         return;
     const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
-    if (saved.value("server").toString() != m_client.server().toString())
+    if (saved.value("version").toInt() != StartVersion || saved.value("server").toString() != m_client.server().toString()
+        || saved.value("user").toInteger() != m_configUser)
         return;
     QList<Source> rows;
     for (const QJsonValue &value : saved.value("sources").toArray()) {
@@ -2332,37 +2460,39 @@ void Backend::loadStart() {
                      row.value("title").toString(), row.value("unread").toInt(), {}, row.value("fullText").toBool(),
                      row.value("error").toString(), row.value("disabled").toBool(), row.value("hidden").toBool()});
     }
-    // Only a whole sidebar: the smart lists first.
-    if (rows.size() < 3 || rows.first().kind != Source::Unread)
+    // Only a whole sidebar: the smart lists first, named in today's language.
+    if (rows.size() < 3 || rows.at(0).kind != Source::Unread || rows.at(1).kind != Source::Starred
+        || rows.at(2).kind != Source::Today)
         return;
-    m_startSources = saved.value("sources").toArray();
+    rows[0].title = tr("Unread");
+    rows[1].title = tr("Starred");
+    rows[2].title = tr("Today");
+    m_startReady = true;
     m_startFeeds = saved.value("feeds").toArray();
     for (const QJsonValue &value : std::as_const(m_startFeeds)) {
         const QJsonObject feed = value.toObject();
         const qint64 id = feed.value("id").toInteger();
         m_feedJson.insert(id, feed);
-        m_feedUrls.insert(feed.value("feed_url").toString());
         m_siteUrls.insert(id, QUrl(feed.value("site_url").toString()));
     }
     for (const Source &row : std::as_const(rows))
         if (row.kind == Source::Category)
             m_categories.append(QVariantMap{{"id", row.id}, {"title", row.title}});
-    m_sources.setRows(rows);
-    // The icons as last shown, the sharp one first; the server's come after.
-    for (const Source &row : std::as_const(rows)) {
+    // The icons as last shown, the sharp one first; decoded when drawn.
+    // The server is asked for them once the sources are fresh.
+    for (Source &row : rows) {
         if (row.kind != Source::Feed)
             continue;
         for (const bool sharp : {true, false}) {
             QFile kept(iconFile(row.id, sharp));
             if (kept.open(QIODevice::ReadOnly)) {
-                if (const QByteArray bytes = kept.readAll(); !QImage::fromData(bytes).isNull()) {
-                    showIcon(row.id, bytes, sharp);
-                    break;
-                }
+                showIcon(row.id, kept.readAll(), sharp, false);
+                row.icon = m_icons.value(row.id);
+                break;
             }
         }
     }
-    loadIcons(rows);
+    m_sources.setRows(rows);
 
     const QJsonObject list = saved.value("list").toObject();
     const int index = m_sources.find(Source::Kind(list.value("kind").toInt()), list.value("id").toInteger());
@@ -2384,30 +2514,38 @@ void Backend::loadStart() {
     m_loading = true;
 }
 
-// Written a moment after the lists change, and on quitting; the read and
-// starred marks are the ones shown, so the next start doesn't undo them.
+// Read and starred marks the server has confirmed, in the first page kept.
+void Backend::cacheFlags(const QSet<qint64> &ids, Field field, bool value) {
+    QJsonArray entries = m_startList.value("entries").toArray();
+    bool changed = false;
+    for (int i = 0; i < entries.size(); ++i) {
+        QJsonObject entry = entries.at(i).toObject();
+        if (!ids.contains(entry.value("id").toInteger()))
+            continue;
+        field == Read ? entry.insert("status", value ? "unread" : "read") : entry.insert("starred", value);
+        entries.replace(i, entry);
+        changed = true;
+    }
+    if (!changed)
+        return;
+    m_startList.insert("entries", entries);
+    m_startTimer->start();
+}
+
+// Written a moment after the lists change, and on quitting: the sources
+// with their counts now, and the first page with the marks the server has.
 void Backend::saveStart() {
     m_startTimer->stop();
-    if (!m_configured || m_startSources.isEmpty() || !QDir().mkpath(m_cacheDir))
+    if (!m_configured || !m_startReady || m_configUser == 0)
         return;
-    QJsonObject list = m_startList;
-    if (list.value("kind").toInt() == int(m_kind) && list.value("id").toInteger() == m_kindId) {
-        QJsonArray entries = list.value("entries").toArray();
-        for (int i = 0; i < entries.size(); ++i) {
-            QJsonObject entry = entries.at(i).toObject();
-            const int row = m_entries.find(entry.value("id").toInteger());
-            if (row < 0)
-                continue;
-            entry.insert("status", m_entries.at(row).unread ? "unread" : "read");
-            entry.insert("starred", m_entries.at(row).starred);
-            entries.replace(i, entry);
-        }
-        list.insert("entries", entries);
-    }
-    QSaveFile file(startFile(m_cacheDir));
-    if (file.open(QIODevice::WriteOnly)) {
-        file.write(json({{"server", m_client.server().toString()}, {"sources", m_startSources},
-                         {"feeds", m_startFeeds}, {"list", list}}));
-        file.commit();
-    }
+    QJsonArray sources;
+    for (const Source &row : m_sources.rows())
+        sources.append(QJsonObject{{"kind", row.kind}, {"id", row.id}, {"category", row.categoryId},
+                                   {"title", row.title}, {"unread", row.unread}, {"fullText", row.fullText},
+                                   {"error", row.error}, {"disabled", row.disabled}, {"hidden", row.hidden}});
+    if (sources.size() < 3)
+        return;
+    writePrivate(startFile(m_cacheDir), json({{"version", StartVersion}, {"server", m_client.server().toString()},
+                                              {"user", m_configUser}, {"sources", sources}, {"feeds", m_startFeeds},
+                                              {"list", m_startList}}));
 }

@@ -35,6 +35,15 @@ Item {
         view.findText(text, backward ? WebEngineView.FindBackward : 0)
     }
 
+    // Where the page was scrolled when finding began, to go back to.
+    property real findFromY: 0
+    function rememberScroll() {
+        view.runJavaScript("window.scrollY", (y) => page.findFromY = y)
+    }
+    function restoreScroll() {
+        view.runJavaScript("window.scrollTo(0, " + page.findFromY + ")")
+    }
+
     // Scrolls by part of the page's height (Space, Shift+Space).
     function scroll(fraction) {
         view.runJavaScript("window.scrollBy({ top: window.innerHeight * " + fraction + ", behavior: 'smooth' })")

@@ -18,6 +18,7 @@ Entry Entry::fromJson(const QJsonObject &object) {
     const QJsonObject feed = object.value("feed").toObject();
     entry.feedTitle = feed.value("title").toString();
     entry.categoryId = feed.value("category").toObject().value("id").toInteger();
+    entry.siteUrl = feed.value("site_url").toString();
     entry.title = ArticleHtml::decodeEntities(object.value("title").toString()).simplified();
     entry.url = object.value("url").toString();
     entry.author = object.value("author").toString();

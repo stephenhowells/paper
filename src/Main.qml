@@ -90,6 +90,7 @@ ApplicationWindow {
         if (backend.entryIndex < 0)
             backend.selectEntry(0)
         win.focusPane = 2
+        reader.openLinkedNow()
     }
 
     // One pane at a time, a list chosen afresh (G then U, a source
@@ -513,7 +514,11 @@ ApplicationWindow {
                 // list's rows, and fills as its own arrive.
                 hideRows: win.shown === 1 && (win.focusPane === 0 || backend.listPending)
                 onPicked: win.focusPane = 1
-                onOpened: if (!win.paneShown(2)) win.focusPane = 2
+                onOpened: {
+                    if (!win.paneShown(2))
+                        win.focusPane = 2
+                    reader.openLinkedNow()
+                }
                 onSearchFinished: {
                     win.focusPane = 1
                     win.contentItem.forceActiveFocus()
