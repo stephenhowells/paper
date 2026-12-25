@@ -54,7 +54,7 @@ ApplicationWindow {
     readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown
                                    || subscribeDialog.visible || confirm.visible || help.visible
                                    || optionsMenu.visible || feedMenu.visible || categoryMenu.visible || listMenu.visible
-                                   || nameDialog.visible || picker.visible || editFeed.visible || reader.figureShown
+                                   || nameDialog.visible || picker.visible || editFeed.visible || integrations.visible || reader.figureShown
     // A page with the keyboard keeps the keys that move around in it; the
     // letters and numbers stay Paper's, and a field in the page claims
     // every key while it's being typed in.
@@ -173,6 +173,8 @@ ApplicationWindow {
             // Its articles, next: in view however many panes show.
             win.panes = Math.max(win.panes, 2)
             win.focusPane = 1
+        } else if (value.kind === "save") {
+            backend.save(value.id, value.collection, value.title ?? "")
         } else if (value.kind === "link") {
             // Web pages open here, or with Shift in the desktop's browser.
             if (alternate || !/^https?:/i.test(value.url)) {
@@ -218,17 +220,57 @@ ApplicationWindow {
         })
     }
 
-    // Readwise Reader, connected by its access token, which Readwise checks
-    // before Paper keeps it.
-    function connectReader() {
-        nameDialog.ask(qsTr("Connect Readwise Reader"), "", qsTr("Connect"), (token) => {
+    // A service, connected by its token, which the service checks before
+    // Paper keeps it.
+    function connectService(id) {
+        const reader = id === "reader"
+        nameDialog.ask(reader ? qsTr("Connect Readwise Reader") : qsTr("Connect Raindrop"), "", qsTr("Connect"), (token) => {
             nameDialog.busy = true
-            nameDialog.request = backend.connectReader(token)
+            nameDialog.request = backend.connectService(id, token)
         }, {
-            label: qsTr("Access token"),
+            label: reader ? qsTr("Access token") : qsTr("Test token"),
             secret: true,
-            note: qsTr("Copy your token from %1.").arg("<a href=\"https://readwise.io/access_token\">readwise.io/access_token</a>")
+            note: reader ? qsTr("Copy your token from %1.").arg("<a href=\"https://readwise.io/access_token\">readwise.io/access_token</a>")
+                         : qsTr("In %1, create an app and copy its test token.").arg("<a href=\"https://app.raindrop.io/settings/integrations\">Raindrop's integrations</a>")
         })
+    }
+
+    // W: where the reader chose; with nowhere chosen, ask.
+    function save() {
+        if (!reader.hasArticle || !backend.canSave)
+            return
+        if (backend.saveTarget !== "")
+            backend.save(backend.saveTarget)
+        else
+            win.pickSave()
+    }
+
+    // Shift+W: anywhere connected, once; for Raindrop, any collection by name.
+    function pickSave() {
+        if (!reader.hasArticle || !backend.canSave)
+            return
+        const items = []
+        for (const service of backend.services) {
+            if (!service.connected)
+                continue
+            if (service.id === "reader") {
+                items.push({ title: service.name, glyph: "readwise", value: { kind: "save", id: "reader", collection: -2 } })
+                continue
+            }
+            items.push({ title: qsTr("Unsorted"), detail: service.name, glyph: "raindrop",
+                         value: { kind: "save", id: "raindrop", collection: -1, title: "" } })
+            // The one W saves to is offered even before the list arrives.
+            const collections = backend.raindropCollections.slice()
+            if (service.collectionId !== -1 && !collections.some((c) => c.id === service.collectionId))
+                collections.unshift({ id: service.collectionId, title: service.collection })
+            for (const collection of collections)
+                items.push({ title: collection.title, detail: service.name, glyph: "raindrop",
+                             value: { kind: "save", id: "raindrop", collection: collection.id, title: collection.title } })
+        }
+        picker.show(items, qsTr("Save to"), qsTr("Nothing matches."))
+        // Fresh for next time, and for this list if they come in time.
+        if (backend.services.some((s) => s.id === "raindrop" && s.connected))
+            backend.loadRaindropCollections()
     }
 
     function categoryAnswered(request, error) {
@@ -354,7 +396,8 @@ ApplicationWindow {
         onActivated: sources.openMenu()
     }
     Shortcut { sequence: "C"; enabled: !win.typing; onActivated: backend.copyLink() }
-    Shortcut { sequence: "W"; enabled: !win.typing && backend.readerConnected; onActivated: backend.sendToReader() }
+    Shortcut { sequence: "W"; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
+    Shortcut { sequence: "Shift+W"; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.pickSave() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.markAllRead() }
@@ -441,7 +484,8 @@ ApplicationWindow {
         function onUndoableChanged() { if (!backend.undoable) toast.dropAction() }
         function onCategoryCreated(request, id, error) { win.categoryAnswered(request, error) }
         function onCategoryRenamed(request, error) { win.categoryAnswered(request, error) }
-        function onReaderConnectFinished(request, error) { win.categoryAnswered(request, error) }
+        function onServiceConnectFinished(request, error) { win.categoryAnswered(request, error) }
+        function onServiceNeedsReconnect(id, text) { toast.show(text, true, qsTr("Reconnect"), () => win.connectService(id), 10000) }
         // A subscription the dialog no longer waits on still reports failure.
         function onSubscribeFinished(request, error, added) {
             if (error !== "" && (!subscribeDialog.visible || request !== subscribeDialog.request))
@@ -536,6 +580,7 @@ ApplicationWindow {
                 canGoBack: !win.paneShown(1)
                 onPicked: win.focusPane = 2
                 onBack: win.moveFocus(-1)
+                onSaveAsked: win.save()
                 onDownloadAsked: (url) => confirm.ask(qsTr("Download this file?"),
                                                       qsTr("A file from %1 will open in your browser, which saves it.")
                                                           .arg(url.toString().replace(/^[a-z]+:\/\/([^\/?#]+).*$/i, "$1")),
@@ -631,10 +676,7 @@ ApplicationWindow {
             onTriggered: theme.toggleAppearance()
         }
         PaperMenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
-        PaperMenuItem {
-            text: backend.readerConnected ? qsTr("Disconnect Readwise Reader") : qsTr("Connect Readwise Reader…")
-            onTriggered: backend.readerConnected ? backend.disconnectReader() : win.connectReader()
-        }
+        PaperMenuItem { objectName: "integrationsItem"; text: qsTr("Integrations…"); onTriggered: integrations.open() }
         PaperMenuItem { text: qsTr("Keyboard Shortcuts"); onTriggered: help.open() }
     }
 
@@ -827,4 +869,9 @@ ApplicationWindow {
         onPicked: (item, alternate) => win.picked(item, alternate)
     }
     EditFeedDialog { id: editFeed; objectName: "editFeed" }
+    IntegrationsDialog {
+        id: integrations
+        objectName: "integrations"
+        onConnectRequested: (id) => win.connectService(id)
+    }
 }

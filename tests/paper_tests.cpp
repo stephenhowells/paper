@@ -1173,6 +1173,11 @@ private slots:
             auto backend = connected(server, dir);
             QVERIFY(backend);
             backend->setOpensLinks(10, true);
+            backend->setServiceServer("reader", QUrl(server.url()));
+            QSignalSpy connectedService(backend.get(), &Backend::serviceConnectFinished);
+            backend->connectService("reader", "rw-token");
+            QTRY_COMPARE(connectedService.size(), 1);
+            QVERIFY(backend->canSave());
             backend->setPlace(101, {{"words", "First paragraph"}, {"pos", 3}, {"offset", 1.0}});
             server.userId = 8;
             // The new account's lists are slow to come.
@@ -1181,6 +1186,8 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!backend->connecting(), 5000);
             QVERIFY(!backend->opensLinks(10));
             QVERIFY(backend->place(101).isEmpty());
+            // Another account's library is never this one's.
+            QVERIFY(!backend->canSave());
             // Quit before the new account's lists arrive.
         }
         server.down = true;
@@ -1400,63 +1407,84 @@ private slots:
         QCOMPARE(sources.at(sources.find(Source::Category, reading)).title, QString("Later"));
     }
 
-    void readerTokenIsCheckedKeptAndUsed() {
+    void servicesAreCheckedKeptAndUsed() {
         FakeMiniflux server;
         server.seed();
         QTemporaryDir dir;
-        auto backend = connected(server, dir);
-        QVERIFY(backend);
-        backend->setReaderServer(QUrl(server.url()));
         const QString config = dir.filePath("config.json");
+        // Paper 0.3 kept a Readwise token: it stays where W saves.
+        write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey},
+                                                {"readwise_token", "rw-token"}}).toJson());
+        auto backend = std::make_unique<Backend>(config);
+        QTRY_VERIFY(backend->entries()->rowCount() > 0 && !backend->loading());
+        for (const QString id : {"reader", "raindrop"})
+            backend->setServiceServer(id, QUrl(server.url()));
+        QCOMPARE(backend->saveTarget(), QString("reader"));
         const auto saved = [&] {
             QFile file(config);
             return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
         };
-        QSignalSpy answered(backend.get(), &Backend::readerConnectFinished);
+        QSignalSpy answered(backend.get(), &Backend::serviceConnectFinished);
         QSignalSpy notices(backend.get(), &Backend::notice);
-        QVERIFY(!backend->readerConnected());
+        QSignalSpy reconnect(backend.get(), &Backend::serviceNeedsReconnect);
 
-        // A token Readwise refuses is reported and never kept.
-        const int wrong = backend->connectReader("not-it");
+        // A token Raindrop refuses is reported and never kept.
+        const int wrong = backend->connectService("raindrop", "not-it");
         QTRY_COMPARE(answered.size(), 1);
         QCOMPARE(answered[0][0].toInt(), wrong);
         QVERIFY(!answered[0][1].toString().isEmpty());
-        QVERIFY(!backend->readerConnected());
-        QVERIFY(!saved().contains("readwise_token"));
+        QVERIFY(!saved().contains("raindrop_token"));
 
-        // A good one is kept beside the server's key, readable only by you.
-        backend->connectReader("rw-token");
+        // A good one is kept, readable only by you; W still saves to Reader.
+        backend->connectService("raindrop", "rd-token");
         QTRY_COMPARE(answered.size(), 2);
         QCOMPARE(answered[1][1].toString(), QString());
-        QVERIFY(backend->readerConnected());
-        QCOMPARE(saved().value("readwise_token").toString(), QString("rw-token"));
-        QCOMPARE(saved().value("api_key").toString(), server.apiKey);
+        QCOMPARE(saved().value("raindrop_token").toString(), QString("rd-token"));
         QCOMPARE(QFileInfo(config).permissions() & 0x0fff, QFile::ReadUser | QFile::WriteUser);
-        // And is there next time Paper starts.
-        QVERIFY(Backend(config).readerConnected());
+        QCOMPARE(backend->saveTarget(), QString("reader"));
+        QTRY_COMPARE(backend->raindropCollections().size(), 2);
+        QCOMPARE(Backend(config).saveTarget(), QString("reader"));
 
-        // The open article goes by its link and title; again, Reader has it.
+        // The answer names the article saved, even once another is open.
+        server.saveDelayMs = 300;
         backend->selectEntry(1);
-        const Entry entry = backend->entries()->at(1);
-        backend->sendToReader();
-        QTRY_COMPARE(server.saved.size(), 1);
-        QCOMPARE(server.saved[0].value("url").toString(), entry.url);
-        QCOMPARE(server.saved[0].value("title").toString(), entry.title);
-        QTRY_VERIFY(!notices.isEmpty() && notices.last()[0].toString() == "Sent to Reader.");
-        backend->sendToReader();
-        QTRY_VERIFY(notices.last()[0].toString() == "Already in Reader.");
-        QCOMPARE(server.saved.size(), 1);
-
-        // A token revoked at Readwise says so, not that it was sent.
-        server.readwiseToken = "revoked";
+        const Entry first = backend->entries()->at(1);
+        backend->save(backend->saveTarget());
         backend->selectEntry(2);
-        backend->sendToReader();
-        QTRY_VERIFY(notices.last()[1].toBool());
-        QVERIFY(notices.last()[0].toString().startsWith("Couldn't send"));
+        QTRY_COMPARE(server.saved.size(), 1);
+        QCOMPARE(server.saved[0].value("url").toString(), first.url);
+        QTRY_VERIFY(!notices.isEmpty() && notices.last()[0].toString() == QString("Saved “%1” to Readwise Reader.").arg(first.title));
+        server.saveDelayMs = 0;
+        backend->selectEntry(1);
+        backend->save("reader");
+        QTRY_VERIFY(notices.last()[0].toString() == QString("“%1” is already in Reader.").arg(first.title));
 
-        backend->disconnectReader();
-        QVERIFY(!backend->readerConnected());
-        QVERIFY(!saved().contains("readwise_token"));
+        // Raindrop: to the collection chosen, or one picked for this article.
+        backend->setSaveTarget("raindrop");
+        backend->setRaindropCollection(10, "Reading");
+        QCOMPARE(backend->saveTargetName(), QString("Reading in Raindrop"));
+        backend->save(backend->saveTarget());
+        QTRY_COMPARE(server.raindrops.size(), 1);
+        QCOMPARE(server.raindrops[0].value("link").toString(), first.url);
+        QCOMPARE(server.raindrops[0].value("collection").toObject().value("$id").toInteger(), 10);
+        backend->save("raindrop", -1);
+        QTRY_COMPARE(server.raindrops.size(), 2);
+        QCOMPARE(server.raindrops[1].value("collection").toObject().value("$id").toInteger(), -1);
+        QCOMPARE(Backend(config).saveTargetName(), QString("Reading in Raindrop"));
+
+        // A token revoked there offers to reconnect, never "saved".
+        server.raindropToken = "revoked";
+        backend->save("raindrop");
+        QTRY_COMPARE(reconnect.size(), 1);
+        QCOMPARE(reconnect[0][0].toString(), QString("raindrop"));
+        QVERIFY(reconnect[0][1].toString().startsWith("Couldn't save"));
+
+        // Disconnected, W goes back to the only one left.
+        backend->disconnectService("raindrop");
+        QVERIFY(!saved().contains("raindrop_token"));
+        QCOMPARE(backend->saveTarget(), QString("reader"));
+        backend->disconnectService("reader");
+        QVERIFY(!backend->canSave());
         QCOMPARE(saved().value("api_key").toString(), server.apiKey);
     }
 
@@ -2785,19 +2813,20 @@ private slots:
 
     // Reeder's way: type a site, see its feeds, tick a second one with the
     // keyboard, and subscribe to both in the chosen category.
-    void windowSendsToReaderOnceConnected() {
+    void windowSavesThroughIntegrations() {
         FakeMiniflux server;
         server.seed();
         QTemporaryDir dir;
         Window w(dir, &server);
         QVERIFY(w.window);
-        w.backend->setReaderServer(QUrl(server.url()));
+        for (const QString id : {"reader", "raindrop"})
+            w.backend->setServiceServer(id, QUrl(server.url()));
         QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
         QQuickWindow *window = w.window;
 
-        // Without an account there is no button, and W does nothing.
+        // Without a service there is no button, and W does nothing.
         QTest::keyClick(window, Qt::Key_J);
-        auto *button = item(window->contentItem(), "readerButton");
+        auto *button = item(window->contentItem(), "saveButton");
         QVERIFY(button);
         QVERIFY(!button->isVisible());
         QTest::keyClick(window, Qt::Key_W);
@@ -2806,7 +2835,7 @@ private slots:
 
         // The token goes into a masked field and is checked before the
         // dialog closes.
-        QMetaObject::invokeMethod(window, "connectReader");
+        QMetaObject::invokeMethod(window, "connectService", Q_ARG(QVariant, "reader"));
         auto *dialog = window->findChild<QObject *>("nameDialog");
         QTRY_VERIFY(dialog->property("opened").toBool());
         auto *field = item(window->contentItem(), "nameField");
@@ -2814,12 +2843,36 @@ private slots:
         typeText(window, "rw-token");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!dialog->property("visible").toBool());
-        QVERIFY(w.backend->readerConnected());
         QTRY_VERIFY(button->isVisible());
 
         QTest::keyClick(window, Qt::Key_W);
         QTRY_COMPARE(server.saved.size(), 1);
         QCOMPARE(server.saved[0].value("url").toString(), w.backend->entries()->at(0).url);
+
+        // With Raindrop too, Shift+W picks a collection by name, once.
+        QMetaObject::invokeMethod(window, "connectService", Q_ARG(QVariant, "raindrop"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        typeText(window, "rd-token");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_COMPARE(w.backend->raindropCollections().size(), 2);
+        auto *picker = window->findChild<QObject *>("picker");
+        QTest::keyClick(window, Qt::Key_W, Qt::ShiftModifier);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QCOMPARE(picker->property("items").toList().size(), 4);
+        typeText(window, "design");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(server.raindrops.size(), 1);
+        QCOMPARE(server.raindrops[0].value("collection").toObject().value("$id").toInteger(), 11);
+        // W still saves to Reader, and says so.
+        QVERIFY(button->property("tip").toString().startsWith("Save to Readwise Reader"));
+
+        // The Integrations sheet lists both, from the menu.
+        auto *integrations = window->findChild<QObject *>("integrations");
+        QMetaObject::invokeMethod(integrations, "open");
+        QTRY_VERIFY(integrations->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!integrations->property("visible").toBool());
 
         // The same dialog names a category afterwards, with a plain field.
         QMetaObject::invokeMethod(window, "newCategory");

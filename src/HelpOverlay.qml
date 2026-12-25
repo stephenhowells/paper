@@ -107,8 +107,9 @@ Popup {
                             { keys: "G  L", action: qsTr("Open a link in the article") },
                             { keys: "I", action: qsTr("Show a picture full size") },
                             { keys: "Ctrl  F", action: qsTr("Find in the article or page") }
-                        ].concat(backend.readerConnected ? [
-                            { keys: "W", action: qsTr("Send to Readwise Reader") }
+                        ].concat(backend.canSave ? [
+                            { keys: "W", action: backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…") },
+                            { keys: "Shift  W", action: qsTr("Save somewhere else") }
                         ] : []).concat([
                             { keys: "F", action: qsTr("Full article, or the feed's version") },
                             { keys: "R", action: qsTr("Refresh") },

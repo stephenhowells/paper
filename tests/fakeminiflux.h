@@ -71,6 +71,11 @@ public:
     // Readwise, on the same port: its token, and what was saved to Reader.
     QString readwiseToken = "rw-token";
     QList<QJsonObject> saved;
+    // Raindrop, on the same port: its token, collections and bookmarks.
+    QString raindropToken = "rd-token";
+    QList<QJsonObject> raindrops;
+    // Holds every answer to a save this long, as a slow service.
+    int saveDelayMs = 0;
 
     explicit FakeMiniflux(QObject *parent = nullptr) : QObject(parent) {
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
@@ -196,6 +201,22 @@ private:
             response = files.value(url.path());
             type = url.path().startsWith("/site/") ? "text/html" : "image/png";
             status = response.isEmpty() ? 404 : 200;
+        } else if (url.path().startsWith("/rest/v1/")) {
+            if (authorization != "Bearer " + raindropToken.toUtf8()) {
+                status = 401;
+                response = R"({"result":false,"errorMessage":"Invalid token"})";
+            } else if (url.path() == "/rest/v1/user") {
+                response = R"({"result":true,"user":{"_id":1,"fullName":"Reader"}})";
+            } else if (url.path() == "/rest/v1/collections") {
+                response = R"({"result":true,"items":[{"_id":10,"title":"Reading"}]})";
+            } else if (url.path() == "/rest/v1/collections/childrens") {
+                response = R"({"result":true,"items":[{"_id":11,"title":"Design notes"}]})";
+            } else if (method == "POST" && url.path() == "/rest/v1/raindrop") {
+                raindrops << QJsonDocument::fromJson(body).object();
+                response = R"({"result":true,"item":{"_id":99}})";
+            } else {
+                status = 404;
+            }
         } else if (url.path().startsWith("/api/")) {
             // Readwise: 204 for a good token, and a saved article is 201
             // when new and 200 when Reader had it already.
@@ -210,6 +231,17 @@ private:
                     return s.value("url") == article.value("url");
                 });
                 status = known ? 200 : 201;
+                if (saveDelayMs > 0) {
+                    const QByteArray answer = "HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: application/json\r\n"
+                                              "Content-Length: 2\r\nConnection: close\r\n\r\n{}";
+                    if (!known)
+                        saved << article;
+                    QTimer::singleShot(saveDelayMs, socket, [socket, answer] {
+                        socket->write(answer);
+                        socket->disconnectFromHost();
+                    });
+                    return;
+                }
                 if (!known)
                     saved << article;
                 response = QJsonDocument(QJsonObject{{"id", "rw1"}, {"url", article.value("url")}}).toJson();

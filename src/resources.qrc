@@ -11,6 +11,7 @@
         <file alias="NameDialog.qml">NameDialog.qml</file>
         <file alias="PickerDialog.qml">PickerDialog.qml</file>
         <file alias="EditFeedDialog.qml">EditFeedDialog.qml</file>
+        <file alias="IntegrationsDialog.qml">IntegrationsDialog.qml</file>
         <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
         <file alias="Toast.qml">Toast.qml</file>
         <file alias="LineIcon.qml">LineIcon.qml</file>

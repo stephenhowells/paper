@@ -11,6 +11,8 @@ Item {
     signal picked()
     // Asked for from the rail when the list is out of view.
     signal back()
+    // Save (W), from the rail.
+    signal saveAsked()
     // A page asked to download a file.
     signal downloadAsked(url url)
     property bool canGoBack: false
@@ -599,11 +601,11 @@ Item {
             onClicked: backend.copyLink()
         }
         RailButton {
-            objectName: "readerButton"
-            visible: backend.readerConnected
-            glyph: "readwise"
-            tip: qsTr("Send to Reader") + "  W"
-            onClicked: backend.sendToReader()
+            objectName: "saveButton"
+            visible: backend.canSave
+            glyph: backend.saveTarget === "reader" ? "readwise" : backend.saveTarget === "raindrop" ? "raindrop" : "bookmark"
+            tip: (backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…")) + "  W"
+            onClicked: pane.saveAsked()
         }
     }
 

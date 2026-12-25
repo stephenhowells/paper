@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "keyring.h"
 #include <QNetworkRequest>
 #include <QNetworkReply>
 
@@ -148,19 +149,40 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         });
     }
 
+    // Only the real config's secrets go to the keyring; tests keep theirs.
+    m_useKeyring = configFile.isEmpty();
     QFile file(m_configFile);
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject config = QJsonDocument::fromJson(file.readAll()).object();
-        m_client.setServer(config.value("server").toString(), config.value("api_key").toString());
+        for (const QJsonValue &key : config.value("keyring").toArray())
+            m_keyringKeys.insert(key.toString());
+        m_configUser = config.value("user_id").toInteger();
+        const QString server = Miniflux::normalizeServer(config.value("server").toString()).toString();
+        const QString apiKey = loadSecret(config, "api_key", server);
+        m_client.setServer(config.value("server").toString(), apiKey);
         m_configured = m_client.hasServer();
-        m_readerToken = config.value("readwise_token").toString();
+        if (!m_configured && m_keyringKeys.contains("api_key"))
+            m_setupError = tr("Your Miniflux key is in the desktop's keyring, which isn't open. Unlock it and open Paper "
+                              "again, or connect once more to keep the key in Paper's own file.");
+        const QString account = server + '#' + QString::number(m_configUser);
+        for (const QString &id : {QStringLiteral("reader"), QStringLiteral("raindrop")}) {
+            const QString token = loadSecret(config, id == "reader" ? "readwise_token" : "raindrop_token", account);
+            if (!token.isEmpty())
+                m_tokens.insert(id, token);
+        }
+        m_saveTarget = config.value("save_target").toString();
+        // Paper 0.3 knew only Reader: a token kept then stays where W saves.
+        if (m_saveTarget.isEmpty() && !m_tokens.isEmpty())
+            m_saveTarget = m_tokens.contains("reader") ? QStringLiteral("reader") : m_tokens.begin().key();
+        const QJsonObject collection = config.value("raindrop_collection").toObject();
+        m_raindropCollection = collection.value("id").toInteger(-1);
+        m_raindropCollectionTitle = collection.value("title").toString();
         m_readingScale = std::clamp(config.value("reading_scale").toDouble(1.0), 0.8, 1.6);
         for (const QJsonValue &id : config.value("folded_categories").toArray())
             m_folded.insert(id.toInteger());
         m_listOptions = config.value("list_options").toObject();
         for (const QJsonValue &id : config.value("open_links").toArray())
             m_openLinks.insert(id.toInteger());
-        m_configUser = config.value("user_id").toInteger();
     }
     m_undoTimer = new QTimer(this);
     m_undoTimer->setSingleShot(true);
@@ -258,7 +280,27 @@ QJsonObject Backend::forgetAccount() {
     emit foldedChanged();
     QFile::remove(m_cacheDir + "/start.json");
     QDir(m_cacheDir + "/icons").removeRecursively();
-    return {{"folded_categories", QJsonValue::Null}, {"list_options", QJsonValue::Null}, {"open_links", QJsonValue::Null}};
+    QJsonObject changes{{"folded_categories", QJsonValue::Null}, {"list_options", QJsonValue::Null},
+                        {"open_links", QJsonValue::Null}, {"save_target", QJsonValue::Null},
+                        {"raindrop_collection", QJsonValue::Null}};
+    // Integrations belong to the account that connected them: another one's
+    // private feeds never go to its library.
+    for (const QString &key : {QStringLiteral("readwise_token"), QStringLiteral("raindrop_token")}) {
+        const QJsonObject removed = removeSecret(key, keyringAccount(key));
+        for (auto it = removed.begin(); it != removed.end(); ++it)
+            changes.insert(it.key(), it.value());
+    }
+    const bool hadServices = !m_tokens.isEmpty() || !m_saveTarget.isEmpty();
+    m_tokens.clear();
+    m_saveTarget.clear();
+    m_raindropCollection = -1;
+    m_raindropCollectionTitle.clear();
+    m_raindropCollections.clear();
+    if (hadServices) {
+        emit servicesChanged();
+        emit raindropCollectionsChanged();
+    }
+    return changes;
 }
 
 // The account the server says the key belongs to, kept with the settings so
@@ -320,12 +362,17 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         // categories and articles.
         const qint64 user = reply.json.object().value("id").toInteger();
         const bool otherAccount = server != m_client.server() || (m_configUser != 0 && m_configUser != user);
-        QJsonObject changes{{"server", server.toString()}, {"api_key", apiKey.trimmed()}, {"user_id", user}};
+        QJsonObject changes{{"server", server.toString()}, {"user_id", user}};
         if (otherAccount) {
             const QJsonObject forgotten = forgetAccount();
             for (auto it = forgotten.begin(); it != forgotten.end(); ++it)
                 changes.insert(it.key(), it.value());
         }
+        if (server != m_client.server())
+            removeSecret("api_key", m_client.server().toString());
+        const QJsonObject secret = storeSecret("api_key", apiKey.trimmed(), server.toString());
+        for (auto it = secret.begin(); it != secret.end(); ++it)
+            changes.insert(it.key(), it.value());
         if (const QString error = saveConfig(changes); !error.isEmpty()) {
             setSetupError(error);
             return;
@@ -1786,77 +1833,261 @@ void Backend::reloadFeedTexts(qint64 feedId, std::function<void()> then) {
     });
 }
 
-void Backend::askReader(const QByteArray &verb, const QString &path, const QByteArray &body, const QString &token,
-                        std::function<void(int, const QString &)> done) {
-    QUrl url = m_readerServer;
-    url.setPath(m_readerServer.path() + path);
+QString Backend::serviceName(const QString &id) {
+    return id == "reader" ? tr("Readwise Reader") : id == "raindrop" ? tr("Raindrop") : QString();
+}
+
+void Backend::askService(const QString &id, const QByteArray &verb, const QString &path, const QByteArray &body,
+                         const QString &token, std::function<void(const ServiceReply &)> done) {
+    const QUrl server = m_serviceServers.value(id);
+    QUrl url = server;
+    url.setPath(server.path() + path);
     QNetworkRequest request(url);
     request.setTransferTimeout(Miniflux::TransferTimeout);
-    request.setRawHeader("Authorization", "Token " + token.toUtf8());
+    request.setRawHeader("Authorization", (id == "reader" ? "Token " : "Bearer ") + token.toUtf8());
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    // The token is Readwise's alone: never carried to another host.
+    // The token is the service's alone: never carried to another host.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
-    QNetworkReply *reply = m_readerNetwork.sendCustomRequest(request, verb, body);
+    QNetworkReply *reply = m_serviceNetwork.sendCustomRequest(request, verb, body);
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
-    connect(reply, &QNetworkReply::finished, this, [reply, done = std::move(done)] {
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        QString error;
-        if (status == 401 || status == 403)
-            error = tr("Readwise didn't accept the access token.");
-        else if (status == 429)
-            error = tr("Readwise asked for a moment's rest. Try again shortly.");
-        else if (status == 0 || reply->error() != QNetworkReply::NoError)
-            error = status ? tr("Readwise answered %1.").arg(status) : tr("Couldn't reach Readwise.");
-        done(status, error);
+    connect(reply, &QNetworkReply::finished, this, [reply, id, done = std::move(done)] {
+        ServiceReply result;
+        result.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        result.json = QJsonDocument::fromJson(reply->readAll());
+        const QString name = serviceName(id);
+        result.timedOut = reply->error() == QNetworkReply::OperationCanceledError;
+        if (result.status == 401 || result.status == 403)
+            result.error = tr("%1 didn't accept the token.").arg(name);
+        else if (result.status == 429)
+            result.error = tr("%1 asked for a moment's rest. Try again shortly.").arg(name);
+        else if (result.timedOut)
+            result.error = tr("%1 took too long to answer.").arg(name);
+        else if (result.status == 0 || reply->error() != QNetworkReply::NoError) {
+            const QString message = result.json.object().value("errorMessage").toString();
+            result.error = !message.isEmpty() ? message
+                           : result.status ? tr("%1 answered %2.").arg(name).arg(result.status)
+                                           : tr("Couldn't reach %1.").arg(name);
+        }
+        done(result);
     });
 }
 
-int Backend::connectReader(const QString &token) {
-    const int request = ++m_readerRequest;
+QVariantList Backend::services() const {
+    QVariantList list;
+    const QString target = saveTarget();
+    for (const QString &id : {QStringLiteral("reader"), QStringLiteral("raindrop")}) {
+        QVariantMap row{{"id", id}, {"name", serviceName(id)}, {"connected", m_tokens.contains(id)}, {"isDefault", id == target}};
+        if (id == "raindrop") {
+            const bool unsorted = m_raindropCollection == -1 || m_raindropCollectionTitle.isEmpty();
+            row.insert("collection", unsorted ? tr("Unsorted") : m_raindropCollectionTitle);
+            row.insert("collectionId", unsorted ? -1 : m_raindropCollection);
+        }
+        list.append(row);
+    }
+    return list;
+}
+
+// The one chosen; with none chosen, the only one connected. Readwise users
+// from before keep saving there, as their only service.
+QString Backend::saveTarget() const {
+    if (m_tokens.contains(m_saveTarget))
+        return m_saveTarget;
+    return m_tokens.size() == 1 ? m_tokens.begin().key() : QString();
+}
+
+QString Backend::saveTargetName() const {
+    const QString target = saveTarget();
+    if (target == "raindrop" && m_raindropCollection != -1 && !m_raindropCollectionTitle.isEmpty())
+        return tr("%1 in Raindrop").arg(m_raindropCollectionTitle);
+    return serviceName(target);
+}
+
+int Backend::connectService(const QString &id, const QString &token) {
+    const int request = ++m_serviceRequest;
     const QString key = token.trimmed();
-    askReader("GET", "/api/v2/auth/", {}, key, [this, request, key](int status, const QString &error) {
-        if (request != m_readerRequest)
+    if (id != "reader" && id != "raindrop")
+        return request;
+    // Each service's own check: Readwise's auth answers 204, Raindrop's
+    // user answers with the account.
+    const QString path = id == "reader" ? "/api/v2/auth/" : "/rest/v1/user";
+    askService(id, "GET", path, {}, key, [this, id, request, key](const ServiceReply &reply) {
+        if (request != m_serviceRequest)
             return;
-        if (!error.isEmpty() || status != 204) {
-            emit readerConnectFinished(request, error.isEmpty() ? tr("Readwise answered %1.").arg(status) : error);
+        const bool ok = id == "reader" ? reply.status == 204 : reply.status == 200 && reply.json.object().value("result").toBool();
+        if (!reply.error.isEmpty() || !ok) {
+            emit serviceConnectFinished(request, !reply.error.isEmpty() ? reply.error
+                                                 : tr("%1 answered %2.").arg(serviceName(id)).arg(reply.status));
             return;
         }
-        if (const QString saved = saveConfig({{"readwise_token", key}}); !saved.isEmpty()) {
-            emit readerConnectFinished(request, saved);
+        const QString config = id == "reader" ? "readwise_token" : "raindrop_token";
+        QJsonObject changes = storeSecret(config, key, keyringAccount(config));
+        // The first one connected is where W saves.
+        if (m_tokens.isEmpty())
+            changes.insert("save_target", id);
+        if (const QString saved = saveConfig(changes); !saved.isEmpty()) {
+            emit serviceConnectFinished(request, saved);
             return;
         }
-        m_readerToken = key;
-        emit readerChanged();
-        emit readerConnectFinished(request, {});
-        emit notice(tr("Readwise Reader is connected."), false);
+        if (m_tokens.isEmpty())
+            m_saveTarget = id;
+        m_tokens.insert(id, key);
+        emit servicesChanged();
+        emit serviceConnectFinished(request, {});
+        emit notice(tr("%1 is connected.").arg(serviceName(id)), false);
+        if (id == "raindrop")
+            loadRaindropCollections();
     });
     return request;
 }
 
-void Backend::disconnectReader() {
-    ++m_readerRequest;
-    if (const QString error = saveConfig({{"readwise_token", QJsonValue::Null}}); !error.isEmpty()) {
+void Backend::disconnectService(const QString &id) {
+    if (!m_tokens.contains(id))
+        return;
+    ++m_serviceRequest;
+    const QString config = id == "reader" ? "readwise_token" : "raindrop_token";
+    QJsonObject changes = removeSecret(config, keyringAccount(config));
+    if (id == "raindrop") {
+        changes.insert("raindrop_collection", QJsonValue::Null);
+        m_raindropCollection = -1;
+        m_raindropCollectionTitle.clear();
+        m_raindropCollections.clear();
+        emit raindropCollectionsChanged();
+    }
+    if (const QString error = saveConfig(changes); !error.isEmpty()) {
         emit notice(error, true);
         return;
     }
-    m_readerToken.clear();
-    emit readerChanged();
+    m_tokens.remove(id);
+    emit servicesChanged();
 }
 
-void Backend::sendToReader() {
-    if (m_readerToken.isEmpty() || m_entryIndex < 0)
+void Backend::setSaveTarget(const QString &id) {
+    if (!m_tokens.contains(id) || id == m_saveTarget)
+        return;
+    if (const QString error = saveConfig({{"save_target", id}}); !error.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    m_saveTarget = id;
+    emit servicesChanged();
+}
+
+void Backend::setRaindropCollection(qint64 id, const QString &title) {
+    if (id == m_raindropCollection && title == m_raindropCollectionTitle)
+        return;
+    const QJsonValue value = id == -1 ? QJsonValue() : QJsonValue(QJsonObject{{"id", id}, {"title", title}});
+    if (const QString error = saveConfig({{"raindrop_collection", value}}); !error.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    m_raindropCollection = id;
+    m_raindropCollectionTitle = id == -1 ? QString() : title;
+    emit servicesChanged();
+}
+
+// The top collections and the ones inside them, by name.
+void Backend::loadRaindropCollections() {
+    const QString token = m_tokens.value("raindrop");
+    if (token.isEmpty())
+        return;
+    auto found = std::make_shared<QVariantList>();
+    auto pending = std::make_shared<int>(2);
+    const auto collect = [this, found, pending, token](const ServiceReply &reply) {
+        for (const QJsonValue &value : reply.json.object().value("items").toArray()) {
+            const QJsonObject item = value.toObject();
+            found->append(QVariantMap{{"id", item.value("_id").toInteger()}, {"title", item.value("title").toString()}});
+        }
+        if (--*pending > 0 || token != m_tokens.value("raindrop"))
+            return;
+        std::sort(found->begin(), found->end(), [](const QVariant &a, const QVariant &b) {
+            return QString::localeAwareCompare(a.toMap().value("title").toString(), b.toMap().value("title").toString()) < 0;
+        });
+        m_raindropCollections = *found;
+        emit raindropCollectionsChanged();
+    };
+    askService("raindrop", "GET", "/rest/v1/collections", {}, token, collect);
+    askService("raindrop", "GET", "/rest/v1/collections/childrens", {}, token, collect);
+}
+
+void Backend::save(const QString &id, qint64 collection, const QString &collectionTitle) {
+    const QString token = m_tokens.value(id);
+    if (token.isEmpty() || m_entryIndex < 0)
         return;
     const QString url = originalUrl();
     if (url.isEmpty())
         return;
-    const QString title = m_entries.at(m_entryIndex).title;
-    const QByteArray body = json(QJsonObject{{"url", url}, {"title", title}, {"saved_using", "Paper"}});
-    askReader("POST", "/api/v3/save/", body, m_readerToken, [this, title, busy = hold()](int status, const QString &error) {
-        if (!error.isEmpty())
-            emit notice(tr("Couldn't send %1 to Reader: %2").arg(title, error), true);
-        else
-            emit notice(status == 200 ? tr("Already in Reader.") : tr("Sent to Reader."), false);
+    // The article as it is now: the answer names it even after J.
+    QString title = m_entries.at(m_entryIndex).title;
+    if (title.size() > 60)
+        title = title.left(58).trimmed() + QChar(0x2026);
+    QString where = serviceName(id);
+    QByteArray body;
+    QString path;
+    if (id == "reader") {
+        path = "/api/v3/save/";
+        body = json(QJsonObject{{"url", url}, {"title", m_entries.at(m_entryIndex).title}, {"saved_using", "Paper"}});
+    } else {
+        if (collection == -2) {
+            collection = m_raindropCollection;
+            if (collection != -1)
+                where = tr("%1 in Raindrop").arg(m_raindropCollectionTitle);
+        } else if (collection != -1) {
+            where = tr("%1 in Raindrop").arg(collectionTitle);
+        }
+        path = "/rest/v1/raindrop";
+        body = json(QJsonObject{{"link", url}, {"title", m_entries.at(m_entryIndex).title},
+                                {"collection", QJsonObject{{"$id", collection}}}, {"pleaseParse", QJsonObject()}});
+    }
+    askService(id, "POST", path, body, token, [this, id, title, where, busy = hold()](const ServiceReply &reply) {
+        if (reply.status == 401 || reply.status == 403) {
+            emit serviceNeedsReconnect(id, tr("Couldn't save “%1”: %2").arg(title, reply.error));
+        } else if (reply.timedOut) {
+            emit notice(tr("Couldn't confirm that “%1” reached %2. Check there before saving it again.").arg(title, where), true);
+        } else if (!reply.error.isEmpty()) {
+            emit notice(tr("Couldn't save “%1” to %2: %3").arg(title, where, reply.error), true);
+        } else if (id == "reader" && reply.status == 200) {
+            emit notice(tr("“%1” is already in Reader.").arg(title), false);
+        } else {
+            emit notice(tr("Saved “%1” to %2.").arg(title, where), false);
+        }
     });
+}
+
+QString Backend::keyringAccount(const QString &key) const {
+    const QString server = m_client.server().toString();
+    return key == "api_key" ? server : server + '#' + QString::number(m_configUser);
+}
+
+// A secret from the config, moved into the keyring once the keyring has
+// it safely; or from the keyring, where an earlier run put it.
+QString Backend::loadSecret(const QJsonObject &config, const QString &key, const QString &account) {
+    const QString plain = config.value(key).toString();
+    if (!plain.isEmpty()) {
+        // An account not yet known (a setup from before 0.3) waits.
+        if (m_useKeyring && !account.endsWith("#0") && Keyring::write(account, key, plain)) {
+            m_keyringKeys.insert(key);
+            saveConfig({{key, QJsonValue::Null}, {"keyring", QJsonArray::fromStringList(QStringList(m_keyringKeys.begin(), m_keyringKeys.end()))}});
+        }
+        return plain;
+    }
+    return m_keyringKeys.contains(key) ? Keyring::read(account, key) : QString();
+}
+
+QJsonObject Backend::storeSecret(const QString &key, const QString &value, const QString &account) {
+    if (m_useKeyring && !account.endsWith("#0") && Keyring::write(account, key, value)) {
+        m_keyringKeys.insert(key);
+        return {{key, QJsonValue::Null}, {"keyring", QJsonArray::fromStringList(QStringList(m_keyringKeys.begin(), m_keyringKeys.end()))}};
+    }
+    m_keyringKeys.remove(key);
+    return {{key, value},
+            {"keyring", m_keyringKeys.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList(QStringList(m_keyringKeys.begin(), m_keyringKeys.end())))}};
+}
+
+QJsonObject Backend::removeSecret(const QString &key, const QString &account) {
+    if (m_keyringKeys.remove(key) || m_useKeyring)
+        Keyring::remove(account, key);
+    return {{key, QJsonValue::Null},
+            {"keyring", m_keyringKeys.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList(QStringList(m_keyringKeys.begin(), m_keyringKeys.end())))}};
 }
 
 void Backend::importOpml() {

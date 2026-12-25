@@ -30,8 +30,16 @@ class Backend : public QObject {
     Q_PROPERTY(bool connecting READ connecting NOTIFY connectingChanged)
     Q_PROPERTY(QString setupError READ setupError NOTIFY setupErrorChanged)
     Q_PROPERTY(bool offline READ offline NOTIFY offlineChanged)
-    // A Readwise Reader account is connected, to send articles to.
-    Q_PROPERTY(bool readerConnected READ readerConnected NOTIFY readerChanged)
+    // The places an article can be saved to (Integrations): each as {id,
+    // name, connected, isDefault}; Raindrop also with its collection.
+    Q_PROPERTY(QVariantList services READ services NOTIFY servicesChanged)
+    // Where W saves, by id, or empty when none is connected; and its name.
+    Q_PROPERTY(QString saveTarget READ saveTarget NOTIFY servicesChanged)
+    Q_PROPERTY(QString saveTargetName READ saveTargetName NOTIFY servicesChanged)
+    // At least one is connected, so W and the rail's Save show.
+    Q_PROPERTY(bool canSave READ canSave NOTIFY servicesChanged)
+    // Raindrop's collections, as last fetched: {id, title}.
+    Q_PROPERTY(QVariantList raindropCollections READ raindropCollections NOTIFY raindropCollectionsChanged)
 
     Q_PROPERTY(SourceModel *sources READ sources CONSTANT)
     Q_PROPERTY(int sourceIndex READ sourceIndex NOTIFY listChanged)
@@ -213,15 +221,28 @@ public:
     // it points away from the feed's own site; empty otherwise, so the
     // blog's own posts are read as articles.
     Q_INVOKABLE QString linkedPage() const;
-    // Readwise Reader. A token is checked with Readwise before it is kept,
-    // and answered by readerConnectFinished with the same request number.
-    bool readerConnected() const { return !m_readerToken.isEmpty(); }
-    Q_INVOKABLE int connectReader(const QString &token);
-    Q_INVOKABLE void disconnectReader();
-    // The open article, by its link, saved to Reader, which fetches it.
-    Q_INVOKABLE void sendToReader();
-    // Where Readwise answers; tests point it at a fake.
-    void setReaderServer(const QUrl &server) { m_readerServer = server; }
+    // Integrations: Readwise Reader ("reader") and Raindrop.io
+    // ("raindrop"). A token is checked with the service before it's kept,
+    // answered by serviceConnectFinished with the same request number, and
+    // kept in the desktop's keyring when there is one.
+    QVariantList services() const;
+    QString saveTarget() const;
+    QString saveTargetName() const;
+    bool canSave() const { return !m_tokens.isEmpty(); }
+    QVariantList raindropCollections() const { return m_raindropCollections; }
+    Q_INVOKABLE int connectService(const QString &id, const QString &token);
+    Q_INVOKABLE void disconnectService(const QString &id);
+    // Which service W saves to.
+    Q_INVOKABLE void setSaveTarget(const QString &id);
+    // Where Raindrop files what W saves: -1 for Unsorted.
+    Q_INVOKABLE void setRaindropCollection(qint64 id, const QString &title);
+    Q_INVOKABLE void loadRaindropCollections();
+    // The open article saved by its link: to a service, and for Raindrop
+    // to a collection (-2 for the one chosen, -1 for Unsorted). The answer
+    // names that article, whatever is open by then.
+    Q_INVOKABLE void save(const QString &id, qint64 collection = -2, const QString &collectionTitle = {});
+    // Where a service answers; tests point it at a fake.
+    void setServiceServer(const QString &id, const QUrl &server) { m_serviceServers.insert(id, server); }
     // The feed's recent articles fetched from their sites again.
     Q_INVOKABLE void refetchFullText(qint64 feedId);
     // Quits once writes and exports in flight have finished, or after a
@@ -245,8 +266,11 @@ signals:
     void articleHtmlChanged();
     void categoryCreated(int request, qint64 id, const QString &error);
     void categoryRenamed(int request, const QString &error);
-    void readerChanged();
-    void readerConnectFinished(int request, const QString &error);
+    void servicesChanged();
+    void raindropCollectionsChanged();
+    void serviceConnectFinished(int request, const QString &error);
+    // A save the service refused for its token: Reconnect fixes it.
+    void serviceNeedsReconnect(const QString &id, const QString &text);
     void fetchingContentChanged();
     void imageWidthChanged();
     void placeholderChanged();
@@ -398,14 +422,38 @@ private:
     int m_listGeneration = 0;
     int m_sourceGeneration = 0;
     QList<std::function<void()>> m_sourceWaiters;
-    QString m_readerToken;
-    QUrl m_readerServer{QStringLiteral("https://readwise.io")};
-    int m_readerRequest = 0;
-    QNetworkAccessManager m_readerNetwork;
-    // A call to Readwise's API with this token; the answer's status and why
-    // it failed, ready to show, or empty when it didn't.
-    void askReader(const QByteArray &verb, const QString &path, const QByteArray &body, const QString &token,
-                   std::function<void(int status, const QString &error)> done);
+    // Each connected service's token, by id; where each answers.
+    QHash<QString, QString> m_tokens;
+    QHash<QString, QUrl> m_serviceServers{{QStringLiteral("reader"), QUrl(QStringLiteral("https://readwise.io"))},
+                                          {QStringLiteral("raindrop"), QUrl(QStringLiteral("https://api.raindrop.io"))}};
+    QString m_saveTarget;
+    qint64 m_raindropCollection = -1;
+    QString m_raindropCollectionTitle;
+    QVariantList m_raindropCollections;
+    int m_serviceRequest = 0;
+    QNetworkAccessManager m_serviceNetwork;
+    // A call to a service's API with this token: the answer's status, its
+    // JSON, why it failed (ready to show, or empty), and whether it timed
+    // out, so a save that may have landed isn't called failed.
+    struct ServiceReply {
+        int status = 0;
+        QJsonDocument json;
+        QString error;
+        bool timedOut = false;
+    };
+    void askService(const QString &id, const QByteArray &verb, const QString &path, const QByteArray &body,
+                    const QString &token, std::function<void(const ServiceReply &)> done);
+    static QString serviceName(const QString &id);
+    // Secrets: in the keyring when there is one (the real config only),
+    // otherwise in the config file. Each is named by its config key.
+    bool m_useKeyring = false;
+    QSet<QString> m_keyringKeys;
+    QString keyringAccount(const QString &key) const;
+    QString loadSecret(const QJsonObject &config, const QString &key, const QString &account);
+    // The changes to save with the config: the secret itself, or a note
+    // that the keyring has it.
+    QJsonObject storeSecret(const QString &key, const QString &value, const QString &account);
+    QJsonObject removeSecret(const QString &key, const QString &account);
 
     // Changes to feeds and categories, refreshes included, one at a time.
     // Miniflux writes a feed's whole row each time, so two at once can undo

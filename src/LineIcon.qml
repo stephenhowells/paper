@@ -33,6 +33,9 @@ Item {
         // Readwise Reader's app mark: its square, and inside it the serif R
         // from the official logo, filled (see `marks`).
         "readwise": "M7.5 3.5 L16.5 3.5 A4 4 0 0 1 20.5 7.5 L20.5 16.5 A4 4 0 0 1 16.5 20.5 L7.5 20.5 A4 4 0 0 1 3.5 16.5 L3.5 7.5 A4 4 0 0 1 7.5 3.5 Z",
+        // Raindrop.io's drop, and a bookmark for a save with no service chosen.
+        "raindrop": "M12 3.6 C12 3.6 5.6 10.4 5.6 14.6 A6.4 6.4 0 0 0 18.4 14.6 C18.4 10.4 12 3.6 12 3.6 Z",
+        "bookmark": "M7 4 L17 4 L17 20 L12 16.4 L7 20 Z",
         "sun": "M15.5 12 A3.5 3.5 0 1 1 8.5 12 A3.5 3.5 0 1 1 15.5 12 Z M12 3 L12 5 M12 19 L12 21 M3 12 L5 12 M19 12 L21 12 M5.6 5.6 L7 7 M17 17 L18.4 18.4 M5.6 18.4 L7 17 M17 7 L18.4 5.6"
     })
 
