@@ -1,5 +1,6 @@
 // Paper, a reader for a Miniflux server.
 
+#include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QNetworkInformation>
 #include <QIcon>
@@ -17,6 +18,7 @@
 
 #include "backend.h"
 #include "cachednetwork.h"
+#include "instance.h"
 #include "portalfilepicker.h"
 #include "swipegesture.h"
 #include "wheelclock.h"
@@ -46,6 +48,37 @@ int main(int argc, char *argv[]) {
     // re-evaluated when the Omarchy language changes.
     Translator translator;
     app.installTranslator(&translator);
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QObject::tr("Paper reads the feeds on your Miniflux server."));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    const QCommandLineOption subscribe("subscribe", QObject::tr("Subscribe to the feed at <address>."),
+                                       QObject::tr("address"));
+    const QCommandLineOption starred("starred", QObject::tr("Show the starred articles."));
+    parser.addOptions({subscribe, starred});
+    parser.addPositionalArgument("link", QObject::tr("A feed: link or a site's address to subscribe to."),
+                                 "[link]");
+    parser.process(app);
+    QVariantMap request;
+    if (parser.isSet(starred))
+        request.insert("starred", true);
+    if (const QString link = parser.isSet(subscribe) ? parser.value(subscribe) : parser.positionalArguments().value(0); !link.isEmpty())
+        request.insert("subscribe", Instance::feedAddress(link));
+
+    // A Paper already open comes forward instead, and takes the request.
+    // Offscreen looks run beside it, each on their own.
+    const bool look = qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT");
+    Instance instance;
+    if (!look) {
+        QVariantMap forwarded = request;
+        // Lets the compositor bring that window forward for this launch.
+        if (const QString token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN"); !token.isEmpty())
+            forwarded.insert("activation", token);
+        if (instance.forward(forwarded))
+            return 0;
+        instance.listen();
+    }
 
     // Tells the image cache whether the network is up (NetworkManager).
     QNetworkInformation::loadDefaultBackend();
@@ -77,6 +110,14 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    QObject *window = engine.rootObjects().constFirst();
+    QObject::connect(&instance, &Instance::requested, window, [window](const QVariantMap &request) {
+        if (const QString token = request.value("activation").toString(); !token.isEmpty())
+            qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
+        QMetaObject::invokeMethod(window, "handleRequest", QVariant(request));
+    });
+    if (!request.isEmpty())
+        QMetaObject::invokeMethod(window, "handleRequest", QVariant(request));
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

@@ -2,12 +2,20 @@
 Type=Application
 Name=Paper
 Comment=Read your Miniflux feeds
-Exec=paper-reader %f
+Exec=paper-reader %u
 Icon=paper-reader
 Terminal=false
 Categories=Utility;
 StartupWMClass=paper-reader
+MimeType=x-scheme-handler/feed;
 Name[da]=Paper
 Comment[da]=Læs dine Miniflux-feeds
 Name[ar]=Paper
 Comment[ar]=اقرأ خلاصات Miniflux
+Actions=starred;
+
+[Desktop Action starred]
+Name=Starred
+Name[da]=Stjernemarkerede
+Name[ar]=المميزة بنجمة
+Exec=paper-reader --starred

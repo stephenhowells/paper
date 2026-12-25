@@ -1,5 +1,7 @@
 #include <QFontInfo>
 #include <cmath>
+#include <atomic>
+#include <thread>
 #include <QBuffer>
 #include <QDirIterator>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
@@ -24,6 +26,7 @@
 #include "articlehtml.h"
 #include "backend.h"
 #include "fakeminiflux.h"
+#include "instance.h"
 #include "swipegesture.h"
 #include "wheelclock.h"
 #include "theme.h"
@@ -2941,7 +2944,43 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
 
+        // A feed: link or a second launch opens the dialog on its address,
+        // already looking; --starred shows Starred.
+        QMetaObject::invokeMethod(window, "handleRequest", QVariant(QVariantMap{{"subscribe", "https://other.example"}}));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_COMPARE(choices->property("count").toInt(), 2);
+        QCOMPARE(item(window->contentItem(), "subscribeField")->property("text").toString(), QString("https://other.example"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QMetaObject::invokeMethod(window, "handleRequest", QVariant(QVariantMap{{"starred", true}}));
+        QTRY_COMPARE(w.backend->sourceIndex(), 1);
+
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    void secondLaunchHandsOverAndLeaves() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("paper.socket");
+        Instance first(path), second(path);
+        // Nobody listening yet: the launch carries on as the one Paper.
+        QVERIFY(!second.forward({}));
+        // A socket left by a Paper that crashed doesn't stop the next.
+        { QLocalServer stale; QVERIFY(stale.listen(path)); }
+        QVERIFY(first.listen());
+        QSignalSpy requested(&first, &Instance::requested);
+        // A second launch is another process; here, another thread.
+        std::atomic<bool> taken = false;
+        std::thread launch([&] { taken = second.forward({{"subscribe", "https://blog.example/feed"}, {"starred", true}}); });
+        QTRY_COMPARE(requested.size(), 1);
+        launch.join();
+        QVERIFY(taken);
+        QCOMPARE(requested[0][0].toMap().value("subscribe").toString(), QString("https://blog.example/feed"));
+        QVERIFY(requested[0][0].toMap().value("starred").toBool());
+
+        QCOMPARE(Instance::feedAddress("feed://blog.example/rss"), QString("http://blog.example/rss"));
+        QCOMPARE(Instance::feedAddress("feed:https://blog.example/rss"), QString("https://blog.example/rss"));
+        QCOMPARE(Instance::feedAddress("FEED:blog.example/rss"), QString("http://blog.example/rss"));
+        QCOMPARE(Instance::feedAddress(" https://blog.example "), QString("https://blog.example"));
     }
 
     void windowAsksForTheServerFirst() {

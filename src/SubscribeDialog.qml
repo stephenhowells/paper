@@ -99,9 +99,22 @@ Dialog {
         }
     }
 
+    // Opens on an address from a feed: link, and looks for its feeds.
+    property string pendingAddress
+    function openWith(link) {
+        if (dialog.visible) {
+            address.text = link
+            dialog.find()
+            return
+        }
+        dialog.pendingAddress = link
+        dialog.open()
+    }
+
     // Cleared before the dialog shows, so it never opens on the last add.
     onAboutToShow: {
-        address.text = ""
+        address.text = dialog.pendingAddress
+        dialog.pendingAddress = ""
         dialog.error = ""
         dialog.busy = false
         dialog.feeds = []
@@ -110,7 +123,11 @@ Dialog {
         dialog.categoryRequest = -1
         newName.text = ""
     }
-    onOpened: address.forceActiveFocus()
+    onOpened: {
+        address.forceActiveFocus()
+        if (address.text !== "")
+            dialog.find()
+    }
     // A search still on its way is for a dialog that has gone.
     onClosed: {
         backend.cancelDiscover()

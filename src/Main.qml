@@ -245,6 +245,21 @@ ApplicationWindow {
             win.pickSave()
     }
 
+    // From the command line, a feed: link, or a second launch: come forward,
+    // then show Starred or subscribe to the address given.
+    function handleRequest(request) {
+        if (win.visibility === Window.Minimized)
+            win.showNormal()
+        win.raise()
+        win.requestActivate()
+        if (win.setupShown)
+            return
+        if (request.starred)
+            backend.selectSource(1)
+        if (request.subscribe)
+            subscribeDialog.openWith(request.subscribe)
+    }
+
     // Shift+W: anywhere connected, once; for Raindrop, any collection by name.
     function pickSave() {
         if (!reader.hasArticle || !backend.canSave)
