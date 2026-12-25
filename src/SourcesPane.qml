@@ -121,6 +121,9 @@ Rectangle {
             required property bool fullText
             required property string error
             required property bool disabled
+            Accessible.role: Accessible.ListItem
+            Accessible.name: row.unread > 0 ? row.title + ", " + qsTr("%Ln unread", "", row.unread) : row.title
+            Accessible.selected: row.current
             readonly property bool folded: row.isCategory ? backend.folded.includes(row.sourceId)
                                                           : row.isFeed && backend.folded.includes(row.categoryId)
             // Folded away, unless it's the one being read.
@@ -388,6 +391,7 @@ Rectangle {
             Material.foreground: pane.muted
             Material.roundedScale: theme.corner
             focusPolicy: Qt.NoFocus
+            Accessible.name: qsTr("Menu")
             onClicked: pane.optionsRequested()
         }
     }

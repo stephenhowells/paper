@@ -3111,6 +3111,21 @@ private slots:
         QCOMPARE(Instance::feedAddress(" https://blog.example "), QString("https://blog.example"));
     }
 
+    // A new account, with no feeds, offers the two ways to get some.
+    void windowWelcomesAnEmptyAccount() {
+        FakeMiniflux server;
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(!w.backend->loading());
+        auto *subscribe = item(w.window->contentItem(), "emptySubscribe");
+        QTRY_VERIFY(subscribe && subscribe->isVisible());
+        QVERIFY(item(w.window->contentItem(), "emptyImport")->isVisible());
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, subscribe->mapToScene(QPointF(subscribe->width() / 2, subscribe->height() / 2)).toPoint());
+        QTRY_VERIFY(w.window->findChild<QObject *>("subscribeDialog")->property("opened").toBool());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     void windowAsksForTheServerFirst() {
         FakeMiniflux server;
         server.seed();

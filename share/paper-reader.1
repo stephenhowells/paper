@@ -1,0 +1,116 @@
+.TH PAPER-READER 1 "2026-12-25" "Paper" "User Commands"
+.SH NAME
+paper-reader \- read the feeds on a Miniflux server
+.SH SYNOPSIS
+.B paper-reader
+[\fB\-\-starred\fR]
+[\fB\-\-subscribe\fR \fIaddress\fR]
+[\fIlink\fR]
+.SH DESCRIPTION
+Paper is a quiet reader for the feeds kept on your Miniflux server, in
+three panes: the sources, their articles, and the article itself. Miniflux
+fetches the feeds; Paper reads them, marks them read, stars and saves them.
+.PP
+One Paper runs at a time. Starting it again brings the open window forward
+and hands it what was asked for.
+.SH OPTIONS
+.TP
+.BR \-\-starred
+Show the starred articles.
+.TP
+.BR \-\-subscribe " \fIaddress\fR"
+Open the subscribe dialog on \fIaddress\fR and look for its feeds.
+.TP
+.I link
+A \fBfeed:\fR link (feed://example.com/rss or feed:https://example.com/rss)
+or a site's address, to subscribe to, as with \fB\-\-subscribe\fR.
+.TP
+.BR \-h ", " \-\-help
+Show the options and leave.
+.TP
+.BR \-v ", " \-\-version
+Show the version and leave.
+.SH KEYS
+Press \fB?\fR in the window for all of them. Letters do nothing while a
+text field has the keyboard.
+.TP 14
+.B J  K
+Next or previous article.
+.TP
+.B Shift+J  K
+Next or previous source.
+.TP
+.B G U, G S, G T
+Go to Unread, Starred or Today.
+.TP
+.B G G, Ctrl+P
+Go to any source by name.
+.TP
+.B H  L
+Move between panes.
+.TP
+.B Space
+Page down, then the next unread article.
+.TP
+.B 1  2  3
+Show one, two or three panes.
+.TP
+.B M
+Mark read or unread.
+.TP
+.B S
+Star or unstar.
+.TP
+.B A
+Mark all as read, with \fBZ\fR to undo.
+.TP
+.B V
+Show the original in the reader; \fBShift+V\fR opens it in your browser.
+.TP
+.B Alt+Left  Alt+Right
+Back or forward in a page shown in the reader.
+.TP
+.B C
+Copy the article's link, or the page's.
+.TP
+.B F
+The full article, or the feed's version.
+.TP
+.B W
+Save to Readwise Reader or Raindrop; \fBShift+W\fR saves somewhere else.
+.TP
+.B /
+Search all articles.
+.TP
+.B Ctrl+F
+Find in the article or page.
+.TP
+.B R
+Refresh.
+.TP
+.B N
+Subscribe.
+.TP
+.B D
+Switch light and dark.
+.TP
+.B O
+The menu: subscriptions, OPML, integrations, the server.
+.TP
+.B Esc
+Close the page, clear the search, or go back.
+.TP
+.B Q
+Quit.
+.SH FILES
+.TP
+.I ~/.config/paper-reader/config.json
+The server's address and settings, readable only by you. The API key and
+integration tokens are kept in the desktop's keyring instead when one is
+running and unlocked.
+.TP
+.I ~/.cache/paper-reader/
+Pictures, thumbnails, feed icons, the last list shown and your place in
+each article.
+.SH SEE ALSO
+https://paper.stephen.im, https://miniflux.app

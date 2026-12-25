@@ -228,6 +228,9 @@ Dialog {
                 readonly property bool ticked: !!dialog.chosen[modelData.url] || modelData.subscribed
                 readonly property bool current: choices.activeFocus && ListView.isCurrentItem
                 readonly property color surface: choice.current ? theme.colors.selection : theme.background
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: choice.modelData.title || choice.modelData.url
+                Accessible.checked: choice.ticked
 
                 width: ListView.view.width
                 height: Math.round(texts.implicitHeight + dialog.ui * 1.1)

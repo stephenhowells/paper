@@ -45,6 +45,7 @@ include(GNUInstallDirs)
 install(TARGETS paper-reader RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/paper-reader.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/paper-reader.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES share/paper-reader.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/paper-reader)
 # The fonts are compiled into the binary; their licences go with it.
 install(FILES src/fonts/Literata-OFL.txt src/fonts/InstrumentSans-OFL.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/paper-reader)

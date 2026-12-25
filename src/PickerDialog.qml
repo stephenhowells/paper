@@ -121,6 +121,9 @@ Popup {
                 required property int index
                 width: ListView.view.width
                 height: Math.round(picker.ui * 2.3)
+                Accessible.role: Accessible.ListItem
+                Accessible.name: row.modelData.detail ? row.modelData.title + ", " + row.modelData.detail : row.modelData.title
+                Accessible.selected: row.ListView.isCurrentItem
 
                 RowHighlight {
                     anchors.fill: parent

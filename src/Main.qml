@@ -612,6 +612,7 @@ ApplicationWindow {
                         win.focusPane = 2
                     reader.openLinkedNow()
                 }
+                onSubscribeAsked: subscribeDialog.open()
                 // Let go, the search gives back the article being read, as it
                 // was; done, its results take the keyboard.
                 onSearchFinished: (cancelled) => {

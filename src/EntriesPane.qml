@@ -18,6 +18,8 @@ Item {
     signal opened()
     // A search done, or let go with Esc (cancelled).
     signal searchFinished(bool cancelled)
+    // The Subscribe button of a list with no feeds yet.
+    signal subscribeAsked()
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property color fg: theme.foreground
@@ -126,7 +128,7 @@ Item {
             text: backend.refreshing ? qsTr("Refreshing…")
                 : backend.searchText !== "" ? qsTr("Esc clears the search")
                 : backend.listUnread > 0 ? qsTr("%Ln unread", "", backend.listUnread)
-                : backend.loading ? "" : qsTr("All read")
+                : backend.loading || pane.noFeeds ? "" : qsTr("All read")
         }
     }
 
@@ -171,6 +173,10 @@ Item {
             required property bool starred
 
             readonly property bool current: row.index === backend.entryIndex
+            Accessible.role: Accessible.ListItem
+            Accessible.name: [row.title, row.feed, pane.ago(row.published), row.unread ? qsTr("Unread") : "",
+                              row.starred ? qsTr("Starred") : ""].filter((part) => part !== "").join(", ")
+            Accessible.selected: row.current
             // What the row's text sits on, so quiet text keeps its contrast.
             readonly property color surface: row.current ? (pane.focused ? pane.selection : Qt.rgba(pane.selection.r, pane.selection.g, pane.selection.b, 0.55))
                                                          : theme.background
@@ -357,18 +363,42 @@ Item {
 
     WheelScroll { flickable: list }
 
-    Label {
-        objectName: "emptyEntries"
+    // A new account has no feeds: the two ways to get some, right here.
+    readonly property bool noFeeds: backend.sources.feeds === 0 && !backend.offline && backend.searchText === ""
+    Column {
         anchors.centerIn: list
         width: Math.min(list.width - 48, pane.ui * 20)
         visible: list.count === 0 && !backend.loading
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.Wrap
-        color: pane.muted
-        text: backend.offline ? qsTr("Can't reach the server. Press R to try again.")
-            : backend.searchText !== "" ? qsTr("Nothing matches “%1”.").arg(backend.searchText)
-            : backend.sourceIndex === 0 ? qsTr("All caught up.")
-            : qsTr("Nothing here yet.")
+        spacing: Math.round(pane.ui * 1.2)
+        Label {
+            objectName: "emptyEntries"
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            color: pane.muted
+            text: backend.offline ? qsTr("Can't reach the server. Press R to try again.")
+                : backend.searchText !== "" ? qsTr("Nothing matches “%1”.").arg(backend.searchText)
+                : pane.noFeeds ? qsTr("No feeds yet. Subscribe to a site, or bring your subscriptions from another reader.")
+                : backend.sourceIndex === 0 ? qsTr("All caught up.")
+                : qsTr("Nothing here yet.")
+        }
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: pane.noFeeds
+            spacing: Math.round(pane.ui * 0.6)
+            PrimaryButton {
+                objectName: "emptySubscribe"
+                text: qsTr("Subscribe…")
+                onClicked: pane.subscribeAsked()
+            }
+            Button {
+                objectName: "emptyImport"
+                text: qsTr("Import OPML…")
+                flat: true
+                Material.roundedScale: theme.corner
+                onClicked: backend.importOpml()
+            }
+        }
     }
 
     Rectangle {

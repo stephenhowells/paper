@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include <QAbstractListModel>
 
 #include "miniflux.h"
@@ -25,6 +27,8 @@ struct Source {
 class SourceModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    // How many feeds there are, none when the account is new.
+    Q_PROPERTY(int feeds READ feedCount NOTIFY countChanged)
 
 public:
     enum Role { KindRole = Qt::UserRole + 1, IdRole, TitleRole, UnreadRole, IsFeedRole, IsCategoryRole, IconRole, CategoryRole, FullTextRole, ErrorRole, DisabledRole, HiddenRole };
@@ -37,6 +41,9 @@ public:
 
     const QList<Source> &rows() const { return m_rows; }
     const Source &at(int row) const { return m_rows.at(row); }
+    int feedCount() const {
+        return int(std::count_if(m_rows.begin(), m_rows.end(), [](const Source &row) { return row.kind == Source::Feed; }));
+    }
     // The same source in the new rows, so a reload keeps the selection.
     int find(Source::Kind kind, qint64 id) const;
     void setRows(const QList<Source> &rows);

@@ -20,6 +20,16 @@ Button {
         color: !button.enabled ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.1)
              : button.down ? Qt.darker(theme.accent, 1.15)
              : button.hovered ? Qt.lighter(theme.accent, 1.08) : theme.accent
+        // Reached with the keyboard: a ring just outside, in the accent.
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: theme.corner + 3
+            color: "transparent"
+            border.width: 2
+            border.color: theme.accent
+            visible: button.visualFocus
+        }
     }
 
     contentItem: Label {
