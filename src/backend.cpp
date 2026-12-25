@@ -193,14 +193,14 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         // Shortcuts are the reader's, whichever account: one that reads
         // wrong, or the same as the other's, stays the default.
         const QJsonObject shortcuts = config.value("shortcuts").toObject();
-        const QString save = normalShortcut(shortcuts.value("save").toString());
-        const QString pick = normalShortcut(shortcuts.value("pick").toString());
-        if (!save.isEmpty())
+        // The panel's rules hold for a file edited by hand too; a pair that
+        // breaks them is W and Shift+W for this run, and the file stays.
+        const QString save = normalShortcut(shortcuts.value("save").toString("W"));
+        const QString pick = normalShortcut(shortcuts.value("pick").toString("Shift+W"));
+        if (save != pick && shortcutRefusal(save).isEmpty() && shortcutRefusal(pick).isEmpty()) {
             m_saveShortcut = save;
-        if (!pick.isEmpty() && pick != m_saveShortcut)
             m_pickShortcut = pick;
-        if (m_pickShortcut == m_saveShortcut)
-            m_saveShortcut = QStringLiteral("W");
+        }
         const QJsonObject collection = config.value("raindrop_collection").toObject();
         m_raindropCollection = collection.value("id").toInteger(-1);
         m_raindropCollectionTitle = collection.value("title").toString();
@@ -2088,6 +2088,10 @@ QString Backend::shortcutText(int key, int modifiers) const {
     // around and close things; they aren't anyone's to take.
     if (!function && (key <= Qt::Key_Space || key >= 0x01000000))
         return {};
+    // Only Latin keys: with a second layout, Qt also reads an Arabic or
+    // Cyrillic letter as the Latin one on its key, so ت would be J too.
+    if (!function && key > 0x7e)
+        return {};
     const QKeyCombination combination = plainCombination(QKeyCombination(Qt::KeyboardModifiers(modifiers), Qt::Key(key)));
     return QKeySequence(combination).toString(QKeySequence::PortableText);
 }
@@ -2104,17 +2108,13 @@ QString Backend::normalShortcut(const QString &sequence) const {
     return QKeySequence(combinations[0], combinations[1], combinations[2], combinations[3]).toString(QKeySequence::PortableText);
 }
 
-QString Backend::setShortcut(const QString &action, const QString &sequence) {
-    if (action != "save" && action != "pick")
-        return {};
-    const bool save = action == "save";
-    QString text = sequence.isEmpty() ? (save ? QStringLiteral("W") : QStringLiteral("Shift+W")) : normalShortcut(sequence);
+// Why the shortcut can't be one, or empty when it can: a single key a
+// press can make (Latin, not Space or the arrows), and none of the ones
+// every field and page expects (copy, paste, undo, select all…).
+QString Backend::shortcutRefusal(const QString &text) const {
     const QKeySequence keys = QKeySequence::fromString(text, QKeySequence::PortableText);
     if (keys.count() != 1 || shortcutText(keys[0].key(), keys[0].keyboardModifiers()) != text)
-        return tr("%1 can't be a shortcut.").arg(sequence);
-    if (text == (save ? m_pickShortcut : m_saveShortcut))
-        return tr("%1 is already taken.").arg(text);
-    // The ones every field and page expects: copy, paste, undo, select all.
+        return tr("%1 can't be a shortcut.").arg(text);
     for (const auto standard : {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::SelectAll,
                                 QKeySequence::Undo, QKeySequence::Redo, QKeySequence::Find, QKeySequence::Print,
                                 QKeySequence::Close, QKeySequence::Quit, QKeySequence::HelpContents}) {
@@ -2122,20 +2122,44 @@ QString Backend::setShortcut(const QString &action, const QString &sequence) {
             if (binding.count() == 1 && normalShortcut(binding.toString(QKeySequence::PortableText)) == text)
                 return tr("%1 is already taken.").arg(text);
     }
+    return {};
+}
+
+QString Backend::setShortcut(const QString &action, const QString &sequence) {
+    if (action != "save" && action != "pick")
+        return {};
+    const bool save = action == "save";
+    const QString text = normalShortcut(sequence);
+    if (const QString refusal = shortcutRefusal(text); !refusal.isEmpty())
+        return text.isEmpty() ? tr("%1 can't be a shortcut.").arg(sequence) : refusal;
+    if (text == (save ? m_pickShortcut : m_saveShortcut))
+        return tr("%1 is already taken.").arg(text);
     if (text == (save ? m_saveShortcut : m_pickShortcut))
         return {};
-    const QString newSave = save ? text : m_saveShortcut;
-    const QString newPick = save ? m_pickShortcut : text;
-    QJsonObject shortcuts;
-    if (newSave != "W")
-        shortcuts.insert("save", newSave);
-    if (newPick != "Shift+W")
-        shortcuts.insert("pick", newPick);
-    if (const QString error = saveConfig({{"shortcuts", shortcuts.isEmpty() ? QJsonValue() : QJsonValue(shortcuts)}});
-        !error.isEmpty())
-        return error;
-    m_saveShortcut = newSave;
-    m_pickShortcut = newPick;
+    return storeShortcuts(save ? text : m_saveShortcut, save ? m_pickShortcut : text, true);
+}
+
+QString Backend::resetShortcuts(bool write) {
+    if (m_saveShortcut == "W" && m_pickShortcut == "Shift+W")
+        return {};
+    return storeShortcuts(QStringLiteral("W"), QStringLiteral("Shift+W"), write);
+}
+
+// Both at once, so W and Shift+W can trade places; written first unless
+// only for this run.
+QString Backend::storeShortcuts(const QString &save, const QString &pick, bool write) {
+    if (write) {
+        QJsonObject shortcuts;
+        if (save != "W")
+            shortcuts.insert("save", save);
+        if (pick != "Shift+W")
+            shortcuts.insert("pick", pick);
+        if (const QString error = saveConfig({{"shortcuts", shortcuts.isEmpty() ? QJsonValue() : QJsonValue(shortcuts)}});
+            !error.isEmpty())
+            return error;
+    }
+    m_saveShortcut = save;
+    m_pickShortcut = pick;
     emit shortcutsChanged();
     return {};
 }

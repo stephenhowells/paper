@@ -233,11 +233,37 @@ Dialog {
                     implicitHeight: 1
                     color: theme.colors.selection
                 }
-                Label {
+                // One Reset for both, so W and Shift+W can always come back,
+                // even after trading places.
+                RowLayout {
                     Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignLeft
-                    text: qsTr("Shortcuts")
-                    font.weight: Font.DemiBold
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
+                        text: qsTr("Shortcuts")
+                        font.weight: Font.DemiBold
+                    }
+                    Button {
+                        objectName: "shortcutsReset"
+                        visible: backend.saveShortcut !== "W" || backend.pickShortcut !== "Shift+W"
+                        flat: true
+                        topInset: 0
+                        bottomInset: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        implicitHeight: Math.round(dialog.ui * 1.9)
+                        Material.roundedScale: theme.corner
+                        text: qsTr("Reset")
+                        Accessible.name: qsTr("Reset to %1 and %2").arg("W", "Shift+W")
+                        onClicked: {
+                            dialog.stopCapture()
+                            const error = backend.resetShortcuts()
+                            if (error !== "")
+                                dialog.refuse(error)
+                            else
+                                dialog.shortcutMessage = ""
+                        }
+                    }
                 }
                 ShortcutRow {
                     action: "save"
@@ -246,16 +272,6 @@ Dialog {
                 ShortcutRow {
                     action: "pick"
                     label: qsTr("Save somewhere else")
-                }
-                Label {
-                    objectName: "shortcutMessage"
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignLeft
-                    wrapMode: Text.Wrap
-                    font.pixelSize: Math.round(dialog.ui * 0.86)
-                    color: dialog.shortcutRefused ? theme.colors.red : theme.quiet(0.62, theme.background, 4.5)
-                    text: dialog.shortcutMessage
-                    visible: text !== ""
                 }
             }
         }
@@ -293,6 +309,10 @@ Dialog {
         }
         const text = backend.shortcutText(event.key, event.modifiers)
         const current = action === "save" ? backend.saveShortcut : backend.pickShortcut
+        if (text === "" && event.key > 0x7e && event.key < 0x01000000) {
+            dialog.refuse(qsTr("Choose it with a Latin keyboard layout, such as English."))
+            return
+        }
         if (text === "") {
             if ([Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_AltGr, Qt.Key_Super_L,
                  Qt.Key_Super_R, Qt.Key_Hyper_L, Qt.Key_Hyper_R].indexOf(event.key) < 0)
@@ -317,7 +337,6 @@ Dialog {
         required property string action
         required property string label
         readonly property string current: action === "save" ? backend.saveShortcut : backend.pickShortcut
-        readonly property bool changed: current !== (action === "save" ? "W" : "Shift+W")
         readonly property bool capturing: dialog.capturing === action
         Layout.fillWidth: true
         spacing: Math.round(dialog.ui * 0.5)
@@ -328,24 +347,6 @@ Dialog {
             elide: Text.ElideRight
             text: shortcutRow.label
             color: theme.quiet(0.8, theme.background)
-        }
-        Button {
-            objectName: shortcutRow.action + "ShortcutReset"
-            visible: shortcutRow.changed && !shortcutRow.capturing
-            flat: true
-            topInset: 0
-            bottomInset: 0
-            implicitHeight: Math.round(dialog.ui * 2.1)
-            Material.roundedScale: theme.corner
-            text: qsTr("Reset")
-            Accessible.name: qsTr("Reset %1 to %2").arg(shortcutRow.label, shortcutRow.action === "save" ? "W" : "Shift+W")
-            onClicked: {
-                const error = backend.setShortcut(shortcutRow.action, "")
-                if (error !== "")
-                    dialog.refuse(error)
-                else
-                    dialog.shortcutMessage = ""
-            }
         }
         // The key itself, as the shortcuts sheet draws it.
         Button {
@@ -388,7 +389,7 @@ Dialog {
                 color: keyField.hovered && !shortcutRow.capturing
                        ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05) : "transparent"
                 border.width: shortcutRow.capturing || keyField.visualFocus ? 2 : 0
-                border.color: theme.accent
+                border.color: theme.legible(theme.accent, theme.background, 3)
             }
             contentItem: RowLayout {
                 spacing: 4
@@ -413,22 +414,39 @@ Dialog {
                 Label {
                     visible: shortcutRow.capturing
                     text: qsTr("Press keys…")
-                    color: theme.accent
+                    color: theme.legible(theme.accent, theme.background)
                     font.pixelSize: Math.round(dialog.ui * 0.86)
                 }
             }
         }
     }
 
+    // What capture says, beside Done: always in view however short the
+    // window, and nothing at rest.
     footer: Item {
-        implicitHeight: done.implicitHeight + dialog.padding
+        implicitHeight: Math.max(done.implicitHeight, message.implicitHeight) + dialog.padding
+        LayoutMirroring.enabled: dialog.rightToLeft
+        LayoutMirroring.childrenInherit: true
+        Label {
+            id: message
+            objectName: "shortcutMessage"
+            anchors.left: parent.left
+            anchors.right: done.left
+            anchors.leftMargin: dialog.padding
+            anchors.rightMargin: Math.round(dialog.ui * 0.9)
+            anchors.verticalCenter: done.verticalCenter
+            horizontalAlignment: Text.AlignLeft
+            wrapMode: Text.Wrap
+            font.pixelSize: Math.round(dialog.ui * 0.86)
+            color: dialog.shortcutRefused ? theme.legible(theme.colors.red, theme.background)
+                                          : theme.quiet(0.62, theme.background, 4.5)
+            text: dialog.shortcutMessage
+        }
         PrimaryButton {
             id: done
             objectName: "integrationsDone"
             anchors.top: parent.top
-            anchors.right: dialog.rightToLeft ? undefined : parent.right
-            anchors.left: dialog.rightToLeft ? parent.left : undefined
-            anchors.leftMargin: dialog.padding
+            anchors.right: parent.right
             anchors.rightMargin: dialog.padding
             text: qsTr("Done")
             onClicked: dialog.close()

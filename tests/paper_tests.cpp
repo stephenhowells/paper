@@ -214,11 +214,15 @@ struct Window {
     QStringList warnings;
     QQuickWindow *window = nullptr;
 
-    Window(QTemporaryDir &dir, FakeMiniflux *server)
+    Window(QTemporaryDir &dir, FakeMiniflux *server, const QJsonObject &settings = {})
         : translator(dir.filePath("language")), theme(dir.path()) {
         const QString config = dir.filePath("config.json");
-        if (server)
-            write(config, QJsonDocument(QJsonObject{{"server", server->url()}, {"api_key", server->apiKey}}).toJson());
+        if (server) {
+            QJsonObject saved{{"server", server->url()}, {"api_key", server->apiKey}};
+            for (auto it = settings.begin(); it != settings.end(); ++it)
+                saved.insert(it.key(), it.value());
+            write(config, QJsonDocument(saved).toJson());
+        }
         backend = std::make_unique<Backend>(config);
         QCoreApplication::installTranslator(&translator);
         QObject::connect(&engine, &QQmlEngine::warnings, [this](const QList<QQmlError> &errors) {
@@ -3130,7 +3134,9 @@ private slots:
         QTRY_VERIFY(!integrations->property("visible").toBool());
 
         // The sheet changes the keys that save. One Paper uses, or the
-        // other save key, or a standard one, is refused with the reason.
+        // other save key, or a standard one, is refused with the reason,
+        // in view beside Done even in a short tile.
+        window->resize(640, 460);
         QMetaObject::invokeMethod(integrations, "open");
         QTRY_VERIFY(integrations->property("opened").toBool());
         auto *keyField = item(window->contentItem(), "saveShortcutField");
@@ -3141,12 +3147,18 @@ private slots:
         QCOMPARE(integrations->property("capturing").toString(), QString("save"));
         QTest::keyClick(window, Qt::Key_G); // starts G U, G S…
         QCOMPARE(message->property("text").toString(), QString("G is already taken."));
+        const QRectF shown = message->mapRectToItem(window->contentItem(), QRectF(0, 0, message->width(), message->height()));
+        QVERIFY(message->isVisible() && shown.height() > 0);
+        QVERIFY2(window->contentItem()->boundingRect().contains(shown), qPrintable(QString("message at %1,%2").arg(shown.x()).arg(shown.y())));
         QTest::keyClick(window, Qt::Key_Question, Qt::ShiftModifier); // ? shows the shortcuts
         QCOMPARE(message->property("text").toString(), QString("? is already taken."));
         QTest::keyClick(window, Qt::Key_W, Qt::ShiftModifier);
         QCOMPARE(message->property("text").toString(), QString("Shift+W is already taken."));
         QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
         QCOMPARE(message->property("text").toString(), QString("Ctrl+C is already taken."));
+        // Arabic ت sits on J: Qt reads it as J too, so it's refused.
+        QTest::keyClick(window, Qt::Key(0x062A));
+        QVERIFY(message->property("text").toString().contains("Latin"));
         QCOMPARE(w.backend->saveShortcut(), QString("W"));
         // Esc keeps the old one and leaves the sheet open; then B it is.
         QTest::keyClick(window, Qt::Key_Escape);
@@ -3159,19 +3171,36 @@ private slots:
         QCOMPARE(readJson(dir.filePath("config.json")).value("shortcuts").toObject().value("save").toString(), QString("B"));
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!integrations->property("visible").toBool());
-        // B saves now, and W doesn't (an article not saved yet).
+        window->resize(1280, 800);
+        // B saves now, and W doesn't (an article not saved yet). Held
+        // down, it asks once.
         QTest::keyClick(window, Qt::Key_J);
-        const qsizetype before = server.saved.size();
+        const int before = server.saveRequests;
         QTest::keyClick(window, Qt::Key_W);
         QTest::qWait(100);
-        QCOMPARE(server.saved.size(), before);
-        QTest::keyClick(window, Qt::Key_B);
-        QTRY_COMPARE(server.saved.size(), before + 1);
+        QCOMPARE(server.saveRequests, before);
+        QTest::simulateEvent(window, true, Qt::Key_B, Qt::NoModifier, "b", false);
+        for (int i = 0; i < 3; ++i)
+            QTest::simulateEvent(window, true, Qt::Key_B, Qt::NoModifier, "b", true);
+        QTest::simulateEvent(window, false, Qt::Key_B, Qt::NoModifier, "b", false);
+        QTRY_COMPARE(server.saveRequests, before + 1);
+        QTest::qWait(200);
+        QCOMPARE(server.saveRequests, before + 1);
         QVERIFY(button->property("tip").toString().endsWith("  B"));
-        // Reset brings W back, and the file forgets it.
-        QCOMPARE(w.backend->setShortcut("save", QString()), QString());
+        // W and Shift+W can trade places, and one Reset brings both back.
+        QCOMPARE(w.backend->setShortcut("pick", "W"), QString());
+        QCOMPARE(w.backend->setShortcut("save", "Shift+W"), QString());
+        QMetaObject::invokeMethod(integrations, "open");
+        QTRY_VERIFY(integrations->property("opened").toBool());
+        auto *reset = item(window->contentItem(), "shortcutsReset");
+        QVERIFY(reset && reset->isVisible());
+        QMetaObject::invokeMethod(reset, "clicked");
         QCOMPARE(w.backend->saveShortcut(), QString("W"));
+        QCOMPARE(w.backend->pickShortcut(), QString("Shift+W"));
+        QVERIFY(!reset->isVisible());
         QVERIFY(!readJson(dir.filePath("config.json")).contains("shortcuts"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!integrations->property("visible").toBool());
 
         // The same dialog names a category afterwards, with a plain field.
         QMetaObject::invokeMethod(window, "newCategory");
@@ -3180,6 +3209,28 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    // A config edited by hand gets the panel's rules: a standard key, or
+    // one of Paper's own, leaves W and Shift+W for the run, file untouched.
+    void windowRefusesSavedShortcutsItUses() {
+        FakeMiniflux server;
+        server.seed();
+        for (const QJsonObject &keys : {QJsonObject{{"save", "Ctrl+C"}}, QJsonObject{{"save", "B"}, {"pick", "J"}}}) {
+            QTemporaryDir dir;
+            Window w(dir, &server, {{"shortcuts", keys}});
+            QVERIFY(w.window);
+            QCOMPARE(w.backend->saveShortcut(), QString("W"));
+            QCOMPARE(w.backend->pickShortcut(), QString("Shift+W"));
+            QCOMPARE(readJson(dir.filePath("config.json")).value("shortcuts").toObject(), keys);
+            QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+        }
+        // One that breaks nothing is kept.
+        QTemporaryDir dir;
+        Window w(dir, &server, {{"shortcuts", QJsonObject{{"save", "B"}, {"pick", "Ctrl+B"}}}});
+        QVERIFY(w.window);
+        QCOMPARE(w.backend->saveShortcut(), QString("B"));
+        QCOMPARE(w.backend->pickShortcut(), QString("Ctrl+B"));
     }
 
     void windowPicksFeedsToSubscribe() {

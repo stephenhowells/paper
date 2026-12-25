@@ -123,6 +123,9 @@ Popup {
                     delegate: ColumnLayout {
                         id: helpColumn
                         required property var modelData
+                        // The widest keys in the column set where its actions
+                        // start, so a long shortcut of your own never covers one.
+                        property real widestKeys: 0
                         Layout.alignment: Qt.AlignTop
                         spacing: Math.round(help.ui * 0.5)
 
@@ -134,8 +137,9 @@ Popup {
 
                                 // Each key as a keycap.
                                 Row {
-                                    Layout.preferredWidth: Math.round(help.ui * 7.8)
+                                    Layout.preferredWidth: Math.max(Math.round(help.ui * 7.8), helpColumn.widestKeys + Math.round(help.ui * 0.6))
                                     spacing: 4
+                                    onImplicitWidthChanged: helpColumn.widestKeys = Math.max(helpColumn.widestKeys, implicitWidth)
                                     Repeater {
                                         model: modelData.keys.split("  ")
                                         delegate: Rectangle {

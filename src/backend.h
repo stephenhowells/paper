@@ -262,10 +262,12 @@ public:
     Q_INVOKABLE QString shortcutText(int key, int modifiers) const;
     // A shortcut written another way (Shift+? for ?) as shortcutText has it.
     Q_INVOKABLE QString normalShortcut(const QString &sequence) const;
-    // Sets "save" or "pick" to the shortcut, or back to its default when
-    // empty. Empty when done, otherwise why not: the other one's key, or
-    // a standard one such as Ctrl+C.
+    // Sets "save" or "pick" to the shortcut. Empty when done, otherwise
+    // why not: the other one's key, or a standard one such as Ctrl+C.
     Q_INVOKABLE QString setShortcut(const QString &action, const QString &sequence);
+    // Both back to W and Shift+W; written to the config unless only for
+    // this run (a saved pair the window finds taken).
+    Q_INVOKABLE QString resetShortcuts(bool write = true);
     // Where Raindrop files what W saves: -1 for Unsorted.
     Q_INVOKABLE void setRaindropCollection(qint64 id, const QString &title);
     Q_INVOKABLE void loadRaindropCollections();
@@ -460,6 +462,8 @@ private:
     QHash<QString, QUrl> m_serviceServers{{QStringLiteral("reader"), QUrl(QStringLiteral("https://readwise.io"))},
                                           {QStringLiteral("raindrop"), QUrl(QStringLiteral("https://api.raindrop.io"))}};
     QString m_saveTarget;
+    QString shortcutRefusal(const QString &text) const;
+    QString storeShortcuts(const QString &save, const QString &pick, bool write);
     QString m_saveShortcut = QStringLiteral("W");
     QString m_pickShortcut = QStringLiteral("Shift+W");
     qint64 m_raindropCollection = -1;

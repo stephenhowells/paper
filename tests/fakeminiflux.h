@@ -78,6 +78,8 @@ public:
     bool raindropResult = true;
     // Holds every answer to a save this long, as a slow service.
     int saveDelayMs = 0;
+    // Every save Reader was asked for, the ones it had already included.
+    int saveRequests = 0;
     // Holds Raindrop's answer to a token check this long.
     int checkDelayMs = 0;
 
@@ -245,6 +247,7 @@ private:
             } else if (url.path() == "/api/v2/auth/") {
                 status = 204;
             } else if (method == "POST" && url.path() == "/api/v3/save/") {
+                ++saveRequests;
                 const QJsonObject article = QJsonDocument::fromJson(body).object();
                 const bool known = std::any_of(saved.begin(), saved.end(), [&](const QJsonObject &s) {
                     return s.value("url") == article.value("url");

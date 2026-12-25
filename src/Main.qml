@@ -316,6 +316,13 @@ ApplicationWindow {
         return false
     }
 
+    // Keys from a file edited by hand that one of Paper's own has are
+    // W and Shift+W until changed on the panel.
+    Component.onCompleted: {
+        if (win.shortcutTaken(backend.saveShortcut) || win.shortcutTaken(backend.pickShortcut))
+            backend.resetShortcuts(false)
+    }
+
     function pickSave() {
         if (!reader.hasArticle || !backend.canSave)
             return
@@ -506,8 +513,9 @@ ApplicationWindow {
         onActivated: reader.webPage.goForward()
     }
     // The reader's own keys for these, set on the Integrations sheet.
-    Shortcut { objectName: "saveShortcut"; sequence: backend.saveShortcut; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
-    Shortcut { objectName: "pickShortcut"; sequence: backend.pickShortcut; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.pickSave() }
+    // Held down, a key saves once.
+    Shortcut { objectName: "saveShortcut"; sequence: backend.saveShortcut; autoRepeat: false; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
+    Shortcut { objectName: "pickShortcut"; sequence: backend.pickShortcut; autoRepeat: false; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.pickSave() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.markAllRead() }
