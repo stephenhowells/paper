@@ -494,5 +494,7 @@ private:
     // Feeds showing a touch icon, which Miniflux's small one never replaces.
     QSet<qint64> m_sharpIcons;
     void showIcon(qint64 feedId, const QByteArray &bytes, bool sharp);
+    // Where a feed's icon is kept between runs, for this server.
+    QString iconFile(qint64 feedId, bool sharp) const;
     void loadTouchIcon(qint64 feedId, QList<QUrl> candidates, int session);
 };

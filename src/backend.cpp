@@ -1782,6 +1782,16 @@ void Backend::showIcon(qint64 id, const QByteArray &bytes, bool sharp) {
         return;
     if (sharp)
         m_sharpIcons.insert(id);
+    // Kept, so the next start shows it before the server answers.
+    if (QFile kept(iconFile(id, sharp)); !kept.open(QIODevice::ReadOnly) || kept.readAll() != bytes) {
+        kept.close();
+        QDir().mkpath(QFileInfo(kept).absolutePath());
+        QSaveFile file(kept.fileName());
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(bytes);
+            file.commit();
+        }
+    }
     // Feed ids repeat between servers, so the key names the session; a
     // sharper icon has a key of its own, so what shows the old one reloads.
     const QString key = QStringLiteral("%1-%2-%3").arg(sharp ? "touch" : "icon").arg(m_sessionNumber).arg(id);
@@ -1792,6 +1802,12 @@ void Backend::showIcon(qint64 id, const QByteArray &bytes, bool sharp) {
     m_entries.setFeedIcon(id, url);
     if (m_entryIndex >= 0 && m_entries.at(m_entryIndex).feedId == id)
         emit articleChanged();
+}
+
+QString Backend::iconFile(qint64 id, bool sharp) const {
+    // Feed ids repeat between servers, so the file names the server.
+    const QByteArray server = QCryptographicHash::hash(m_client.server().toString().toUtf8(), QCryptographicHash::Sha1).toHex().left(12);
+    return QStringLiteral("%1/icons/%2-%3-%4").arg(m_cacheDir, QString::fromLatin1(server)).arg(id).arg(sharp ? "touch" : "icon");
 }
 
 // A favicon is 16 or 32 px, blurred at the size Paper draws icons on a
@@ -2332,6 +2348,20 @@ void Backend::loadStart() {
         if (row.kind == Source::Category)
             m_categories.append(QVariantMap{{"id", row.id}, {"title", row.title}});
     m_sources.setRows(rows);
+    // The icons as last shown, the sharp one first; the server's come after.
+    for (const Source &row : std::as_const(rows)) {
+        if (row.kind != Source::Feed)
+            continue;
+        for (const bool sharp : {true, false}) {
+            QFile kept(iconFile(row.id, sharp));
+            if (kept.open(QIODevice::ReadOnly)) {
+                if (const QByteArray bytes = kept.readAll(); !QImage::fromData(bytes).isNull()) {
+                    showIcon(row.id, bytes, sharp);
+                    break;
+                }
+            }
+        }
+    }
     loadIcons(rows);
 
     const QJsonObject list = saved.value("list").toObject();

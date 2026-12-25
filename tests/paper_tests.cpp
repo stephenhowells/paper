@@ -1098,6 +1098,8 @@ private slots:
             backend->selectSource(backend->sources()->find(Source::Feed, 20));
             QTRY_VERIFY(!backend->listPending() && !backend->loading() && backend->entries()->rowCount() == 4);
             read = backend->entries()->at(0).id;
+            // The Margin's icon has come from the server.
+            QTRY_VERIFY(!backend->sources()->rowAt(backend->sources()->find(Source::Feed, 10)).value("icon").toString().isEmpty());
             backend->selectEntry(0);
             QTRY_VERIFY(!server.find(read)->value("status").toString().contains("unread"));
         }
@@ -1111,6 +1113,9 @@ private slots:
         QCOMPARE(backend.entries()->at(0).id, read);
         QVERIFY(!backend.entries()->at(0).unread);
         QVERIFY(backend.feedInfo(20).value("title").toString() == "Low Orbit");
+        // Its icon shows at once too; a feed that has none still has none.
+        QVERIFY(!backend.sources()->rowAt(backend.sources()->find(Source::Feed, 10)).value("icon").toString().isEmpty());
+        QVERIFY(backend.sources()->rowAt(backend.sources()->find(Source::Feed, 20)).value("icon").toString().isEmpty());
         QVERIFY(backend.loading());
         QTRY_VERIFY(backend.offline());
         QCOMPARE(backend.entries()->rowCount(), 4);
