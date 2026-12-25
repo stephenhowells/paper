@@ -20,6 +20,15 @@ Popup {
     // The item picked, and whether Shift was held.
     signal picked(var item, bool alternate)
 
+    // New items for the list shown, keeping what is typed and the row picked.
+    function update(items) {
+        const current = picker.matches[list.currentIndex]
+        const key = current ? JSON.stringify(current.value) : ""
+        picker.items = items
+        const at = picker.matches.findIndex((item) => JSON.stringify(item.value) === key)
+        list.currentIndex = Math.max(0, at)
+    }
+
     function show(items, label, emptyText) {
         picker.items = items
         picker.label = label

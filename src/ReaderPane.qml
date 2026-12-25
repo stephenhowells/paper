@@ -9,6 +9,8 @@ Item {
 
     property bool focused: false
     signal picked()
+    // A footnote closed: the keyboard goes back to reading.
+    signal noteClosed()
     // Asked for from the rail when the list is out of view.
     signal back()
     // Save (W), from the rail.
@@ -65,6 +67,11 @@ Item {
     readonly property int floorWidth: Math.round(baseMetrics.advanceWidth("abcdefghijklmnopqrstuvwxyz") * 2.07) + railSpace * 2
     // A figure shown across the pane (I, or a click on it).
     readonly property bool figureShown: figureView.index >= 0
+    readonly property bool noteShown: notePopup.visible
+    // A note picked from G L: shown below the top of the view.
+    function showNote(key) {
+        notePopup.show(backend.footnote(key), Qt.point(pane.width / 2, Math.round(pane.ui * 3)))
+    }
 
     // The place in the article: the text position on the line at the top
     // of the view, how far below the view's top that line sits, and the
@@ -564,7 +571,7 @@ Item {
                         notePopup.show(backend.footnote(link.slice(5)), at)
                     } else if (/^https?:/i.test(link))
                         pane.page = link
-                    else
+                    else if (/^mailto:/i.test(link))
                         Qt.openUrlExternally(link)
                 }
 
@@ -717,7 +724,6 @@ Item {
                 Connections {
                     target: web.item
                     ignoreUnknownSignals: true
-                    function onOpened(url) { pane.page = url.toString() }
                     function onDownloadAsked(url) { pane.downloadAsked(url) }
                 }
                 // Blanked once the sheet is away, which also stops its sound.
@@ -1193,28 +1199,53 @@ Item {
             notePopup.text = text
             const margin = Math.round(pane.ui)
             notePopup.x = Math.max(margin, Math.min(at.x - notePopup.width / 2, pane.width - notePopup.width - margin))
-            // Below the number, or above it near the bottom.
+            // Below the number, or above it near the bottom; never taller
+            // than the pane, scrolling inside instead.
+            const height = Math.min(notePopup.implicitHeight, pane.height - margin * 2)
             const below = at.y + Math.round(pane.ui * 1.2)
-            notePopup.y = below + notePopup.implicitHeight < pane.height - margin ? below
-                                                                                : Math.max(margin, at.y - notePopup.implicitHeight - Math.round(pane.ui * 1.2))
+            notePopup.y = below + height < pane.height - margin ? below
+                                                                : Math.max(margin, at.y - height - Math.round(pane.ui * 1.2))
+            noteFlick.contentY = 0
             notePopup.open()
         }
         width: Math.min(Math.round(pane.body * 24), pane.width - Math.round(pane.ui * 2))
+        height: Math.min(implicitHeight, pane.height - Math.round(pane.ui * 2))
         padding: Math.round(pane.ui * 1.1)
         topPadding: Math.round(pane.ui * 0.9)
         bottomPadding: Math.round(pane.ui * 0.9)
+        // It has the keyboard: Esc closes it, the arrows scroll it, and the
+        // reader has the keyboard back after.
+        focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onClosed: {
+            pane.picked()
+            pane.noteClosed()
+        }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutQuad } }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 90 } }
-        contentItem: Text {
-            objectName: "noteText"
-            text: notePopup.text
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            font.family: pane.readingFamily
-            font.pixelSize: Math.round(pane.body * 0.85)
-            lineHeight: 1.12
-            color: pane.fg
+        contentItem: Flickable {
+            id: noteFlick
+            implicitHeight: noteText.implicitHeight
+            contentHeight: noteText.implicitHeight
+            contentWidth: width
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            focus: true
+            Keys.onDownPressed: noteFlick.contentY = Math.min(noteFlick.contentHeight - noteFlick.height, noteFlick.contentY + pane.body * 2)
+            Keys.onUpPressed: noteFlick.contentY = Math.max(0, noteFlick.contentY - pane.body * 2)
+            Text {
+                id: noteText
+                objectName: "noteText"
+                width: noteFlick.width
+                text: notePopup.text
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                font.family: pane.readingFamily
+                font.pixelSize: Math.round(pane.body * 0.85)
+                lineHeight: 1.12
+                color: pane.fg
+            }
+            WheelScroll { flickable: noteFlick }
         }
         background: Rectangle {
             color: theme.background

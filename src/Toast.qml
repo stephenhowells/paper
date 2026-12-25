@@ -33,8 +33,8 @@ Rectangle {
     objectName: "toast"
     width: Math.min(label.implicitWidth + (actionLabel.visible ? actionLabel.implicitWidth + ui * 1.2 : 0) + ui * 2.4,
                     (parent ? parent.width : 600) - 48)
-    height: label.implicitHeight + ui * 1.2
-    radius: Math.min(theme.corner, height / 2)
+    height: Math.max(label.height, actionLabel.visible ? actionLabel.implicitHeight : 0) + ui * 1.2
+    radius: theme.corner
     color: theme.light ? Qt.darker(theme.background, 1.08) : Qt.lighter(theme.background, 1.6)
     border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
     opacity: toast.shown ? 1 : 0
@@ -49,27 +49,44 @@ Rectangle {
             objectName: "toastText"
             width: Math.min(implicitWidth, toast.width - toast.ui * 2.4
                             - (actionLabel.visible ? actionLabel.implicitWidth + toast.ui * 1.2 : 0))
+            // An error keeps its reason and what to do: it wraps, to three lines.
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
             elide: Text.ElideRight
             textFormat: Text.PlainText
             color: toast.error ? theme.colors.red : theme.foreground
         }
-        Label {
+        // A button, so the keyboard reaches it too (Tab, then Space).
+        AbstractButton {
             id: actionLabel
             objectName: "toastAction"
+            anchors.verticalCenter: parent.verticalCenter
             visible: toast.actionText !== ""
-            textFormat: Text.PlainText
+            focusPolicy: Qt.TabFocus
             text: toast.actionText
-            font.weight: Font.DemiBold
-            color: theme.legible(theme.accent, toast.color)
+            Accessible.name: toast.actionText
+            padding: 4
+            contentItem: Label {
+                textFormat: Text.PlainText
+                text: actionLabel.text
+                font.weight: Font.DemiBold
+                color: theme.legible(theme.accent, toast.color)
+            }
+            background: Rectangle {
+                radius: theme.corner
+                color: "transparent"
+                border.width: 2
+                border.color: theme.legible(theme.accent, toast.color)
+                visible: actionLabel.visualFocus
+            }
             HoverHandler { cursorShape: Qt.PointingHandCursor }
-            TapHandler {
-                onTapped: {
-                    const action = toast.action
-                    toast.shown = false
-                    toast.dropAction()
-                    if (action)
-                        action()
-                }
+            Keys.onReturnPressed: actionLabel.clicked()
+            onClicked: {
+                const action = toast.action
+                toast.shown = false
+                toast.dropAction()
+                if (action)
+                    action()
             }
         }
     }

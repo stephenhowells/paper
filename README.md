@@ -44,7 +44,7 @@ It runs on any Arch desktop, and is tuned for [Omarchy](https://omarchy.org): th
   </tr>
   <tr>
     <td valign="top"><strong>Full text when the feed is short.</strong><br><code>F</code> fetches the whole article through Miniflux, and <strong>Always Full Text</strong> does it for every article in a feed.</td>
-    <td valign="top"><strong>The web, in the reading pane.</strong><br><code>V</code> slides the original in over the article; <code>Esc</code> or a swipe sends it away. <code>W</code> saves it to Readwise Reader.</td>
+    <td valign="top"><strong>The web, in the reading pane.</strong><br><code>V</code> slides the original in over the article, in Paper's light or dark; <code>Esc</code> or a swipe sends it away. <code>W</code> saves it to Readwise Reader or Raindrop.</td>
   </tr>
 </table>
 
@@ -85,7 +85,20 @@ cd paper/packaging/aur && makepkg -si
 
 The address and key are saved in `~/.config/paper-reader/config.json`, which only you can read (the file is `0600` and its folder `0700`). To use another server, open the menu (`O`) and choose **Change Server…**.
 
-To send articles to Readwise Reader, open the menu and choose **Connect Readwise Reader…**, then paste the token from [readwise.io/access_token](https://readwise.io/access_token). Paper checks it with Readwise and keeps it in the same file. The Reader button in the article's margin and the `W` shortcut appear only once an account is connected.
+If your desktop runs a keyring (GNOME Keyring, KeePassXC or another Secret Service) and it is unlocked, Paper keeps the key there instead and the file holds only the address. Paper never starts a keyring or asks you to unlock one; without one, the file is used.
+
+### Integrations
+
+Open the menu (`O`) and choose **Integrations…** to save articles elsewhere:
+
+- **Readwise Reader**: paste the token from [readwise.io/access_token](https://readwise.io/access_token).
+- **Raindrop.io**: in [Raindrop's integrations settings](https://app.raindrop.io/settings/integrations), create an app and copy its test token. Articles go to **Unsorted**, or a collection you choose in the same sheet.
+
+Paper checks each token before keeping it. `W` saves the article you're reading to the one chosen as **W saves here**, and `Shift+W` saves just this one somewhere else, any Raindrop collection included. The answer names the article: **Saved**, **Already in Reader**, or, after a timeout, **Couldn't confirm**, which never saves twice on its own. A token the service no longer accepts offers **Reconnect**. The save button in the article's margin and the `W` keys appear only once a service is connected.
+
+### From the command line and links
+
+Paper runs once per session: starting it again brings the window forward. `paper-reader --starred` opens Starred, and `paper-reader --subscribe <address>` (or a `feed:` link, which Paper handles) opens the subscribe dialog already looking for feeds. `paper-reader --help` lists the options and `man paper-reader` has the rest.
 
 ## Keyboard
 
@@ -108,20 +121,22 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `Z` | Undo the last Mark as Read, for a few seconds after it |
 | `V` | Show the original in the reading pane (`V` or `Esc` again goes back to the article) |
 | `Shift+V` | Open the original, or the page shown, in your browser |
-| `C` | Copy the link |
+| `C` | Copy the article's link, or the address of the page shown |
+| `Alt+Left` / `Alt+Right` | Back or forward in the page shown; back from the first page returns to the article |
 | `G` then `L` | Open a link in the article by typing part of it (`Shift+Enter` opens it in your browser) |
 | `I` | Show a picture full size: `+` and `-` zoom, the arrows pan, `J` and `K` step through the pictures, `Esc` puts it back. A click on a picture does the same |
 | `Ctrl+F` | Find words in the article, or in the page shown: `Enter` and `Shift+Enter` step through the matches, `Esc` goes back to where you were, `Ctrl+Enter` stays at the match |
 | `Ctrl` `+`, `-`, `0` | Larger, smaller or the usual reading size, kept between sessions |
-| `W` | Send to Readwise Reader (once connected) |
+| `W` | Save to Readwise Reader or Raindrop (once connected) |
+| `Shift+W` | Save this article somewhere else, or to another Raindrop collection |
 | `F` | Fetch the full article through Miniflux |
 | `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
-| `/` | Search all articles (`Esc` clears it) |
+| `/` | Search all articles (`Esc` clears it and goes back to the article you were reading) |
 | `Esc` | Close the page and go back to the article, even when the page has the keyboard. With one pane showing, go back a pane: the article to its list, the list to the sources |
 | `N` | Subscribe to a feed or a website |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |
-| `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, change server, connect Readwise Reader |
+| `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, change server, integrations |
 | `1` `2` `3` | Show one, two or three panes |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
@@ -141,12 +156,13 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **Mark as Read acts at once.** `A`, `Shift+A` and the menus' **Mark All as Read** change only the unread articles there were to see, and `Z`, or **Undo** at the foot of the window, puts back exactly those for a few seconds.
 - **Your place is kept.** Paper remembers where you were in each article, even after you quit, and returns there when you come back to it. It keeps the last 400 in `~/.cache/paper-reader/places.json`. Resizing the window, changing the reading size, switching to the full text with `F` or a picture arriving above you keeps the line you were reading where it was.
 - **Coming back** to the window after two minutes or more reloads the counts, and the article list when no article is open, without asking Miniflux to fetch the feeds. `R` still does that.
+- **Technical articles read well.** Code sits on a rounded ground and wraps inside the column; tables get hairline rules and figures that line up; a footnote's number opens the note where you are, without losing your place.
 - **The article** is sanitized before it is shown: an allow-list of tags and attributes, links only to `http`, `https` and `mailto`, and no scripts, styles, forms or frames. A YouTube or Vimeo embed becomes a link to the video. Images load in the background and are drawn no wider than the column.
 - **Pictures are kept** in `~/.cache/paper-reader`. Those in the articles listed download in the background before you open them, and thumbnails are kept once shown, so moving around is quick and what you've seen stays readable offline. The cache keeps the most recent 512 MB of pictures and 128 MB of thumbnails.
 - **Light and dark** follow the Omarchy theme, or Paper's own palette elsewhere. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
 - **Offline**, whatever has loaded stays readable. An action that fails, such as marking read, is undone and reported at the foot of the window, never silently dropped.
 
-Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.
+Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. They see Paper's light or dark as their preferred color scheme; on desktops that don't let an app choose its scheme, such as Hyprland, a switch with `D` reaches pages from the next start. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.
 
 ## Build from source
 

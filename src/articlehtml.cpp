@@ -283,8 +283,7 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         if (token.type == Token::Text) {
             out += escapeText(token.text);
             for (Capture &capture : captures)
-                if (capture.text.size() < 2000)
-                    capture.text += token.text;
+                capture.text += token.text.left(std::max<qsizetype>(0, 2000 - capture.text.size()));
             return;
         }
         if (!captures.isEmpty() && !token.selfClosing && !voidElements().contains(token.name)) {
@@ -375,10 +374,15 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         if (tag == "a") {
             const QString href = token.attribute("href");
             const QUrl url = resolve(href, base);
-            // A link within the article, kept for now as #id.
+            // A link within the article, kept for now as #id, marked when
+            // it says it is a footnote's.
             if (const QString fragment = url.fragment(QUrl::FullyDecoded);
-                !fragment.isEmpty() && (href.trimmed().startsWith('#') || (page.isValid() && url.adjusted(QUrl::RemoveFragment) == page)))
+                !fragment.isEmpty() && (href.trimmed().startsWith('#') || (page.isValid() && url.adjusted(QUrl::RemoveFragment) == page))) {
+                const QString hints = (token.attribute("class") + ' ' + token.attribute("rel") + ' ' + token.attribute("role")).toLower();
                 attributes += QStringLiteral(" href=\"#%1\"").arg(escapeAttribute(fragment));
+                if (hints.contains("footnote") || hints.contains("noteref") || hints.contains("fnref"))
+                    attributes += QStringLiteral(" class=\"fnref\"");
+            }
             else if (isWebUrl(url) || (url.scheme() == "mailto" && !url.path().isEmpty()))
                 attributes += QStringLiteral(" href=\"%1\"").arg(escapeAttribute(url.toString(QUrl::FullyEncoded)));
         } else if (tag == "td" || tag == "th") {
@@ -399,27 +403,45 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         out += "<" + tag + attributes + ">";
     });
 
-    // A link to a note opens it as note:id. One back from a note (↩) has
-    // nowhere to go in a popover, so it goes; any other loses its href.
-    static const QRegularExpression inPage(QStringLiteral("<a href=\"#([^\"]*)\">([^<]*)</a>"));
+    // A footnote's number, a link within the page set as a superscript (or
+    // around one) or marked as a footnote's, opens its note as note:N. One
+    // back from a note (↩) has nowhere to go in a popover, so it goes. Any
+    // other link within the page, such as a table of contents, goes to that
+    // place in the original.
+    static const QRegularExpression inPage(QStringLiteral("<a href=\"#([^\"]*)\"( class=\"fnref\")?>(.*?)</a>"),
+                                           QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression arrows(QStringLiteral("^[\\s\\x{21A9}\\x{21B5}\\x{2934}\\x{FE0E}\\x{FE0F}]*$"),
                                            QRegularExpression::UseUnicodePropertiesOption);
     static const QRegularExpression strayArrows(QStringLiteral("[\\x{21A9}\\x{21B5}\\x{2934}][\\x{FE0E}\\x{FE0F}]?"));
+    static const QRegularExpression tags(QStringLiteral("<[^>]*>"));
+    QHash<QString, QString> keys; // the note each id became, once
     QString linked;
     qsizetype last = 0;
     for (auto it = inPage.globalMatch(out); it.hasNext();) {
         const QRegularExpressionMatch match = it.next();
+        const QString inner = match.captured(3);
         linked += QStringView(out).mid(last, match.capturedStart() - last);
         last = match.capturedEnd();
         const QString id = decodeEntities(match.captured(1));
+        const bool back = arrows.match(decodeEntities(QString(inner).remove(tags))).hasMatch();
+        if (back)
+            continue;
+        const bool superscript = inner.contains(QLatin1String("<sup>")) || linked.endsWith(QLatin1String("<sup>"));
         const QString note = targets.value(id).remove(strayArrows).simplified();
-        const bool back = arrows.match(decodeEntities(match.captured(2))).hasMatch();
-        if (!note.isEmpty() && !back) {
-            const QString key = QString::number(result.notes.size());
-            result.notes.insert(key, note);
-            linked += QStringLiteral("<a class=\"note\" href=\"note:%1\">%2</a>").arg(key, match.captured(2));
-        } else if (!back) {
-            linked += match.captured(2);
+        if (!note.isEmpty() && (superscript || !match.captured(2).isEmpty())) {
+            QString key = keys.value(id);
+            if (key.isEmpty()) {
+                key = QString::number(result.notes.size());
+                keys.insert(id, key);
+                result.notes.insert(key, note);
+            }
+            linked += QStringLiteral("<a class=\"note\" href=\"note:%1\">%2</a>").arg(key, inner);
+        } else if (isWebUrl(page)) {
+            QUrl there = page;
+            there.setFragment(id);
+            linked += QStringLiteral("<a href=\"%1\">%2</a>").arg(escapeAttribute(there.toString(QUrl::FullyEncoded)), inner);
+        } else {
+            linked += inner;
         }
     }
     if (last > 0) {

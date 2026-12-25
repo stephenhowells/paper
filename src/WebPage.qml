@@ -9,9 +9,6 @@ Item {
     id: page
 
     property url url
-    // A link meant for a new window, to show here in place of this page;
-    // the reader decides, so the page's address has one owner.
-    signal opened(url url)
     // A download, for the desktop's browser once the user says so.
     signal downloadAsked(url url)
     // The keyboard is in the page, so the keys that move around in it are its own.
@@ -132,10 +129,12 @@ Item {
         }
         // A link clicked to open in a new window opens here instead; a
         // window a page opens by itself, a pop-up, opens nowhere.
+        // As an ordinary click: it joins this page's history, so Alt+Left
+        // comes back.
         onNewWindowRequested: (request) => {
             const scheme = request.requestedUrl.toString().split(":")[0].toLowerCase()
             if (request.userInitiated && (scheme === "http" || scheme === "https"))
-                page.opened(request.requestedUrl)
+                view.runJavaScript("location.href = " + JSON.stringify(request.requestedUrl.toString()))
         }
     }
 

@@ -16,7 +16,7 @@ const QString Service = QStringLiteral("org.freedesktop.secrets");
 const QString ServicePath = QStringLiteral("/org/freedesktop/secrets");
 const QString ServiceInterface = QStringLiteral("org.freedesktop.Secret.Service");
 // Local calls: a keyring that takes longer than this isn't one to wait on.
-constexpr int Timeout = 2000;
+constexpr int Timeout = 1000;
 
 // The Secret Service's secret: session, parameters, value, content type.
 struct Secret {

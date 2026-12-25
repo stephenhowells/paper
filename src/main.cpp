@@ -75,9 +75,16 @@ int main(int argc, char *argv[]) {
         // Lets the compositor bring that window forward for this launch.
         if (const QString token = qEnvironmentVariable("XDG_ACTIVATION_TOKEN"); !token.isEmpty())
             forwarded.insert("activation", token);
-        if (instance.forward(forwarded))
+        switch (instance.claim(forwarded)) {
+        case Instance::Forwarded:
             return 0;
-        instance.listen();
+        case Instance::Uncertain:
+            // Another Paper runs but didn't answer: never two writing at once.
+            qWarning("paper-reader: another Paper is running but didn't answer.");
+            return 1;
+        case Instance::Primary:
+            break;
+        }
     }
 
     // Tells the image cache whether the network is up (NetworkManager).

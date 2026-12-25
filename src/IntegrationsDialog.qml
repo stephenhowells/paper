@@ -12,8 +12,12 @@ Dialog {
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property int connectedCount: backend.services.filter((s) => s.connected).length
+    // Shift+W has somewhere else to go: another service, or a collection.
+    readonly property bool shiftHasElsewhere: backend.saveTarget === "raindrop"
     // Asks the window for a token, in its own dialog.
     signal connectRequested(string id)
+    // The service whose row asked, to give the keyboard back to.
+    property string returnTo
 
     anchors.centerIn: Overlay.overlay
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, theme.light ? 0.25 : 0.55) }
@@ -40,10 +44,33 @@ Dialog {
     onOpened: {
         if (backend.services.some((s) => s.id === "raindrop" && s.connected))
             backend.loadRaindropCollections()
-        done.forceActiveFocus()
+        const row = backend.services.findIndex((s) => s.id === dialog.returnTo)
+        dialog.returnTo = ""
+        const button = row >= 0 ? services.itemAt(row)?.children.find((child) => child.objectName === "connectButton") : null
+        if (button)
+            button.forceActiveFocus(Qt.TabFocusReason)
+        else
+            done.forceActiveFocus()
+    }
+
+    // Whatever the keyboard reaches comes into view.
+    Connections {
+        target: dialog.visible ? dialog.contentItem.Window.window : null
+        function onActiveFocusItemChanged() {
+            const item = dialog.contentItem.Window.window.activeFocusItem
+            if (!item || !sheet.contentItem || !rows.contains(rows.mapFromItem(item, 0, 0)))
+                return
+            const top = item.mapToItem(rows, 0, 0).y
+            const margin = Math.round(dialog.ui * 0.6)
+            if (top - margin < sheet.contentY)
+                sheet.contentY = Math.max(0, top - margin)
+            else if (top + item.height + margin > sheet.contentY + sheet.height)
+                sheet.contentY = Math.min(sheet.contentHeight - sheet.height, top + item.height + margin - sheet.height)
+        }
     }
 
     contentItem: Flickable {
+        id: sheet
         implicitHeight: rows.implicitHeight
         contentHeight: rows.implicitHeight
         contentWidth: width
@@ -58,6 +85,7 @@ Dialog {
             LayoutMirroring.childrenInherit: true
 
             Repeater {
+                id: services
                 model: backend.services
                 delegate: RowLayout {
                     id: service
@@ -102,10 +130,18 @@ Dialog {
                             Layout.fillWidth: true
                             Layout.topMargin: Math.round(dialog.ui * 0.3)
                             visible: service.connected && service.modelData.id === "raindrop"
-                            model: [{ id: -1, title: qsTr("Unsorted") }].concat(backend.raindropCollections)
+                            // The one chosen is in the list even before it loads.
+                            model: {
+                                const chosen = service.modelData.collectionId ?? -1
+                                const list = backend.raindropCollections.slice()
+                                if (chosen !== -1 && !list.some((c) => c.id === chosen))
+                                    list.unshift({ id: chosen, title: service.modelData.collection })
+                                return [{ id: -1, title: qsTr("Unsorted") }].concat(list)
+                            }
                             textRole: "title"
                             valueRole: "id"
-                            displayText: qsTr("Collection: %1").arg(service.modelData.collection ?? "")
+                            currentIndex: Math.max(0, collection.model.findIndex((c) => c.id === (service.modelData.collectionId ?? -1)))
+                            displayText: qsTr("Collection: %1").arg(collection.currentText)
                             Material.roundedScale: theme.corner
                             Accessible.name: qsTr("Raindrop collection")
                             background: Rectangle {
@@ -142,14 +178,17 @@ Dialog {
                                 backend.setRaindropCollection(chosen.id, chosen.title)
                             }
                         }
-                        // With two connected, which one W uses.
-                        CheckBox {
+                        // With two connected, which one W uses: one choice,
+                        // so a radio in each row.
+                        RadioButton {
                             objectName: "defaultBox"
                             Layout.leftMargin: -Math.round(dialog.ui * 0.5)
                             visible: service.connected && dialog.connectedCount > 1
                             text: qsTr("W saves here")
+                            autoExclusive: false
                             checked: service.modelData.isDefault
                             Material.accent: theme.accent
+                            Accessible.name: qsTr("W saves to %1").arg(service.modelData.name)
                             onClicked: {
                                 backend.setSaveTarget(service.modelData.id)
                                 checked = Qt.binding(() => service.modelData.isDefault)
@@ -158,6 +197,7 @@ Dialog {
                     }
 
                     Button {
+                        id: connectButton
                         objectName: "connectButton"
                         Layout.alignment: Qt.AlignTop
                         flat: true
@@ -177,8 +217,9 @@ Dialog {
                 wrapMode: Text.Wrap
                 font.pixelSize: Math.round(dialog.ui * 0.86)
                 color: theme.quiet(0.62, theme.background, 4.5)
-                text: backend.saveTarget !== ""
+                text: backend.saveTarget !== "" && (dialog.connectedCount > 1 || shiftHasElsewhere)
                       ? qsTr("W saves to %1. Shift+W saves one article somewhere else.").arg(backend.saveTargetName)
+                      : backend.saveTarget !== "" ? qsTr("W saves to %1.").arg(backend.saveTargetName)
                       : backend.canSave ? qsTr("Choose where W saves. Shift+W asks each time.")
                       : qsTr("Connect a service, and W saves the article you're reading to it.")
             }

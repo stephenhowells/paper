@@ -54,11 +54,13 @@ ApplicationWindow {
     readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown
                                    || subscribeDialog.visible || confirm.visible || help.visible
                                    || optionsMenu.visible || feedMenu.visible || categoryMenu.visible || listMenu.visible
-                                   || nameDialog.visible || picker.visible || editFeed.visible || integrations.visible || reader.figureShown
+                                   || nameDialog.visible || picker.visible || editFeed.visible || integrations.visible || reader.figureShown || reader.noteShown
     // A page with the keyboard keeps the keys that move around in it; the
     // letters and numbers stay Paper's, and a field in the page claims
     // every key while it's being typed in.
+    // A button reached with the keyboard takes Space and Return for itself.
     readonly property bool paging: !win.typing && !reader.webFocused
+                                   && (win.activeFocusItem as Control)?.visualFocus !== true
 
     // Marks, stars and exports on their way finish before Paper quits.
     // The window stays meanwhile, so a failure can still be read.
@@ -162,7 +164,9 @@ ApplicationWindow {
             return
         const items = backend.articleLinks().map((link) => ({
             title: link.text, detail: link.host, value: { kind: "link", url: link.url }
-        }))
+        })).concat(backend.footnotes().map((note) => ({
+            title: note.text, detail: qsTr("Note %1").arg(note.number), glyph: "", value: { kind: "note", key: note.key }
+        })))
         picker.show(items, qsTr("Open a link"), qsTr("This article has no links."))
     }
 
@@ -175,12 +179,19 @@ ApplicationWindow {
             win.focusPane = 1
         } else if (value.kind === "save") {
             backend.save(value.id, value.collection, value.title ?? "")
+        } else if (value.kind === "note") {
+            if (!win.paneShown(2))
+                win.focusPane = 2
+            reader.showNote(value.key)
         } else if (value.kind === "link") {
-            // Web pages open here, or with Shift in the desktop's browser.
-            if (alternate || !/^https?:/i.test(value.url)) {
+            // Web pages open here, or with Shift in the desktop's browser;
+            // mail goes to the desktop. Nothing else opens.
+            if (/^mailto:/i.test(value.url) || (alternate && /^https?:/i.test(value.url))) {
                 Qt.openUrlExternally(value.url)
                 return
             }
+            if (!/^https?:/i.test(value.url))
+                return
             if (!win.paneShown(2))
                 win.focusPane = 2
             reader.page = value.url
@@ -207,6 +218,7 @@ ApplicationWindow {
     function newCategory() {
         nameDialog.ask(qsTr("New Category"), "", qsTr("Create"), (name) => {
             nameDialog.busy = true
+            nameDialog.kind = "category"
             nameDialog.request = backend.createCategory(name)
         })
     }
@@ -216,22 +228,31 @@ ApplicationWindow {
         // typed if it is refused.
         nameDialog.ask(qsTr("Rename Category"), title, qsTr("Rename"), (name) => {
             nameDialog.busy = true
+            nameDialog.kind = "category"
             nameDialog.request = backend.renameCategory(id, name)
         })
     }
 
     // A service, connected by its token, which the service checks before
     // Paper keeps it.
+    // Asked from the Integrations sheet, which steps aside for it and comes
+    // back when it closes, connected or not.
     function connectService(id) {
         const reader = id === "reader"
+        nameDialog.returnTo = integrations.visible ? integrations : null
+        if (nameDialog.returnTo) {
+            integrations.returnTo = id
+            integrations.close()
+        }
         nameDialog.ask(reader ? qsTr("Connect Readwise Reader") : qsTr("Connect Raindrop"), "", qsTr("Connect"), (token) => {
             nameDialog.busy = true
+            nameDialog.kind = "service"
             nameDialog.request = backend.connectService(id, token)
         }, {
             label: reader ? qsTr("Access token") : qsTr("Test token"),
             secret: true,
             note: reader ? qsTr("Copy your token from %1.").arg("<a href=\"https://readwise.io/access_token\">readwise.io/access_token</a>")
-                         : qsTr("In %1, create an app and copy its test token.").arg("<a href=\"https://app.raindrop.io/settings/integrations\">Raindrop's integrations</a>")
+                         : qsTr("In %1, create an app and copy its test token.").arg("<a href=\"https://app.raindrop.io/settings/integrations\">" + qsTr("Raindrop's integrations") + "</a>")
         })
     }
 
@@ -252,18 +273,54 @@ ApplicationWindow {
             win.showNormal()
         win.raise()
         win.requestActivate()
-        if (win.setupShown)
+        // Kept through setup, and until the sources have arrived.
+        win.pendingRequest = Object.assign({}, win.pendingRequest ?? {}, request)
+        win.takeRequest()
+    }
+    property var pendingRequest: null
+    function takeRequest() {
+        const request = win.pendingRequest
+        if (!request || win.setupShown || backend.sources.count < 3)
             return
-        if (request.starred)
+        win.pendingRequest = null
+        if (request.starred) {
             backend.selectSource(1)
+            // Its articles, in view however many panes show, as from the picker.
+            win.panes = Math.max(win.panes, 2)
+            win.focusPane = 1
+        }
         if (request.subscribe)
             subscribeDialog.openWith(request.subscribe)
     }
+    Connections {
+        target: backend.sources
+        function onCountChanged() { win.takeRequest() }
+    }
+    onSetupShownChanged: win.takeRequest()
 
     // Shift+W: anywhere connected, once; for Raindrop, any collection by name.
     function pickSave() {
         if (!reader.hasArticle || !backend.canSave)
             return
+        picker.show(win.saveItems(), qsTr("Save to"), qsTr("Nothing matches."))
+        win.savePicking = true
+        // Fresh: the list shown takes them in as they come.
+        if (backend.services.some((s) => s.id === "raindrop" && s.connected))
+            backend.loadRaindropCollections()
+    }
+    property bool savePicking: false
+    Connections {
+        target: picker
+        function onClosed() { win.savePicking = false }
+    }
+    Connections {
+        target: backend
+        function onRaindropCollectionsChanged() {
+            if (win.savePicking && picker.visible)
+                picker.update(win.saveItems())
+        }
+    }
+    function saveItems() {
         const items = []
         for (const service of backend.services) {
             if (!service.connected)
@@ -282,14 +339,12 @@ ApplicationWindow {
                 items.push({ title: collection.title, detail: service.name, glyph: "raindrop",
                              value: { kind: "save", id: "raindrop", collection: collection.id, title: collection.title } })
         }
-        picker.show(items, qsTr("Save to"), qsTr("Nothing matches."))
-        // Fresh for next time, and for this list if they come in time.
-        if (backend.services.some((s) => s.id === "raindrop" && s.connected))
-            backend.loadRaindropCollections()
+        return items
     }
 
-    function categoryAnswered(request, error) {
-        if (!nameDialog.visible || request !== nameDialog.request)
+    // Categories and services count their requests apart.
+    function categoryAnswered(kind, request, error) {
+        if (!nameDialog.visible || kind !== nameDialog.kind || request !== nameDialog.request)
             return
         nameDialog.busy = false
         if (error !== "")
@@ -531,9 +586,9 @@ ApplicationWindow {
         function onNotice(text, error) { toast.show(text, error) }
         function onUndoOffered(text) { toast.show(text, false, qsTr("Undo") + "  Z", () => backend.undoMarkRead(), 8000) }
         function onUndoableChanged() { if (!backend.undoable) toast.dropAction() }
-        function onCategoryCreated(request, id, error) { win.categoryAnswered(request, error) }
-        function onCategoryRenamed(request, error) { win.categoryAnswered(request, error) }
-        function onServiceConnectFinished(request, error) { win.categoryAnswered(request, error) }
+        function onCategoryCreated(request, id, error) { win.categoryAnswered("category", request, error) }
+        function onCategoryRenamed(request, error) { win.categoryAnswered("category", request, error) }
+        function onServiceConnectFinished(request, error) { win.categoryAnswered("service", request, error) }
         function onServiceNeedsReconnect(id, text) { toast.show(text, true, qsTr("Reconnect"), () => win.connectService(id), 10000) }
         // A subscription the dialog no longer waits on still reports failure.
         function onSubscribeFinished(request, error, added) {
@@ -638,6 +693,7 @@ ApplicationWindow {
                 focused: win.focusPane === 2
                 canGoBack: !win.paneShown(1)
                 onPicked: win.focusPane = 2
+                onNoteClosed: win.contentItem.forceActiveFocus()
                 onBack: win.moveFocus(-1)
                 onSaveAsked: win.save()
                 onDownloadAsked: (url) => confirm.ask(qsTr("Download this file?"),
@@ -918,8 +974,23 @@ ApplicationWindow {
     NameDialog {
         id: nameDialog
         objectName: "nameDialog"
-        // The request this dialog waits on.
+        // The request this dialog waits on, and whose it is.
         property int request: -1
+        property string kind
+        // The sheet it was asked from, to go back to.
+        property var returnTo: null
+        onAboutToShow: nameDialog.request = -1
+        onClosed: {
+            // A token check let go is dropped, even if it answers yes later.
+            if (nameDialog.kind === "service" && nameDialog.busy)
+                backend.cancelServiceConnect()
+            nameDialog.request = -1
+            nameDialog.kind = ""
+            const back = nameDialog.returnTo
+            nameDialog.returnTo = null
+            if (back)
+                back.open()
+        }
     }
     HelpOverlay { id: help; objectName: "help" }
     PickerDialog {

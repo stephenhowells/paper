@@ -10,6 +10,8 @@ Button {
     id: button
 
     highlighted: true
+    Keys.onReturnPressed: button.clicked()
+    Keys.onEnterPressed: button.clicked()
     Material.roundedScale: theme.corner
 
     background: Rectangle {

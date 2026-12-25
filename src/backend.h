@@ -216,6 +216,15 @@ public:
     Q_INVOKABLE QVariantMap decorations(QQuickItem *text) const;
     // The text of the footnote a note:key link opens.
     Q_INVOKABLE QString footnote(const QString &key) const { return m_sanitized.notes.value(key); }
+    // Every note the article cites: {key, number, text}, in order.
+    Q_INVOKABLE QVariantList footnotes() const {
+        QVariantList list;
+        for (int i = 0; i < m_sanitized.notes.size(); ++i) {
+            const QString key = QString::number(i);
+            list.append(QVariantMap{{"key", key}, {"number", i + 1}, {"text", m_sanitized.notes.value(key)}});
+        }
+        return list;
+    }
     // Every article of the feed in its full text, fetched by Miniflux from
     // its site, or back to the feed's own; the ones stored already too.
     Q_INVOKABLE void setFullText(qint64 feedId, bool on);
@@ -238,6 +247,8 @@ public:
     QVariantList raindropCollections() const { return m_raindropCollections; }
     Q_INVOKABLE int connectService(const QString &id, const QString &token);
     Q_INVOKABLE void disconnectService(const QString &id);
+    // A token check let go: its answer, when it comes, is dropped.
+    Q_INVOKABLE void cancelServiceConnect();
     // Which service W saves to.
     Q_INVOKABLE void setSaveTarget(const QString &id);
     // Where Raindrop files what W saves: -1 for Unsorted.
@@ -455,11 +466,19 @@ private:
     bool m_useKeyring = false;
     QSet<QString> m_keyringKeys;
     QString keyringAccount(const QString &key) const;
+    static QString tokenKey(const QString &id);
+    static QJsonValue keyringList(const QSet<QString> &keys);
+    bool stageSecret(const QString &key, const QString &value, const QString &account, QSet<QString> &keys,
+                     QJsonObject &changes) const;
+    QJsonObject accountChanges(QSet<QString> &keys, QList<QPair<QString, QString>> &retire) const;
+    // Where the Miniflux key is kept in the keyring.
+    QString m_apiKeyAccount;
+    // Services connected, but whose token is in a keyring that isn't open.
+    QSet<QString> m_unavailable;
+    int m_collectionsGeneration = 0;
     QString loadSecret(const QJsonObject &config, const QString &key, const QString &account);
     // The changes to save with the config: the secret itself, or a note
     // that the keyring has it.
-    QJsonObject storeSecret(const QString &key, const QString &value, const QString &account);
-    QJsonObject removeSecret(const QString &key, const QString &account);
 
     // Changes to feeds and categories, refreshes included, one at a time.
     // Miniflux writes a feed's whole row each time, so two at once can undo
@@ -539,7 +558,7 @@ private:
     // when it is another: per-feed choices and the cache go.
     qint64 m_configUser = 0;
     void adoptUser(qint64 id);
-    QJsonObject forgetAccount();
+    void forgetAccount();
     QHash<qint64, QByteArray> m_iconBytes;
     int m_iconRevision = 0;
     void imageDecoded(const QUrl &url, const QImage &image);

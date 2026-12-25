@@ -162,7 +162,15 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
             m_keyringKeys.insert(key.toString());
         m_configUser = config.value("user_id").toInteger();
         const QString server = Miniflux::normalizeServer(config.value("server").toString()).toString();
-        const QString apiKey = loadSecret(config, "api_key", server);
+        // The key is kept for its account; a key from before accounts
+        // were known, under the server alone.
+        m_apiKeyAccount = m_configUser ? server + '#' + QString::number(m_configUser) : server;
+        QString apiKey = loadSecret(config, "api_key", m_apiKeyAccount);
+        if (apiKey.isEmpty() && m_keyringKeys.contains("api_key") && m_apiKeyAccount != server) {
+            apiKey = Keyring::read(server, "api_key");
+            if (!apiKey.isEmpty())
+                m_apiKeyAccount = server;
+        }
         m_client.setServer(config.value("server").toString(), apiKey);
         m_configured = m_client.hasServer();
         if (!m_configured && m_keyringKeys.contains("api_key"))
@@ -170,9 +178,12 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
                               "again, or connect once more to keep the key in Paper's own file.");
         const QString account = server + '#' + QString::number(m_configUser);
         for (const QString &id : {QStringLiteral("reader"), QStringLiteral("raindrop")}) {
-            const QString token = loadSecret(config, id == "reader" ? "readwise_token" : "raindrop_token", account);
+            const QString key = tokenKey(id);
+            const QString token = loadSecret(config, key, account);
             if (!token.isEmpty())
                 m_tokens.insert(id, token);
+            else if (m_keyringKeys.contains(key))
+                m_unavailable.insert(id); // in a keyring that isn't open
         }
         m_saveTarget = config.value("save_target").toString();
         // Paper 0.3 knew only Reader: a token kept then stays where W saves.
@@ -273,8 +284,26 @@ bool Backend::writePrivate(const QString &path, const QByteArray &data) const {
 }
 
 // Another account's feeds, categories and articles have other ids: the
-// choices made for them, and what was kept of them, go.
-QJsonObject Backend::forgetAccount() {
+// choices made for them, what was kept of them, and its integrations go.
+// The settings to clear, and in keys and retire the integration tokens to
+// take out of the keyring once they are written. Nothing changes yet.
+QJsonObject Backend::accountChanges(QSet<QString> &keys, QList<QPair<QString, QString>> &retire) const {
+    QJsonObject changes{{"folded_categories", QJsonValue::Null}, {"list_options", QJsonValue::Null},
+                        {"open_links", QJsonValue::Null}, {"save_target", QJsonValue::Null},
+                        {"raindrop_collection", QJsonValue::Null}};
+    // Integrations belong to the account that connected them: another one's
+    // private feeds never go to its library.
+    for (const QString &id : {QStringLiteral("reader"), QStringLiteral("raindrop")}) {
+        const QString key = tokenKey(id);
+        changes.insert(key, QJsonValue::Null);
+        if (keys.remove(key) || m_useKeyring)
+            retire.append({keyringAccount(key), key});
+    }
+    return changes;
+}
+
+// Once the settings say so: what was kept for the last account goes.
+void Backend::forgetAccount() {
     m_places = {};
     m_placesDirty = true;
     m_placesTimer->start();
@@ -284,18 +313,11 @@ QJsonObject Backend::forgetAccount() {
     emit foldedChanged();
     QFile::remove(m_cacheDir + "/start.json");
     QDir(m_cacheDir + "/icons").removeRecursively();
-    QJsonObject changes{{"folded_categories", QJsonValue::Null}, {"list_options", QJsonValue::Null},
-                        {"open_links", QJsonValue::Null}, {"save_target", QJsonValue::Null},
-                        {"raindrop_collection", QJsonValue::Null}};
-    // Integrations belong to the account that connected them: another one's
-    // private feeds never go to its library.
-    for (const QString &key : {QStringLiteral("readwise_token"), QStringLiteral("raindrop_token")}) {
-        const QJsonObject removed = removeSecret(key, keyringAccount(key));
-        for (auto it = removed.begin(); it != removed.end(); ++it)
-            changes.insert(it.key(), it.value());
-    }
-    const bool hadServices = !m_tokens.isEmpty() || !m_saveTarget.isEmpty();
+    // A token check still on its way was for that account.
+    ++m_serviceRequest;
+    const bool hadServices = !m_tokens.isEmpty() || !m_saveTarget.isEmpty() || !m_unavailable.isEmpty();
     m_tokens.clear();
+    m_unavailable.clear();
     m_saveTarget.clear();
     m_raindropCollection = -1;
     m_raindropCollectionTitle.clear();
@@ -304,7 +326,6 @@ QJsonObject Backend::forgetAccount() {
         emit servicesChanged();
         emit raindropCollectionsChanged();
     }
-    return changes;
 }
 
 // The account the server says the key belongs to, kept with the settings so
@@ -316,12 +337,28 @@ void Backend::adoptUser(qint64 id) {
     // A setup from before accounts were kept: this is its account, and
     // places kept for it count.
     const bool first = m_configUser == 0;
-    QJsonObject changes = first ? QJsonObject() : forgetAccount();
-    m_configUser = id;
+    QSet<QString> keys = m_keyringKeys;
+    QList<QPair<QString, QString>> retire;
+    QJsonObject changes = first ? QJsonObject() : accountChanges(keys, retire);
     changes.insert("user_id", id);
+    if (!first)
+        changes.insert("keyring", keyringList(keys));
+    // Written first: on failure the settings still name what they had.
+    const QString error = saveConfig(changes);
+    if (!error.isEmpty() && !first) {
+        emit notice(error, true);
+        return;
+    }
+    if (!first) {
+        m_keyringKeys = keys;
+        for (const auto &[account, key] : std::as_const(retire))
+            Keyring::remove(account, key);
+        forgetAccount();
+    }
+    m_configUser = id;
     if (first && m_places.isEmpty())
         loadPlaces();
-    if (const QString error = saveConfig(changes); !error.isEmpty())
+    if (!error.isEmpty())
         emit notice(error, true);
 }
 
@@ -367,20 +404,34 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         const qint64 user = reply.json.object().value("id").toInteger();
         const bool otherAccount = server != m_client.server() || (m_configUser != 0 && m_configUser != user);
         QJsonObject changes{{"server", server.toString()}, {"user_id", user}};
+        // The new key is kept under its own account's name before the
+        // settings point to it, and the old ones go only once they do, so
+        // a failure leaves the settings naming keys that are still there.
+        QSet<QString> keys = m_keyringKeys;
+        QList<QPair<QString, QString>> retire;
         if (otherAccount) {
-            const QJsonObject forgotten = forgetAccount();
+            const QJsonObject forgotten = accountChanges(keys, retire);
             for (auto it = forgotten.begin(); it != forgotten.end(); ++it)
                 changes.insert(it.key(), it.value());
         }
-        if (server != m_client.server())
-            removeSecret("api_key", m_client.server().toString());
-        const QJsonObject secret = storeSecret("api_key", apiKey.trimmed(), server.toString());
-        for (auto it = secret.begin(); it != secret.end(); ++it)
-            changes.insert(it.key(), it.value());
+        const QString apiAccount = server.toString() + '#' + QString::number(user);
+        const bool hadKey = keys.contains("api_key");
+        const bool staged = stageSecret("api_key", apiKey.trimmed(), apiAccount, keys, changes);
+        if ((hadKey || m_useKeyring) && !m_apiKeyAccount.isEmpty() && m_apiKeyAccount != apiAccount)
+            retire.append({m_apiKeyAccount, QStringLiteral("api_key")});
+        changes.insert("keyring", keyringList(keys));
         if (const QString error = saveConfig(changes); !error.isEmpty()) {
+            if (staged && apiAccount != m_apiKeyAccount)
+                Keyring::remove(apiAccount, "api_key");
             setSetupError(error);
             return;
         }
+        m_keyringKeys = keys;
+        m_apiKeyAccount = apiAccount;
+        for (const auto &[account, key] : std::as_const(retire))
+            Keyring::remove(account, key);
+        if (otherAccount)
+            forgetAccount();
         resetSession();
         m_configUser = user;
         m_client.setServer(server.toString(), apiKey);
@@ -404,6 +455,7 @@ void Backend::resetSession() {
     ++m_listGeneration;
     ++m_sourceGeneration;
     ++m_discoverGeneration;
+    ++m_serviceRequest;
 
     m_userId = 0;
     m_kind = Source::Unread;
@@ -1896,7 +1948,9 @@ QVariantList Backend::services() const {
 QString Backend::saveTarget() const {
     if (m_tokens.contains(m_saveTarget))
         return m_saveTarget;
-    return m_tokens.size() == 1 ? m_tokens.begin().key() : QString();
+    // One chosen but out of reach (its keyring is locked) goes nowhere
+    // else on its own: W asks.
+    return m_saveTarget.isEmpty() && m_tokens.size() == 1 ? m_tokens.begin().key() : QString();
 }
 
 QString Backend::saveTargetName() const {
@@ -1912,27 +1966,38 @@ int Backend::connectService(const QString &id, const QString &token) {
     if (id != "reader" && id != "raindrop")
         return request;
     // Each service's own check: Readwise's auth answers 204, Raindrop's
-    // user answers with the account.
+    // user answers with the account. The answer counts only for the
+    // account and the request it was asked for: one cancelled, replaced,
+    // or from before another account signed in is dropped.
     const QString path = id == "reader" ? "/api/v2/auth/" : "/rest/v1/user";
-    askService(id, "GET", path, {}, key, [this, id, request, key](const ServiceReply &reply) {
-        if (request != m_serviceRequest)
+    askService(id, "GET", path, {}, key,
+               [this, id, request, key, session = m_sessionNumber, user = m_configUser](const ServiceReply &reply) {
+        if (request != m_serviceRequest || session != m_sessionNumber || user != m_configUser)
             return;
-        const bool ok = id == "reader" ? reply.status == 204 : reply.status == 200 && reply.json.object().value("result").toBool();
+        const bool ok = id == "reader" ? reply.status == 204
+                                       : reply.status == 200 && reply.json.object().value("result").toBool()
+                                             && reply.json.object().value("user").isObject();
         if (!reply.error.isEmpty() || !ok) {
             emit serviceConnectFinished(request, !reply.error.isEmpty() ? reply.error
                                                  : tr("%1 answered %2.").arg(serviceName(id)).arg(reply.status));
             return;
         }
-        const QString config = id == "reader" ? "readwise_token" : "raindrop_token";
-        QJsonObject changes = storeSecret(config, key, keyringAccount(config));
-        // The first one connected is where W saves.
-        if (m_tokens.isEmpty())
+        const QString config = tokenKey(id);
+        QSet<QString> keys = m_keyringKeys;
+        QJsonObject changes;
+        stageSecret(config, key, keyringAccount(config), keys, changes);
+        changes.insert("keyring", keyringList(keys));
+        // With nothing chosen, the first one connected is where W saves.
+        const bool first = !m_tokens.contains(m_saveTarget) && !m_unavailable.contains(m_saveTarget);
+        if (first)
             changes.insert("save_target", id);
         if (const QString saved = saveConfig(changes); !saved.isEmpty()) {
             emit serviceConnectFinished(request, saved);
             return;
         }
-        if (m_tokens.isEmpty())
+        m_keyringKeys = keys;
+        m_unavailable.remove(id);
+        if (first)
             m_saveTarget = id;
         m_tokens.insert(id, key);
         emit servicesChanged();
@@ -1944,24 +2009,41 @@ int Backend::connectService(const QString &id, const QString &token) {
     return request;
 }
 
+void Backend::cancelServiceConnect() {
+    ++m_serviceRequest;
+}
+
+// Written first, then out of the keyring. Saving goes on to the other
+// one, if it's connected, and stays there.
 void Backend::disconnectService(const QString &id) {
-    if (!m_tokens.contains(id))
+    if (!m_tokens.contains(id) && !m_unavailable.contains(id))
         return;
     ++m_serviceRequest;
-    const QString config = id == "reader" ? "readwise_token" : "raindrop_token";
-    QJsonObject changes = removeSecret(config, keyringAccount(config));
-    if (id == "raindrop") {
+    const QString config = tokenKey(id);
+    QSet<QString> keys = m_keyringKeys;
+    const bool inKeyring = keys.remove(config);
+    QJsonObject changes{{config, QJsonValue::Null}, {"keyring", keyringList(keys)}};
+    if (id == "raindrop")
         changes.insert("raindrop_collection", QJsonValue::Null);
+    const QString other = id == "reader" ? QStringLiteral("raindrop") : QStringLiteral("reader");
+    const QString target = m_saveTarget == id || m_saveTarget.isEmpty() ? (m_tokens.contains(other) ? other : QString()) : m_saveTarget;
+    changes.insert("save_target", target.isEmpty() ? QJsonValue() : QJsonValue(target));
+    if (const QString error = saveConfig(changes); !error.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    if (inKeyring || m_useKeyring)
+        Keyring::remove(keyringAccount(config), config);
+    m_keyringKeys = keys;
+    m_saveTarget = target;
+    if (id == "raindrop") {
         m_raindropCollection = -1;
         m_raindropCollectionTitle.clear();
         m_raindropCollections.clear();
         emit raindropCollectionsChanged();
     }
-    if (const QString error = saveConfig(changes); !error.isEmpty()) {
-        emit notice(error, true);
-        return;
-    }
     m_tokens.remove(id);
+    m_unavailable.remove(id);
     emit servicesChanged();
 }
 
@@ -1990,23 +2072,42 @@ void Backend::setRaindropCollection(qint64 id, const QString &title) {
 }
 
 // The top collections and the ones inside them, by name.
+// Both lists, top level and nested, or nothing: a failed or older
+// answer keeps the last complete list. A nested collection named like
+// another shows the one it's in.
 void Backend::loadRaindropCollections() {
     const QString token = m_tokens.value("raindrop");
     if (token.isEmpty())
         return;
-    auto found = std::make_shared<QVariantList>();
+    const int generation = ++m_collectionsGeneration;
+    auto found = std::make_shared<QList<QJsonObject>>();
     auto pending = std::make_shared<int>(2);
-    const auto collect = [this, found, pending, token](const ServiceReply &reply) {
-        for (const QJsonValue &value : reply.json.object().value("items").toArray()) {
-            const QJsonObject item = value.toObject();
-            found->append(QVariantMap{{"id", item.value("_id").toInteger()}, {"title", item.value("title").toString()}});
-        }
-        if (--*pending > 0 || token != m_tokens.value("raindrop"))
+    auto failed = std::make_shared<bool>(false);
+    const auto collect = [this, found, pending, failed, token, generation](const ServiceReply &reply) {
+        if (!reply.error.isEmpty() || !reply.json.object().value("result").toBool())
+            *failed = true;
+        for (const QJsonValue &value : reply.json.object().value("items").toArray())
+            found->append(value.toObject());
+        if (--*pending > 0 || *failed || generation != m_collectionsGeneration || token != m_tokens.value("raindrop"))
             return;
-        std::sort(found->begin(), found->end(), [](const QVariant &a, const QVariant &b) {
+        QHash<qint64, QString> titles;
+        QHash<QString, int> uses;
+        for (const QJsonObject &item : std::as_const(*found)) {
+            titles.insert(item.value("_id").toInteger(), item.value("title").toString());
+            ++uses[item.value("title").toString().toCaseFolded()];
+        }
+        QVariantList list;
+        for (const QJsonObject &item : std::as_const(*found)) {
+            QString title = item.value("title").toString();
+            const qint64 parent = item.value("parent").toObject().value("$id").toInteger(0);
+            if (uses.value(title.toCaseFolded()) > 1 && titles.contains(parent))
+                title = titles.value(parent) + QStringLiteral(" / ") + title;
+            list.append(QVariantMap{{"id", item.value("_id").toInteger()}, {"title", title}});
+        }
+        std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
             return QString::localeAwareCompare(a.toMap().value("title").toString(), b.toMap().value("title").toString()) < 0;
         });
-        m_raindropCollections = *found;
+        m_raindropCollections = list;
         emit raindropCollectionsChanged();
     };
     askService("raindrop", "GET", "/rest/v1/collections", {}, token, collect);
@@ -2042,15 +2143,27 @@ void Backend::save(const QString &id, qint64 collection, const QString &collecti
         body = json(QJsonObject{{"link", url}, {"title", m_entries.at(m_entryIndex).title},
                                 {"collection", QJsonObject{{"$id", collection}}}, {"pleaseParse", QJsonObject()}});
     }
-    askService(id, "POST", path, body, token, [this, id, title, where, busy = hold()](const ServiceReply &reply) {
+    askService(id, "POST", path, body, token, [this, id, title, where, collection, busy = hold()](const ServiceReply &reply) {
+        const QJsonObject answer = reply.json.object();
+        // Saved only when the service says so in its own words: a sign-in
+        // page or a refusal in a 200 is not a saved article.
+        const QJsonObject item = answer.value("item").toObject();
+        const bool confirmed = reply.error.isEmpty()
+            && (id == "reader" ? (reply.status == 200 || reply.status == 201) && answer.contains("url")
+                               : answer.value("result").toBool() && item.contains("_id"));
+        if (!confirmed)
+            m_quitting = false; // the window stays, so this can be read
         if (reply.status == 401 || reply.status == 403) {
             emit serviceNeedsReconnect(id, tr("Couldn't save “%1”: %2").arg(title, reply.error));
-        } else if (reply.timedOut) {
+        } else if (reply.timedOut || (reply.error.isEmpty() && !confirmed)) {
             emit notice(tr("Couldn't confirm that “%1” reached %2. Check there before saving it again.").arg(title, where), true);
         } else if (!reply.error.isEmpty()) {
             emit notice(tr("Couldn't save “%1” to %2: %3").arg(title, where, reply.error), true);
         } else if (id == "reader" && reply.status == 200) {
             emit notice(tr("“%1” is already in Reader.").arg(title), false);
+        } else if (id == "raindrop" && collection != -1 && item.value("collection").toObject().value("$id").toInteger(-1) == -1) {
+            // Raindrop put it in Unsorted, whatever was asked.
+            emit notice(tr("Saved “%1” to %2.").arg(title, tr("%1 in Raindrop").arg(tr("Unsorted"))), false);
         } else {
             emit notice(tr("Saved “%1” to %2.").arg(title, where), false);
         }
@@ -2058,8 +2171,15 @@ void Backend::save(const QString &id, qint64 collection, const QString &collecti
 }
 
 QString Backend::keyringAccount(const QString &key) const {
-    const QString server = m_client.server().toString();
-    return key == "api_key" ? server : server + '#' + QString::number(m_configUser);
+    return key == "api_key" ? m_apiKeyAccount : m_client.server().toString() + '#' + QString::number(m_configUser);
+}
+
+QString Backend::tokenKey(const QString &id) {
+    return id == "reader" ? QStringLiteral("readwise_token") : QStringLiteral("raindrop_token");
+}
+
+QJsonValue Backend::keyringList(const QSet<QString> &keys) {
+    return keys.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList(QStringList(keys.begin(), keys.end())));
 }
 
 // A secret from the config, moved into the keyring once the keyring has
@@ -2077,21 +2197,18 @@ QString Backend::loadSecret(const QJsonObject &config, const QString &key, const
     return m_keyringKeys.contains(key) ? Keyring::read(account, key) : QString();
 }
 
-QJsonObject Backend::storeSecret(const QString &key, const QString &value, const QString &account) {
+// Puts a secret in the keyring when there is one, adding it to keys, or
+// in changes for the file; true when the keyring took it.
+bool Backend::stageSecret(const QString &key, const QString &value, const QString &account, QSet<QString> &keys,
+                          QJsonObject &changes) const {
     if (m_useKeyring && !account.endsWith("#0") && Keyring::write(account, key, value)) {
-        m_keyringKeys.insert(key);
-        return {{key, QJsonValue::Null}, {"keyring", QJsonArray::fromStringList(QStringList(m_keyringKeys.begin(), m_keyringKeys.end()))}};
+        keys.insert(key);
+        changes.insert(key, QJsonValue::Null);
+        return true;
     }
-    m_keyringKeys.remove(key);
-    return {{key, value},
-            {"keyring", m_keyringKeys.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList(QStringList(m_keyringKeys.begin(), m_keyringKeys.end())))}};
-}
-
-QJsonObject Backend::removeSecret(const QString &key, const QString &account) {
-    if (m_keyringKeys.remove(key) || m_useKeyring)
-        Keyring::remove(account, key);
-    return {{key, QJsonValue::Null},
-            {"keyring", m_keyringKeys.isEmpty() ? QJsonValue() : QJsonValue(QJsonArray::fromStringList(QStringList(m_keyringKeys.begin(), m_keyringKeys.end())))}};
+    keys.remove(key);
+    changes.insert(key, value);
+    return false;
 }
 
 void Backend::importOpml() {

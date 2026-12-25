@@ -52,6 +52,7 @@ Dialog {
         if (dialog.busy || address.text.trim() === "")
             return
         dialog.busy = true
+        dialog.subscribing = false
         dialog.error = ""
         dialog.feeds = []
         dialog.request = backend.discover(address.text)
@@ -70,6 +71,7 @@ Dialog {
         if (dialog.busy || dialog.chosenUrls.length === 0 || (dialog.newCategory && newName.text.trim() === ""))
             return
         dialog.busy = true
+        dialog.subscribing = true
         dialog.error = ""
         // A new category is made first, then the feeds go into it.
         if (dialog.newCategory) {
@@ -90,7 +92,9 @@ Dialog {
             dialog.categoryRequest = -1
             if (error !== "") {
                 dialog.busy = false
+                dialog.subscribing = false
                 dialog.error = error
+                dialog.takePending()
                 return
             }
             // Picked in the list, so a second try goes there too.
@@ -99,16 +103,39 @@ Dialog {
         }
     }
 
-    // Opens on an address from a feed: link, and looks for its feeds.
+    // Feeds being added now, rather than looked for.
+    property bool subscribing: false
+    // Opens on an address from a feed: link, and looks for its feeds. A
+    // search under way gives way to it, its feeds gone with it; feeds being
+    // added finish first, and the link opens after.
     property string pendingAddress
     function openWith(link) {
+        if (dialog.visible && dialog.busy && dialog.subscribing) {
+            dialog.pendingAddress = link
+            return
+        }
         if (dialog.visible) {
+            backend.cancelDiscover()
+            dialog.request = -1
+            dialog.busy = false
+            dialog.feeds = []
+            dialog.chosen = ({})
+            dialog.error = ""
             address.text = link
+            address.forceActiveFocus()
             dialog.find()
             return
         }
         dialog.pendingAddress = link
         dialog.open()
+    }
+    // A link that came in while feeds were being added.
+    function takePending() {
+        if (dialog.pendingAddress === "")
+            return
+        const link = dialog.pendingAddress
+        dialog.pendingAddress = ""
+        dialog.openWith(link)
     }
 
     // Cleared before the dialog shows, so it never opens on the last add.
@@ -117,6 +144,7 @@ Dialog {
         dialog.pendingAddress = ""
         dialog.error = ""
         dialog.busy = false
+        dialog.subscribing = false
         dialog.feeds = []
         dialog.chosen = ({})
         dialog.request = -1
@@ -132,6 +160,8 @@ Dialog {
     onClosed: {
         backend.cancelDiscover()
         dialog.request = -1
+        if (dialog.pendingAddress !== "")
+            Qt.callLater(dialog.open)
     }
 
     Connections {
@@ -157,6 +187,7 @@ Dialog {
             if (!dialog.visible || request !== dialog.request)
                 return
             dialog.busy = false
+            dialog.subscribing = false
             dialog.error = error
             if (error === "") {
                 dialog.close()
@@ -164,6 +195,7 @@ Dialog {
             }
             // Feeds that did get added show as followed now.
             dialog.feeds = dialog.feeds.map(f => added.indexOf(f.url) >= 0 ? Object.assign({}, f, { subscribed: true }) : f)
+            dialog.takePending()
         }
     }
 

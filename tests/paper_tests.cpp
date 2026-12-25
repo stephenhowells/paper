@@ -296,11 +296,28 @@ private slots:
         QVERIFY(notes.html.contains("<a class=\"note\" href=\"note:1\">2</a>"));
         QCOMPARE(notes.notes.value("0"), QString("The first note."));
         QCOMPARE(notes.notes.value("1"), QString("Second note."));
-        QVERIFY(ArticleHtml::links(notes.html).isEmpty());
-        QVERIFY2(notes.html.contains(" Top</p>") && !notes.html.contains("#"), qPrintable(notes.html));
+        // Notes aren't links; the place in the original is.
+        QCOMPARE(ArticleHtml::links(notes.html).size(), 1);
+        QVERIFY2(notes.html.contains("<a href=\"https://site.example/posts/1#top\">Top</a></p>"), qPrintable(notes.html));
         QVERIFY(!notes.html.contains(QChar(0x21A9)));
         QVERIFY2(notes.html.contains("<pre><code>first line<br>  second &lt;b&gt;</code></pre>"), qPrintable(notes.html));
         QCOMPARE(ArticleHtml::excerpt(notes.html.left(notes.html.indexOf("<pre>"))), QString("Claim. More. Top"));
+        // A table of contents is no footnote: it goes to the place in the
+        // original. A number set inside its link is one, and a note cited
+        // twice is one note. A long note is cut, not kept whole.
+        const auto more = ArticleHtml::sanitize(
+            "<p><a href=\"#intro\">Introduction</a></p><h2 id=\"intro\">Introduction</h2>"
+            "<p>Once<a href=\"#n3\"><sup>3</sup></a> and again<sup><a href=\"#n3\">3</a></sup>"
+            " and <a class=\"footnote-ref\" href=\"#n4\">[4]</a>.</p>"
+            "<ol><li id=\"n3\">Third.</li><li id=\"n4\">" + QString(4000, 'x') + "</li></ol>",
+            QUrl("https://site.example/posts/1"));
+        QVERIFY2(more.html.contains("<a href=\"https://site.example/posts/1#intro\">Introduction</a>"), qPrintable(more.html));
+        QVERIFY2(more.html.contains("<a class=\"note\" href=\"note:0\"><sup>3</sup></a>"), qPrintable(more.html));
+        QVERIFY(more.html.contains("<sup><a class=\"note\" href=\"note:0\">3</a></sup>"));
+        QVERIFY(more.html.contains("<a class=\"note\" href=\"note:1\">[4]</a>"));
+        QCOMPARE(more.notes.size(), 2);
+        QCOMPARE(more.notes.value("0"), QString("Third."));
+        QCOMPARE(more.notes.value("1").size(), 2000);
 
         // Written self-closing, as XHTML has them, they hold nothing: the
         // article goes on after them.
@@ -1466,7 +1483,10 @@ private slots:
         QCOMPARE(saved().value("raindrop_token").toString(), QString("rd-token"));
         QCOMPARE(QFileInfo(config).permissions() & 0x0fff, QFile::ReadUser | QFile::WriteUser);
         QCOMPARE(backend->saveTarget(), QString("reader"));
-        QTRY_COMPARE(backend->raindropCollections().size(), 2);
+        QTRY_COMPARE(backend->raindropCollections().size(), 3);
+        // Two named alike: the nested one says where it is.
+        QVERIFY(std::any_of(backend->raindropCollections().begin(), backend->raindropCollections().end(),
+                            [](const QVariant &c) { return c.toMap().value("title") == "Design notes / Reading"; }));
         QCOMPARE(Backend(config).saveTarget(), QString("reader"));
 
         // The answer names the article saved, even once another is open.
@@ -1510,6 +1530,75 @@ private slots:
         backend->disconnectService("reader");
         QVERIFY(!backend->canSave());
         QCOMPARE(saved().value("api_key").toString(), server.apiKey);
+    }
+
+    // A token check answers only for the account and the request that
+    // asked; W never moves to another service on its own; a save counts
+    // only when the service says so.
+    void servicesStayWithTheirAccount() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        const auto saved = [&] {
+            QFile file(config);
+            return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+        };
+        // Reader chosen, but its token is in a keyring that isn't open;
+        // Raindrop's is at hand. W asks rather than going to Raindrop.
+        write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey}, {"user_id", 1},
+                                                {"keyring", QJsonArray{"readwise_token"}}, {"save_target", "reader"},
+                                                {"raindrop_token", "rd-token"}}).toJson());
+        {
+            Backend locked(config);
+            QVERIFY(locked.canSave());
+            QCOMPARE(locked.saveTarget(), QString());
+        }
+
+        write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey}}).toJson());
+        auto backend = std::make_unique<Backend>(config);
+        QTRY_VERIFY(backend->entries()->rowCount() > 0 && !backend->loading());
+        for (const QString id : {"reader", "raindrop"})
+            backend->setServiceServer(id, QUrl(server.url()));
+        QSignalSpy answered(backend.get(), &Backend::serviceConnectFinished);
+
+        // Let go before it answers: never connected, even though the token is good.
+        backend->connectService("raindrop", "rd-token");
+        backend->cancelServiceConnect();
+        QTest::qWait(300);
+        QVERIFY(answered.isEmpty());
+        QVERIFY(!backend->canSave());
+        QVERIFY(!saved().contains("raindrop_token"));
+        // Another sign-in while it's on its way: dropped too.
+        server.checkDelayMs = 400;
+        backend->connectService("raindrop", "rd-token");
+        backend->connectToServer(server.url(), server.apiKey);
+        QTRY_VERIFY(!backend->connecting());
+        QTest::qWait(700);
+        QVERIFY(!backend->canSave());
+        server.checkDelayMs = 0;
+
+        // Disconnecting the one W uses moves W to the other, and it stays
+        // there when the first comes back.
+        backend->connectService("reader", "rw-token");
+        QTRY_COMPARE(backend->saveTarget(), QString("reader"));
+        backend->connectService("raindrop", "rd-token");
+        QTRY_VERIFY(backend->services().at(1).toMap().value("connected").toBool());
+        backend->disconnectService("reader");
+        QCOMPARE(backend->saveTarget(), QString("raindrop"));
+        QCOMPARE(saved().value("save_target").toString(), QString("raindrop"));
+        backend->connectService("reader", "rw-token");
+        QTRY_VERIFY(backend->services().at(0).toMap().value("connected").toBool());
+        QCOMPARE(backend->saveTarget(), QString("raindrop"));
+
+        // A 200 that doesn't say it saved is no save.
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        backend->selectEntry(0);
+        server.raindropResult = false;
+        backend->save("raindrop");
+        QTRY_VERIFY(!notices.isEmpty());
+        QVERIFY2(notices.last()[0].toString().startsWith("Couldn't confirm"), qPrintable(notices.last()[0].toString()));
+        QVERIFY(notices.last()[1].toBool());
     }
 
     void fullContentSwitchesWithTheFeedsVersion() {
@@ -2356,15 +2445,14 @@ private slots:
         QCOMPARE(backend.entryIndex(), 1);
         QVERIFY(!reader->property("browsing").toBool());
 
-        // A link opened in a new window shows here; Esc blanks it, and V on
+        // A link opened from the article shows here; Esc blanks it, and V on
         // the next article shows that article's original, not the link.
         QTest::keyClick(window, Qt::Key_V);
-        QObject *page = item(window->contentItem(), "webPage")->property("item").value<QObject *>();
         const QUrl link(server.url() + "/page/999");
-        QMetaObject::invokeMethod(page, "opened", Q_ARG(QUrl, link));
+        reader->setProperty("page", link.toString());
         QTRY_COMPARE(view->property("url").toUrl(), link);
-        // A link followed there: Alt+Left and Alt+Right move between the
-        // two, C copies the one shown, and back from the first goes to the
+        // A link followed there, even one meant for a new window: Alt+Left
+        // and Alt+Right move between the two, C copies the one shown, and back from the first goes to the
         // article. Pages from before (the original, and the last article's)
         // are not in its history.
         const QUrl followed(server.url() + "/page/998");
@@ -2986,12 +3074,12 @@ private slots:
         typeText(window, "rd-token");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!dialog->property("visible").toBool());
-        QTRY_COMPARE(w.backend->raindropCollections().size(), 2);
         auto *picker = window->findChild<QObject *>("picker");
         QTest::keyClick(window, Qt::Key_W, Qt::ShiftModifier);
         QTRY_VERIFY(picker->property("opened").toBool());
-        QCOMPARE(picker->property("items").toList().size(), 4);
-        typeText(window, "design");
+        // The list open takes the collections in as they arrive.
+        QTRY_COMPARE(picker->property("items").toList().size(), 5);
+        typeText(window, "design n");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(server.raindrops.size(), 1);
         QCOMPARE(server.raindrops[0].value("collection").toObject().value("$id").toInteger(), 11);
@@ -3001,6 +3089,12 @@ private slots:
         // The Integrations sheet lists both, from the menu.
         auto *integrations = window->findChild<QObject *>("integrations");
         QMetaObject::invokeMethod(integrations, "open");
+        QTRY_VERIFY(integrations->property("opened").toBool());
+        // Connecting from it, the sheet steps aside, and comes back after.
+        QMetaObject::invokeMethod(window, "connectService", Q_ARG(QVariant, "raindrop"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY(!integrations->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(integrations->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!integrations->property("visible").toBool());
@@ -3082,6 +3176,17 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QMetaObject::invokeMethod(window, "handleRequest", QVariant(QVariantMap{{"starred", true}}));
         QTRY_COMPARE(w.backend->sourceIndex(), 1);
+        // A second link while the first is being looked at: the first's
+        // feeds go, and only the second's show, checked.
+        QMetaObject::invokeMethod(window, "handleRequest", QVariant(QVariantMap{{"subscribe", "https://blog.example"}}));
+        QMetaObject::invokeMethod(window, "handleRequest", QVariant(QVariantMap{{"subscribe", "https://other.example"}}));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_VERIFY(!dialog->property("busy").toBool() && choices->property("count").toInt() == 2);
+        QCOMPARE(item(window->contentItem(), "subscribeField")->property("text").toString(), QString("https://other.example"));
+        for (const QString &url : dialog->property("chosenUrls").toStringList())
+            QVERIFY2(url.contains("other.example"), qPrintable(url));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
@@ -3089,26 +3194,60 @@ private slots:
     void secondLaunchHandsOverAndLeaves() {
         QTemporaryDir dir;
         const QString path = dir.filePath("paper.socket");
-        Instance first(path), second(path);
-        // Nobody listening yet: the launch carries on as the one Paper.
-        QVERIFY(!second.forward({}));
         // A socket left by a Paper that crashed doesn't stop the next.
         { QLocalServer stale; QVERIFY(stale.listen(path)); }
-        QVERIFY(first.listen());
+        Instance first(path);
+        QCOMPARE(first.claim({}), Instance::Primary);
         QSignalSpy requested(&first, &Instance::requested);
-        // A second launch is another process; here, another thread.
-        std::atomic<bool> taken = false;
-        std::thread launch([&] { taken = second.forward({{"subscribe", "https://blog.example/feed"}, {"starred", true}}); });
+        // A second launch is another process; here, another thread. It
+        // hands over and leaves, and never becomes a second Paper.
+        std::atomic<int> role = -1;
+        std::thread launch([&] {
+            Instance second(path);
+            role = second.claim({{"subscribe", "https://blog.example/feed"}, {"starred", true}});
+        });
         QTRY_COMPARE(requested.size(), 1);
         launch.join();
-        QVERIFY(taken);
+        QCOMPARE(role.load(), int(Instance::Forwarded));
         QCOMPARE(requested[0][0].toMap().value("subscribe").toString(), QString("https://blog.example/feed"));
         QVERIFY(requested[0][0].toMap().value("starred").toBool());
+
+        // A Paper that holds the lock but is too busy to answer: the next
+        // launch doesn't take its socket, and doesn't run as well.
+        std::thread busy([&] {
+            Instance third(path);
+            role = third.claim({});
+        });
+        busy.join(); // this thread's loop isn't running: nobody answers
+        QCOMPARE(role.load(), int(Instance::Uncertain));
+        QTRY_COMPARE(requested.size(), 2); // it still gets there
+        std::thread again([&] {
+            Instance fourth(path);
+            role = fourth.claim({});
+        });
+        QTRY_COMPARE(requested.size(), 3);
+        again.join();
+        QCOMPARE(role.load(), int(Instance::Forwarded));
 
         QCOMPARE(Instance::feedAddress("feed://blog.example/rss"), QString("http://blog.example/rss"));
         QCOMPARE(Instance::feedAddress("feed:https://blog.example/rss"), QString("https://blog.example/rss"));
         QCOMPARE(Instance::feedAddress("FEED:blog.example/rss"), QString("http://blog.example/rss"));
         QCOMPARE(Instance::feedAddress(" https://blog.example "), QString("https://blog.example"));
+    }
+
+    // --starred on a cold start, before the sources have come: Starred, once they do.
+    void windowShowsStarredFromTheStart() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QMetaObject::invokeMethod(w.window, "handleRequest", QVariant(QVariantMap{{"starred", true}}));
+        QTRY_COMPARE(w.backend->sourceIndex(), 1);
+        QTRY_VERIFY(!w.backend->loading());
+        QCOMPARE(w.backend->sourceIndex(), 1);
+        QCOMPARE(w.window->property("focusPane").toInt(), 1);
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
     // A new account, with no feeds, offers the two ways to get some.

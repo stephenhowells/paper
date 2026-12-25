@@ -74,8 +74,12 @@ public:
     // Raindrop, on the same port: its token, collections and bookmarks.
     QString raindropToken = "rd-token";
     QList<QJsonObject> raindrops;
+    // What Raindrop's answer to a save says in "result".
+    bool raindropResult = true;
     // Holds every answer to a save this long, as a slow service.
     int saveDelayMs = 0;
+    // Holds Raindrop's answer to a token check this long.
+    int checkDelayMs = 0;
 
     explicit FakeMiniflux(QObject *parent = nullptr) : QObject(parent) {
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
@@ -196,7 +200,7 @@ private:
             // Each article's original, for the reader's browser.
             // A link over the whole page, for a click to follow.
             response = "<!doctype html><title>Original " + url.path().mid(6).toUtf8() + "</title><p>The original.</p>"
-                       "<a href=\"/page/998\" style=\"position:fixed;inset:0\"></a>";
+                       "<a href=\"/page/998\" target=\"_blank\" style=\"position:fixed;inset:0\"></a>";
             type = "text/html";
         } else if (url.path().startsWith("/site/") || url.path() == "/apple-touch-icon.png" || url.path().startsWith("/icons/")) {
             // A feed's site and its icons, when the test sets them.
@@ -209,13 +213,26 @@ private:
                 response = R"({"result":false,"errorMessage":"Invalid token"})";
             } else if (url.path() == "/rest/v1/user") {
                 response = R"({"result":true,"user":{"_id":1,"fullName":"Reader"}})";
+                if (checkDelayMs > 0) {
+                    const QByteArray answer = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                              + QByteArray::number(response.size()) + "\r\nConnection: close\r\n\r\n" + response;
+                    QTimer::singleShot(checkDelayMs, socket, [socket, answer] {
+                        socket->write(answer);
+                        socket->disconnectFromHost();
+                    });
+                    return;
+                }
             } else if (url.path() == "/rest/v1/collections") {
                 response = R"({"result":true,"items":[{"_id":10,"title":"Reading"}]})";
             } else if (url.path() == "/rest/v1/collections/childrens") {
-                response = R"({"result":true,"items":[{"_id":11,"title":"Design notes"}]})";
+                response = R"({"result":true,"items":[{"_id":11,"title":"Design notes"},{"_id":12,"title":"Reading","parent":{"$id":11}}]})";
             } else if (method == "POST" && url.path() == "/rest/v1/raindrop") {
-                raindrops << QJsonDocument::fromJson(body).object();
-                response = R"({"result":true,"item":{"_id":99}})";
+                const QJsonObject drop = QJsonDocument::fromJson(body).object();
+                raindrops << drop;
+                // As Raindrop answers: the bookmark, in the collection it went to.
+                response = QJsonDocument(QJsonObject{{"result", raindropResult},
+                                                     {"item", QJsonObject{{"_id", 99}, {"link", drop.value("link")},
+                                                                         {"collection", drop.value("collection")}}}}).toJson();
             } else {
                 status = 404;
             }
@@ -234,8 +251,9 @@ private:
                 });
                 status = known ? 200 : 201;
                 if (saveDelayMs > 0) {
+                    const QByteArray reply = QJsonDocument(QJsonObject{{"id", "rw1"}, {"url", article.value("url")}}).toJson(QJsonDocument::Compact);
                     const QByteArray answer = "HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: application/json\r\n"
-                                              "Content-Length: 2\r\nConnection: close\r\n\r\n{}";
+                                              "Content-Length: " + QByteArray::number(reply.size()) + "\r\nConnection: close\r\n\r\n" + reply;
                     if (!known)
                         saved << article;
                     QTimer::singleShot(saveDelayMs, socket, [socket, answer] {
