@@ -84,6 +84,20 @@ int main(int argc, char *argv[]) {
     QNetworkInformation::loadDefaultBackend();
 
     Theme theme;
+    // Web pages in the reader see Paper's light or dark (prefers-color-scheme).
+    // Qt WebEngine follows the application's color scheme, which a desktop
+    // may let Paper choose; where it doesn't, as on Hyprland, Chromium is
+    // told at start instead, before any page.
+    const auto scheme = [&theme] { return theme.light() ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark; };
+    QGuiApplication::styleHints()->setColorScheme(scheme());
+    if (QGuiApplication::styleHints()->colorScheme() == scheme()) {
+        QObject::connect(&theme, &Theme::changed, &app, [scheme] { QGuiApplication::styleHints()->setColorScheme(scheme()); });
+    } else {
+        QByteArray flags = qgetenv("QTWEBENGINE_CHROMIUM_FLAGS");
+        if (!flags.contains("preferredColorScheme"))
+            qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
+                    flags + (flags.isEmpty() ? "" : " ") + "--blink-settings=preferredColorScheme=" + (theme.light() ? "1" : "0"));
+    }
     PortalFilePicker picker;
     Backend backend({}, &picker);
 

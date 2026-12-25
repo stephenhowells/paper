@@ -3,6 +3,7 @@
 #include <atomic>
 #include <thread>
 #include <QBuffer>
+#include <QClipboard>
 #include <QDirIterator>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
 #include <QDir>
@@ -2362,8 +2363,30 @@ private slots:
         const QUrl link(server.url() + "/page/999");
         QMetaObject::invokeMethod(page, "opened", Q_ARG(QUrl, link));
         QTRY_COMPARE(view->property("url").toUrl(), link);
-        QTest::keyClick(window, Qt::Key_Escape);
+        // A link followed there: Alt+Left and Alt+Right move between the
+        // two, C copies the one shown, and back from the first goes to the
+        // article. Pages from before (the original, and the last article's)
+        // are not in its history.
+        const QUrl followed(server.url() + "/page/998");
+        QTRY_COMPARE(view->property("title").toString(), QString("Original 999"));
+        auto *viewItem = qobject_cast<QQuickItem *>(view);
+        QTest::mouseClick(window, Qt::LeftButton, {}, viewItem->mapToScene(QPointF(viewItem->width() / 2, viewItem->height() / 2)).toPoint());
+        QTRY_COMPARE(view->property("url").toUrl(), followed);
+        QTRY_VERIFY(view->property("canGoBack").toBool());
+        QTest::keyClick(window, Qt::Key_C);
+        QCOMPARE(QGuiApplication::clipboard()->text(), followed.toString());
+        QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+        QTRY_COMPARE(view->property("url").toUrl(), link);
+        QTest::keyClick(window, Qt::Key_Right, Qt::AltModifier);
+        QTRY_COMPARE(view->property("url").toUrl(), followed);
+        QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+        QTRY_COMPARE(view->property("url").toUrl(), link);
+        QTest::keyClick(window, Qt::Key_Left, Qt::AltModifier);
+        QTRY_VERIFY(!reader->property("browsing").toBool());
         QTRY_COMPARE(view->property("url").toUrl(), QUrl("about:blank"));
+        // Out of the page, C copies the article's link again.
+        QTest::keyClick(window, Qt::Key_C);
+        QCOMPARE(QGuiApplication::clipboard()->text(), backend.article().value("url").toString());
         QTest::keyClick(window, Qt::Key_J);
         QTest::keyClick(window, Qt::Key_V);
         QTRY_COMPARE(view->property("url").toUrl(), QUrl(backend.article().value("url").toString()));

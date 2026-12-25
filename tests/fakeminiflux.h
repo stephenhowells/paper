@@ -194,7 +194,9 @@ private:
             type = "text/html";
         } else if (url.path().startsWith("/page/")) {
             // Each article's original, for the reader's browser.
-            response = "<!doctype html><title>Original " + url.path().mid(6).toUtf8() + "</title><p>The original.</p>";
+            // A link over the whole page, for a click to follow.
+            response = "<!doctype html><title>Original " + url.path().mid(6).toUtf8() + "</title><p>The original.</p>"
+                       "<a href=\"/page/998\" style=\"position:fixed;inset:0\"></a>";
             type = "text/html";
         } else if (url.path().startsWith("/site/") || url.path() == "/apple-touch-icon.png" || url.path().startsWith("/icons/")) {
             // A feed's site and its icons, when the test sets them.

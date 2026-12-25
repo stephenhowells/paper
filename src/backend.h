@@ -151,7 +151,8 @@ public:
     Q_INVOKABLE QString originalUrl();
     // Opens the article's web page in the desktop's browser (Shift+V).
     Q_INVOKABLE void openOriginal();
-    Q_INVOKABLE void copyLink();
+    // The article's link, or the address given, such as the page shown.
+    Q_INVOKABLE void copyLink(const QString &url = {});
     // The full text, fetched through Miniflux the first time; again, back
     // to the feed's own (F).
     Q_INVOKABLE void fetchFullContent();

@@ -1467,11 +1467,11 @@ void Backend::openOriginal() {
         QDesktopServices::openUrl(QUrl(url, QUrl::TolerantMode));
 }
 
-void Backend::copyLink() {
-    const QVariantMap entry = article();
-    if (entry.isEmpty())
+void Backend::copyLink(const QString &url) {
+    const QString link = url.isEmpty() ? article().value("url").toString() : url;
+    if (link.isEmpty())
         return;
-    QGuiApplication::clipboard()->setText(entry.value("url").toString());
+    QGuiApplication::clipboard()->setText(link);
     emit notice(tr("Link copied."), false);
 }
 

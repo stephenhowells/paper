@@ -44,6 +44,11 @@ Item {
         view.runJavaScript("window.scrollTo(0, " + page.findFromY + ")")
     }
 
+    // Alt+Left and Alt+Right, through the pages opened here.
+    readonly property bool canGoBack: view.canGoBack
+    function goBack() { view.goBack() }
+    function goForward() { view.goForward() }
+
     // Scrolls by part of the page's height (Space, Shift+Space).
     function scroll(fraction) {
         view.runJavaScript("window.scrollBy({ top: window.innerHeight * " + fraction + ", behavior: 'smooth' })")
@@ -75,9 +80,18 @@ Item {
         profile: storage.instance()
         url: page.url
         // White, as browsers assume: a page that sets no background of its
-        // own is written for it. Shown once the page has mostly drawn, so a
-        // dark window doesn't flash white as it starts.
-        backgroundColor: "white"
+        // own is written for it. A page made for dark too gets the window's
+        // dark, so it doesn't flash white between its own paints. Shown once
+        // the page has mostly drawn, so a dark window doesn't flash as it starts.
+        property bool darkReady: false
+        // A page the reader opens starts its own history; links followed
+        // in it add to that.
+        property bool fresh: true
+        Connections {
+            target: page
+            function onUrlChanged() { view.fresh = true }
+        }
+        backgroundColor: view.darkReady && !theme.light ? theme.background : "white"
         // A page stalled on its way shows what it has, rather than nothing.
         opacity: !view.failed && (view.loadProgress >= 60 || !view.loading || stall.stalled) ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 160 } }
@@ -89,10 +103,23 @@ Item {
 
         property bool failed: false
         onLoadingChanged: (info) => {
-            if (info.status === WebEngineView.LoadStartedStatus)
+            if (info.status === WebEngineView.LoadStartedStatus) {
                 view.failed = false
-            else if (info.status === WebEngineView.LoadFailedStatus && info.errorDomain !== WebEngineView.NoErrorDomain)
+                view.darkReady = false
+            } else if (info.status === WebEngineView.LoadFailedStatus && info.errorDomain !== WebEngineView.NoErrorDomain) {
                 view.failed = true
+            } else if (info.status === WebEngineView.LoadSucceededStatus) {
+                if (view.fresh) {
+                    view.history.clear()
+                    view.fresh = false
+                }
+                // Pages say so with color-scheme, in CSS or a meta tag, and
+                // are dark only when they were asked for dark.
+                view.runJavaScript("matchMedia('(prefers-color-scheme: dark)').matches && /dark/.test("
+                                   + "(getComputedStyle(document.documentElement).colorScheme || '') + ' '"
+                                   + " + ((document.querySelector('meta[name=color-scheme]') || {}).content || ''))",
+                                   (dark) => view.darkReady = dark === true)
+            }
         }
 
         onNavigationRequested: (request) => {

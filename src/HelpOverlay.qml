@@ -103,7 +103,8 @@ Popup {
                             { keys: "Z", action: qsTr("Undo marking as read") },
                             { keys: "V", action: qsTr("Show the original here") },
                             { keys: "Shift  V", action: qsTr("Open in your browser") },
-                            { keys: "C", action: qsTr("Copy the link") },
+                            { keys: "Alt  ←  →", action: qsTr("Back or forward in the page") },
+                            { keys: "C", action: qsTr("Copy the link, or the page's") },
                             { keys: "G  L", action: qsTr("Open a link in the article") },
                             { keys: "I", action: qsTr("Show a picture full size") },
                             { keys: "Ctrl  F", action: qsTr("Find in the article or page") }

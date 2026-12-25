@@ -410,7 +410,29 @@ ApplicationWindow {
         enabled: !win.typing && win.focusPane === 0
         onActivated: sources.openMenu()
     }
-    Shortcut { sequence: "C"; enabled: !win.typing; onActivated: backend.copyLink() }
+    // The page shown, when there is one; the article's link otherwise.
+    Shortcut {
+        sequence: "C"
+        enabled: !win.typing
+        onActivated: backend.copyLink(reader.browsing && reader.webPage ? reader.webPage.current.toString() : "")
+    }
+    // Back and forward through the pages opened in the reader; back from
+    // the first goes to the article.
+    Shortcut {
+        sequence: "Alt+Left"
+        enabled: !win.typing && reader.browsing && reader.webPage !== null
+        onActivated: {
+            if (reader.webPage.canGoBack)
+                reader.webPage.goBack()
+            else
+                reader.page = ""
+        }
+    }
+    Shortcut {
+        sequence: "Alt+Right"
+        enabled: !win.typing && reader.browsing && reader.webPage !== null
+        onActivated: reader.webPage.goForward()
+    }
     Shortcut { sequence: "W"; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
     Shortcut { sequence: "Shift+W"; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.pickSave() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
