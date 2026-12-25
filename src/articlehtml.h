@@ -26,6 +26,9 @@ public:
         QList<QSize> hints;
         // Each image's alt text, or its title, as plain text.
         QStringList captions;
+        // The text of each footnote the article links to, as plain text,
+        // by the id in its note:id links.
+        QHash<QString, QString> notes;
     };
 
     // A link in sanitized HTML: what it says and where it goes.

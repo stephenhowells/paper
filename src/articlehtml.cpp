@@ -264,6 +264,15 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
     QString &out = result.html;
     QString skipping; // a dropped element whose content is being skipped
     int skipDepth = 0;
+    // The text of each element with an id, so a link to it in the same
+    // article, a footnote, can show it where it is read.
+    struct Capture {
+        QString id, name, text;
+        int depth = 1;
+    };
+    QList<Capture> captures;
+    QHash<QString, QString> targets;
+    const QUrl page = base.adjusted(QUrl::RemoveFragment);
 
     tokenize(html, [&](const Token &token) {
         if (skipDepth > 0) {
@@ -273,7 +282,27 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         }
         if (token.type == Token::Text) {
             out += escapeText(token.text);
+            for (Capture &capture : captures)
+                if (capture.text.size() < 2000)
+                    capture.text += token.text;
             return;
+        }
+        if (!captures.isEmpty() && !token.selfClosing && !voidElements().contains(token.name)) {
+            for (qsizetype i = captures.size() - 1; i >= 0; --i) {
+                Capture &capture = captures[i];
+                if (capture.name != token.name)
+                    continue;
+                capture.depth += token.type == Token::Open ? 1 : -1;
+                if (capture.depth == 0) {
+                    const Capture done = captures.takeAt(i);
+                    targets.insert(done.id, decodeEntities(done.text));
+                }
+            }
+        }
+        if (token.type == Token::Open && !token.selfClosing && !voidElements().contains(token.name)
+            && !droppedElements().contains(token.name) && captures.size() < 8) {
+            if (const QString id = decodeEntities(token.attribute("id")).trimmed(); !id.isEmpty() && targets.size() < 500)
+                captures.append(Capture{id, token.name, {}, 1});
         }
         const QString &name = token.name;
         const bool open = token.type == Token::Open;
@@ -346,7 +375,11 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         if (tag == "a") {
             const QString href = token.attribute("href");
             const QUrl url = resolve(href, base);
-            if (isWebUrl(url) || (url.scheme() == "mailto" && !url.path().isEmpty()))
+            // A link within the article, kept for now as #id.
+            if (const QString fragment = url.fragment(QUrl::FullyDecoded);
+                !fragment.isEmpty() && (href.trimmed().startsWith('#') || (page.isValid() && url.adjusted(QUrl::RemoveFragment) == page)))
+                attributes += QStringLiteral(" href=\"#%1\"").arg(escapeAttribute(fragment));
+            else if (isWebUrl(url) || (url.scheme() == "mailto" && !url.path().isEmpty()))
                 attributes += QStringLiteral(" href=\"%1\"").arg(escapeAttribute(url.toString(QUrl::FullyEncoded)));
         } else if (tag == "td" || tag == "th") {
             for (const QString &key : {QStringLiteral("colspan"), QStringLiteral("rowspan")}) {
@@ -365,6 +398,56 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         }
         out += "<" + tag + attributes + ">";
     });
+
+    // A link to a note opens it as note:id. One back from a note (↩) has
+    // nowhere to go in a popover, so it goes; any other loses its href.
+    static const QRegularExpression inPage(QStringLiteral("<a href=\"#([^\"]*)\">([^<]*)</a>"));
+    static const QRegularExpression arrows(QStringLiteral("^[\\s\\x{21A9}\\x{21B5}\\x{2934}\\x{FE0E}\\x{FE0F}]*$"),
+                                           QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression strayArrows(QStringLiteral("[\\x{21A9}\\x{21B5}\\x{2934}][\\x{FE0E}\\x{FE0F}]?"));
+    QString linked;
+    qsizetype last = 0;
+    for (auto it = inPage.globalMatch(out); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        linked += QStringView(out).mid(last, match.capturedStart() - last);
+        last = match.capturedEnd();
+        const QString id = decodeEntities(match.captured(1));
+        const QString note = targets.value(id).remove(strayArrows).simplified();
+        const bool back = arrows.match(decodeEntities(match.captured(2))).hasMatch();
+        if (!note.isEmpty() && !back) {
+            const QString key = QString::number(result.notes.size());
+            result.notes.insert(key, note);
+            linked += QStringLiteral("<a class=\"note\" href=\"note:%1\">%2</a>").arg(key, match.captured(2));
+        } else if (!back) {
+            linked += match.captured(2);
+        }
+    }
+    if (last > 0) {
+        linked += QStringView(out).mid(last);
+        out = linked;
+    }
+
+    // A code block as one block of lines, so the reader can draw one ground
+    // under it: its line breaks as <br>, less the first and last.
+    static const QRegularExpression pre(QStringLiteral("<pre>(.*?)</pre>"), QRegularExpression::DotMatchesEverythingOption);
+    // Its tags, such as <code>, may come before the first line or after the last.
+    static const QRegularExpression firstBreak(QStringLiteral("^((?:<[^>]*>)*)\\n"));
+    static const QRegularExpression lastBreaks(QStringLiteral("\\n+((?:<[^>]*>)*)$"));
+    QString joined;
+    last = 0;
+    for (auto it = pre.globalMatch(out); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        QString code = match.captured(1);
+        code.replace(firstBreak, QStringLiteral("\\1"));
+        code.replace(lastBreaks, QStringLiteral("\\1"));
+        joined += QStringView(out).mid(last, match.capturedStart() - last);
+        joined += "<pre>" + code.replace('\n', QStringLiteral("<br>")) + "</pre>";
+        last = match.capturedEnd();
+    }
+    if (last > 0) {
+        joined += QStringView(out).mid(last);
+        out = joined;
+    }
     return result;
 }
 
@@ -409,7 +492,8 @@ QList<ArticleHtml::Link> ArticleHtml::links(const QString &html) {
     for (auto it = anchor.globalMatch(html); it.hasNext();) {
         const QRegularExpressionMatch match = it.next();
         const QUrl url(decodeEntities(match.captured(1)), QUrl::StrictMode);
-        if (!url.isValid() || seen.contains(url))
+        // A footnote's number goes nowhere outside the article.
+        if (!url.isValid() || url.scheme() == "note" || seen.contains(url))
             continue;
         seen.insert(url);
         QString text = decodeEntities(QString(match.captured(2)).remove(tags)).simplified();
@@ -441,7 +525,10 @@ QString ArticleHtml::excerpt(const QString &html, int length) {
         if (token.type == Token::Text) {
             text += token.text;
         } else if (token.type == Token::Open
-                   && (droppedElements().contains(token.name) || token.name == "figcaption")
+                   && (droppedElements().contains(token.name) || token.name == "figcaption"
+                       // A footnote's number, a link within the page, reads as noise.
+                       || (token.name == "a" && (token.attribute("href").trimmed().startsWith('#')
+                                                 || token.attribute("href").startsWith(QLatin1String("note:")))))
                    && !voidElements().contains(token.name) && !token.selfClosing) {
             skipping = token.name;
             skipDepth = 1;

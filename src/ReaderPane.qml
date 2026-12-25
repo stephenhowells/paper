@@ -167,6 +167,11 @@ Item {
         scroll.restart()
     }
 
+    // How far code sits in from its rounded ground.
+    readonly property int codeInset: Math.round(pane.body * 0.9)
+    // The interface's face, for tables of figures.
+    readonly property string uiFamily: pane.ApplicationWindow.window ? pane.ApplicationWindow.window.font.family : "Sans Serif"
+
     // Blends the text color toward the background: rich text takes no alpha.
     function shade(amount) {
         return Qt.tint(theme.foreground, Qt.rgba(theme.background.r, theme.background.g, theme.background.b, amount))
@@ -497,19 +502,67 @@ Item {
                       + "h2 { font-size: " + Math.round(pane.body * 1.3) + "px; }"
                       + "h3 { font-size: " + Math.round(pane.body * 1.15) + "px; }"
                       + "a { color: " + theme.legible(theme.accent, theme.background) + "; text-decoration: underline; }"
+                      + "a.note { text-decoration: none; }"
                       + "blockquote { margin-left: " + Math.round(pane.body * 1.2) + "px; margin-right: 0; font-style: italic; color: "
                       + theme.quiet(0.7, theme.background) + "; }"
                       + "pre, code, kbd { font-family: monospace; font-size: " + Math.round(pane.body * 0.82) + "px; }"
-                      + "pre { margin-bottom: " + pane.body + "px; }"
+                      // Code wraps inside the pane, on a rounded ground drawn
+                      // behind the blocks marked with this state.
+                      + "pre { white-space: pre-wrap; -qt-user-state: 7; line-height: 125%; margin-top: " + Math.round(pane.body * 1.3)
+                      + "px; margin-bottom: " + Math.round(pane.body * 1.9) + "px; margin-left: " + pane.codeInset
+                      + "px; margin-right: " + pane.codeInset + "px; }"
+                      // Tables: hairlines under each row, figures that line up.
+                      + "table { border-collapse: collapse; margin-top: " + Math.round(pane.body * 0.4) + "px; margin-bottom: "
+                      + Math.round(pane.body * 1.2) + "px; font-family: '" + pane.uiFamily + "'; font-size: " + Math.round(pane.body * 0.8)
+                      + "px; font-feature-settings: 'tnum' 1; }"
+                      + "th, td { padding: " + Math.round(pane.body * 0.4) + "px " + Math.round(pane.body * 0.9) + "px "
+                      + Math.round(pane.body * 0.4) + "px 0; }"
+                      + "th { font-weight: 600; }"
                       + ".caption { font-size: " + Math.round(pane.ui * 0.9) + "px; color: " + theme.quiet(0.55, theme.background) + "; margin-top: 6px; }"
                       + "hr { color: " + pane.shade(0.8) + "; }"
                       + "</style></head><body>" + backend.articleHtml + "</body></html>"
                 onHtmlChanged: pane.showText()
                 Component.onCompleted: pane.showText()
+                // What rich text leaves out: grounds under code and rules
+                // under table rows, placed again whenever the text moves.
+                property var decorations: ({})
+                function decorate() {
+                    bodyText.decorations = backend.decorations(bodyText)
+                }
+                onContentHeightChanged: Qt.callLater(bodyText.decorate)
+                onWidthChanged: Qt.callLater(bodyText.decorate)
+                Repeater {
+                    model: bodyText.decorations.code ?? []
+                    Rectangle {
+                        required property rect modelData
+                        z: -1
+                        x: 0
+                        y: Math.round(modelData.y - pane.codeInset * 0.75)
+                        width: bodyText.width
+                        height: Math.round(modelData.height + pane.codeInset * 1.5)
+                        radius: theme.corner
+                        color: pane.shade(0.95)
+                    }
+                }
+                Repeater {
+                    model: (bodyText.decorations.rules ?? []).concat(bodyText.decorations.heads ?? [])
+                    Rectangle {
+                        required property rect modelData
+                        required property int index
+                        x: Math.round(modelData.x)
+                        y: Math.round(modelData.y)
+                        width: Math.round(modelData.width)
+                        height: 1
+                        color: index >= (bodyText.decorations.rules ?? []).length ? pane.shade(0.7) : pane.shade(0.88)
+                    }
+                }
                 // A web link opens here; the sanitizer lets through mail
                 // links too, which go to the desktop.
                 onLinkActivated: (link) => {
-                    if (/^https?:/i.test(link))
+                    if (link.startsWith("note:")) {
+                        const at = bodyText.mapToItem(pane, bodyHover.point.position.x, bodyHover.point.position.y)
+                        notePopup.show(backend.footnote(link.slice(5)), at)
+                    } else if (/^https?:/i.test(link))
                         pane.page = link
                     else
                         Qt.openUrlExternally(link)
@@ -1129,6 +1182,47 @@ Item {
             }
         }
     }
+    // A footnote, read where its number is, without losing the place.
+    Popup {
+        id: notePopup
+        objectName: "notePopup"
+        property string text
+        function show(text, at) {
+            if (text === "")
+                return
+            notePopup.text = text
+            const margin = Math.round(pane.ui)
+            notePopup.x = Math.max(margin, Math.min(at.x - notePopup.width / 2, pane.width - notePopup.width - margin))
+            // Below the number, or above it near the bottom.
+            const below = at.y + Math.round(pane.ui * 1.2)
+            notePopup.y = below + notePopup.implicitHeight < pane.height - margin ? below
+                                                                                : Math.max(margin, at.y - notePopup.implicitHeight - Math.round(pane.ui * 1.2))
+            notePopup.open()
+        }
+        width: Math.min(Math.round(pane.body * 24), pane.width - Math.round(pane.ui * 2))
+        padding: Math.round(pane.ui * 1.1)
+        topPadding: Math.round(pane.ui * 0.9)
+        bottomPadding: Math.round(pane.ui * 0.9)
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutQuad } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 90 } }
+        contentItem: Text {
+            objectName: "noteText"
+            text: notePopup.text
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            font.family: pane.readingFamily
+            font.pixelSize: Math.round(pane.body * 0.85)
+            lineHeight: 1.12
+            color: pane.fg
+        }
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.corner
+        }
+    }
+
     // A picture on its way: a faint rounded box with a small picture in lines.
     Binding {
         target: backend

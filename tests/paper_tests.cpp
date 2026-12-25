@@ -281,6 +281,26 @@ private slots:
         QCOMPARE(article.images, (QList<QUrl>{QUrl("https://site.example/posts/pic.jpg"),
                                               QUrl("https://cdn.example/lazy.png")}));
 
+        // Footnotes open where they are read: a link to one becomes note:N
+        // with its text kept, the way back (↩) goes, and a link to the same
+        // page written in full counts too. Code is one block of lines.
+        const auto notes = ArticleHtml::sanitize(
+            "<p>Claim.<sup id=\"fnref:1\"><a href=\"#fn:1\">1</a></sup> More."
+            "<sup><a href=\"https://site.example/posts/1#fn:2\">2</a></sup> <a href=\"#top\">Top</a></p>"
+            "<pre><code>\nfirst line\n  second &lt;b&gt;\n</code></pre>"
+            "<ol><li id=\"fn:1\"><p>The <em>first</em> note. <a href=\"#fnref:1\">&#8617;&#xFE0E;</a></p></li>"
+            "<li id=\"fn:2\">Second note.</li></ol>",
+            QUrl("https://site.example/posts/1"));
+        QVERIFY2(notes.html.contains("<a class=\"note\" href=\"note:0\">1</a>"), qPrintable(notes.html));
+        QVERIFY(notes.html.contains("<a class=\"note\" href=\"note:1\">2</a>"));
+        QCOMPARE(notes.notes.value("0"), QString("The first note."));
+        QCOMPARE(notes.notes.value("1"), QString("Second note."));
+        QVERIFY(ArticleHtml::links(notes.html).isEmpty());
+        QVERIFY2(notes.html.contains(" Top</p>") && !notes.html.contains("#"), qPrintable(notes.html));
+        QVERIFY(!notes.html.contains(QChar(0x21A9)));
+        QVERIFY2(notes.html.contains("<pre><code>first line<br>  second &lt;b&gt;</code></pre>"), qPrintable(notes.html));
+        QCOMPARE(ArticleHtml::excerpt(notes.html.left(notes.html.indexOf("<pre>"))), QString("Claim. More. Top"));
+
         // Written self-closing, as XHTML has them, they hold nothing: the
         // article goes on after them.
         const QString xhtml = ArticleHtml::sanitize(

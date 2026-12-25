@@ -210,6 +210,11 @@ public:
     Q_INVOKABLE QVariantList findText(QQuickItem *text, const QString &words) const;
     // Which of figures() the reader's text shows at x, y; -1 for none.
     Q_INVOKABLE int figureAt(QQuickItem *text, qreal x, qreal y) const;
+    // Where the article drawn by text has code blocks and table rows, as
+    // rects under "code", "rules" and "heads", for the reader to draw.
+    Q_INVOKABLE QVariantMap decorations(QQuickItem *text) const;
+    // The text of the footnote a note:key link opens.
+    Q_INVOKABLE QString footnote(const QString &key) const { return m_sanitized.notes.value(key); }
     // Every article of the feed in its full text, fetched by Miniflux from
     // its site, or back to the feed's own; the ones stored already too.
     Q_INVOKABLE void setFullText(qint64 feedId, bool on);

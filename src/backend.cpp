@@ -4,6 +4,8 @@
 #include <QNetworkReply>
 
 #include <QAbstractTextDocumentLayout>
+#include <QTextBlock>
+#include <QTextTable>
 #include <QBuffer>
 #include <QClipboard>
 #include <QCoreApplication>
@@ -29,6 +31,8 @@
 namespace {
 
 constexpr int PageSize = 50;
+// Set on code blocks by the reader's style (-qt-user-state).
+constexpr int CodeBlockState = 7;
 // Pictures fetched ahead: the first few of each article near the one open,
 // a few at a time, so they never crowd out the article being read.
 constexpr int PrefetchPerArticle = 6;
@@ -2563,6 +2567,51 @@ int Backend::figureAt(QQuickItem *text, qreal x, qreal y) const {
         if (all.at(i).toMap().value("source").toString().endsWith('/' + key))
             return i;
     return -1;
+}
+
+// What Qt Quick's rich text leaves out, for the reader to draw: a ground
+// under each code block (marked by the reader's style with a user state)
+// and a hairline under each table row, the header's apart.
+QVariantMap Backend::decorations(QQuickItem *text) const {
+    auto *document = text ? text->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+    if (!document)
+        return {};
+    const QTextDocument *doc = document->textDocument();
+    QAbstractTextDocumentLayout *layout = doc->documentLayout();
+    QVariantList code, rules, heads;
+    for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
+        if (block.userState() == CodeBlockState)
+            code.append(layout->blockBoundingRect(block));
+    std::function<void(QTextFrame *)> visit = [&](QTextFrame *frame) {
+        for (QTextFrame *child : frame->childFrames()) {
+            if (auto *table = qobject_cast<QTextTable *>(child)) {
+                const int headRows = std::max(table->format().headerRowCount(), 0);
+                for (int r = 0; r < table->rows(); ++r) {
+                    qreal left = std::numeric_limits<qreal>::max(), right = 0, bottom = 0;
+                    bool bold = true;
+                    for (int c = 0; c < table->columns(); ++c) {
+                        const QTextTableCell cell = table->cellAt(r, c);
+                        if (!cell.isValid())
+                            continue;
+                        const QRectF first = layout->blockBoundingRect(cell.firstCursorPosition().block());
+                        const QRectF last = layout->blockBoundingRect(cell.lastCursorPosition().block());
+                        const QTextTableCellFormat format = cell.format().toTableCellFormat();
+                        left = std::min(left, first.left() - format.leftPadding());
+                        right = std::max(right, last.right() + format.rightPadding());
+                        bottom = std::max(bottom, last.bottom() + format.bottomPadding());
+                        bold = bold && cell.format().fontWeight() >= QFont::DemiBold;
+                    }
+                    if (right <= left)
+                        continue;
+                    const QRectF rule(left, bottom, right - left, 1);
+                    (r < headRows || (r == 0 && bold) ? heads : rules).append(rule);
+                }
+            }
+            visit(child);
+        }
+    };
+    visit(doc->rootFrame());
+    return {{"code", code}, {"rules", rules}, {"heads", heads}};
 }
 
 namespace {
