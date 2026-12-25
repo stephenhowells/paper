@@ -2689,6 +2689,91 @@ private slots:
 
     // A narrow tile shows one pane at a time, following the keyboard, and
     // Return opens the first article.
+    // Cancelling a search or a picker puts the reader back where it was,
+    // so Space goes on reading from the same line: in a narrow tile, at a
+    // large size, and right to left too.
+    void windowComesBackToTheLine_data() {
+        QTest::addColumn<QString>("language");
+        QTest::newRow("English") << "en";
+        QTest::newRow("Arabic") << "ar";
+    }
+    void windowComesBackToTheLine() {
+        QFETCH(QString, language);
+        FakeMiniflux server;
+        server.seed();
+        QString body;
+        for (int i = 0; i < 80; ++i)
+            body += QStringLiteral("<p>Paragraph %1 says something worth reading slowly, at length, and "
+                                   "then a little more, with <a href=\"https://margin.example/%1\">a link</a>.</p>").arg(i);
+        QJsonObject long_ = server.entry(900, server.feeds[0], "A long one", QDateTime::currentDateTimeUtc().addSecs(60), true, false);
+        long_.insert("content", body);
+        server.entries.append(long_);
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("language"), (language + "\n").toUtf8()));
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QQuickWindow *window = w.window;
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 10 && !w.backend->loading());
+        auto *reader = item(window->contentItem(), "reader");
+        auto *entries = item(window->contentItem(), "entries");
+        auto *picker = window->findChild<QObject *>("picker");
+        QQuickItem *flick = item(window->contentItem(), "articleBody");
+        while (flick && !flick->inherits("QQuickFlickable"))
+            flick = flick->parentItem();
+
+        QTest::keyClick(window, Qt::Key_J);
+        QCOMPARE(w.backend->entryIndex(), 0);
+        window->setProperty("focusPane", 2);
+        QTRY_VERIFY(flick->property("contentHeight").toReal() > 3000);
+
+        const auto readOn = [&](const char *after) {
+            const qreal y = flick->property("contentY").toReal();
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_VERIFY2(flick->property("contentY").toReal() > y + 100, after);
+            QTest::qWait(400);
+            QCOMPARE(w.backend->entryIndex(), 0);
+        };
+        const auto check = [&](const char *after, int panes) {
+            flick->setProperty("contentY", 1200);
+            const qreal y = flick->property("contentY").toReal();
+            // A search typed, then let go.
+            QTest::keyClick(window, Qt::Key_Slash);
+            QTRY_VERIFY(entries->isVisible());
+            typeText(window, "para");
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_COMPARE(window->property("focusPane").toInt(), 2);
+            QCOMPARE(window->property("panes").toInt(), panes);
+            QTRY_VERIFY(reader->isVisible());
+            QCOMPARE(flick->property("contentY").toReal(), y);
+            readOn(after);
+            // Each picker, opened and let go.
+            for (const auto &open : {QKeySequence("Ctrl+P"), QKeySequence("G, L")}) {
+                const qreal at = flick->property("contentY").toReal();
+                for (int i = 0; i < open.count(); ++i)
+                    QTest::keyClick(window, open[i].key(), open[i].keyboardModifiers());
+                QTRY_VERIFY(picker->property("opened").toBool());
+                QTest::keyClick(window, Qt::Key_Escape);
+                QTRY_VERIFY(!picker->property("visible").toBool());
+                QCOMPARE(window->property("focusPane").toInt(), 2);
+                QCOMPARE(flick->property("contentY").toReal(), at);
+                readOn(after);
+            }
+        };
+        check("three panes", 3);
+        for (int i = 0; i < 4; ++i)
+            QTest::keyClick(window, Qt::Key_Equal, Qt::ControlModifier);
+        QTRY_VERIFY(flick->property("contentHeight").toReal() > 4000);
+        check("large type", 3);
+        // One pane at a time, the search shows the list and gives back the reader.
+        window->resize(640, 700);
+        QTRY_VERIFY(reader->isVisible() && !entries->isVisible());
+        check("a narrow tile", window->property("panes").toInt());
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+        QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+        QLocale::setDefault(QLocale(QLocale::English));
+    }
+
     void windowFitsANarrowTile() {
         FakeMiniflux server;
         server.seed();

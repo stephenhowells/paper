@@ -440,7 +440,19 @@ ApplicationWindow {
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.markAllRead() }
     Shortcut { sequence: "Shift+A"; enabled: !win.typing && reader.hasArticle; onActivated: backend.markOlderRead() }
     Shortcut { sequence: "Z"; enabled: !win.typing && backend.undoable; onActivated: { toast.shown = false; backend.undoMarkRead() } }
-    Shortcut { sequence: "/"; enabled: !win.typing; onActivated: { win.panes = Math.max(win.panes, 2); win.focusPane = 1; entries.openSearch() } }
+    // Where the search began, to go back to when it is let go.
+    property var beforeSearch: null
+    Shortcut {
+        sequence: "/"
+        enabled: !win.typing
+        onActivated: {
+            if (!entries.searching)
+                win.beforeSearch = { pane: win.focusPane, panes: win.panes, article: backend.article.id }
+            win.panes = Math.max(win.panes, 2)
+            win.focusPane = 1
+            entries.openSearch()
+        }
+    }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: subscribeDialog.open() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: theme.toggleAppearance() }
@@ -600,8 +612,17 @@ ApplicationWindow {
                         win.focusPane = 2
                     reader.openLinkedNow()
                 }
-                onSearchFinished: {
-                    win.focusPane = 1
+                // Let go, the search gives back the article being read, as it
+                // was; done, its results take the keyboard.
+                onSearchFinished: (cancelled) => {
+                    const back = win.beforeSearch
+                    win.beforeSearch = null
+                    if (cancelled && back && back.pane === 2 && backend.article.id === back.article) {
+                        win.panes = back.panes
+                        win.focusPane = 2
+                    } else {
+                        win.focusPane = 1
+                    }
                     win.contentItem.forceActiveFocus()
                 }
                 Behavior on Layout.preferredWidth { enabled: win.shown > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }

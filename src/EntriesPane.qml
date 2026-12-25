@@ -16,7 +16,8 @@ Item {
     signal picked()
     // An article was clicked, to be read.
     signal opened()
-    signal searchFinished()
+    // A search done, or let go with Esc (cancelled).
+    signal searchFinished(bool cancelled)
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property color fg: theme.foreground
@@ -37,7 +38,7 @@ Item {
         pane.searching = false
         field.text = ""
         backend.clearSearch()
-        pane.searchFinished()
+        pane.searchFinished(true)
     }
 
     // "5 min", "3 h", "Yesterday", a weekday, then a date.
@@ -112,7 +113,7 @@ Item {
                 backend.search(field.text)
                 if (field.text.trim() === "")
                     pane.searching = false
-                pane.searchFinished()
+                pane.searchFinished(false)
             }
             Keys.onEscapePressed: pane.closeSearch()
         }
