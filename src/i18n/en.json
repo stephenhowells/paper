@@ -117,9 +117,10 @@
   "Edit Feed": "Edit Feed",
   "Edit Feed…": "Edit Feed…",
   "Esc clears the search": "Esc clears the search",
-  "Every 15 Minutes": "Every 15 Minutes",
-  "Every 30 Minutes": "Every 30 Minutes",
-  "Every 5 Minutes": "Every 5 Minutes",
+  "Every %Ln Minutes": {
+    "one": "Every Minute",
+    "other": "Every %Ln Minutes"
+  },
   "Every Hour": "Every Hour",
   "Export": "Export",
   "Export Subscriptions": "Export Subscriptions",
@@ -194,7 +195,7 @@
   "Offline": "Offline",
   "Oldest First": "Oldest First",
   "Only %1 of %2 articles were changed.": "Only %1 of %2 articles were changed.",
-  "Only on Open": "Only on Open",
+  "Only at Startup": "Only at Startup",
   "Open a link": "Open a link",
   "Open a link in the article": "Open a link in the article",
   "Open in your browser": "Open in your browser",

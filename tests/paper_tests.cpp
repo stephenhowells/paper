@@ -1373,7 +1373,9 @@ private slots:
         QVERIFY(backend.recentArticles().isEmpty());
     }
 
-    // How often to sync is kept, and only the intervals offered are taken.
+    // How often to sync is kept, and only the intervals offered are taken;
+    // the lists come up to date when it's time, not before, and a list
+    // scrolled down waits until it's back at its top.
     void syncIntervalIsKept() {
         FakeMiniflux server;
         server.seed();
@@ -1382,12 +1384,72 @@ private slots:
         {
             auto backend = connected(server, dir);
             QVERIFY(backend);
+            QTRY_VERIFY(!backend->loading() && !backend->m_viewPending);
             QCOMPARE(backend->syncMinutes(), 15);
-            QVERIFY(!readJson(config).contains("sync_minutes"));
+            auto *timer = backend->findChild<QTimer *>("syncTimer");
+            QVERIFY(timer && timer->isActive() && timer->remainingTime() > 14 * 60000);
+            // The list's pages, not the one-row asks that count Starred and Today.
+            const auto entries = [&] {
+                return server.requests.filter(QRegularExpression("^GET /v1/entries\\?(?!.*limit=1$)")).size();
+            };
+            const auto counters = [&] { return server.requests.filter("/v1/feeds/counters").size(); };
+            const auto fire = [&] { QVERIFY(QMetaObject::invokeMethod(timer, "timeout")); };
+            const auto due = [&] { backend->m_lastLoad = QDateTime::currentDateTimeUtc().addSecs(-16 * 60); };
+
+            // Early, the window coming forward or the timer leave the lists be.
+            server.requests.clear();
+            backend->refreshQuietly();
+            fire();
+            QTest::qWait(200);
+            QCOMPARE(counters(), 0);
+            QVERIFY(timer->isActive() && timer->remainingTime() > 14 * 60000);
+            // Due, both lists load, and the next sync is an interval on.
+            due();
+            fire();
+            QTRY_VERIFY(entries() > 0);
+            QTRY_VERIFY(counters() > 0);
+            QVERIFY(timer->remainingTime() > 14 * 60000);
+            QTRY_VERIFY(!backend->loading());
+            // Scrolled down, the counts come up to date and the articles wait.
+            backend->setListResting(false);
+            server.requests.clear();
+            due();
+            fire();
+            QTRY_VERIFY(counters() > 0);
+            QTest::qWait(200);
+            QVERIFY2(entries() == 0, qPrintable(server.requests.join("\n")));
+            backend->setListResting(true);
+            QTRY_VERIFY(entries() > 0);
+            QTRY_VERIFY(!backend->loading());
+            // Busy, it tries again shortly instead of an interval on.
+            backend->m_refreshing = true;
+            due();
+            fire();
+            QVERIFY2(timer->isActive() && timer->remainingTime() <= 11000, qPrintable(QString("%1 %2").arg(timer->isActive()).arg(timer->remainingTime())));
+            backend->m_refreshing = false;
+            // A refresh counts as a sync.
+            due();
+            server.requests.clear();
+            backend->refresh();
+            QTRY_VERIFY(!backend->refreshing());
+            QVERIFY(timer->remainingTime() > 14 * 60000);
+            // Only at startup: no timer, and the window coming forward
+            // doesn't sync either; back to fifteen, past due, it syncs soon.
             backend->setSyncMinutes(7);
             QCOMPARE(backend->syncMinutes(), 15);
+            QVERIFY(!readJson(config).contains("sync_minutes"));
             backend->setSyncMinutes(0);
             QCOMPARE(readJson(config).value("sync_minutes").toInt(-1), 0);
+            QVERIFY(!timer->isActive());
+            due();
+            server.requests.clear();
+            backend->refreshQuietly();
+            QTest::qWait(200);
+            QCOMPARE(counters(), 0);
+            backend->setSyncMinutes(15);
+            QVERIFY2(timer->isActive() && timer->remainingTime() <= 1100, qPrintable(QString("%1 %2 %3").arg(timer->isActive()).arg(timer->remainingTime()).arg(backend->m_lastLoad.toString())));
+            QTRY_VERIFY(counters() > 0);
+            backend->setSyncMinutes(0);
         }
         Backend backend(config);
         QCOMPARE(backend.syncMinutes(), 0);
@@ -3187,15 +3249,44 @@ private slots:
         QCOMPARE(window->property("panes").toInt(), 1);
         QVERIFY(!reader->property("browsing").toBool());
         QTRY_VERIFY(!sheet->isVisible());
-        // From the reading column alone, the list opens out, not at once.
+        // From the reading column alone, the list opens out, by a swipe or
+        // by 2, through widths between, not at once.
         auto *list = item(window->contentItem(), "entries");
+        const qreal full = window->property("entriesWidth").toReal();
+        QList<qreal> widths;
+        connect(list, &QQuickItem::widthChanged, list, [&] { widths << list->width(); });
+        const auto openedOut = [&] {
+            return std::any_of(widths.begin(), widths.end(), [&](qreal w) { return w > full * 0.1 && w < full * 0.9; });
+        };
         QVERIFY(!list->isVisible());
         swipe(12, 6, false, 0);
         wheel(Qt::ScrollEnd, {});
         QCOMPARE(window->property("panes").toInt(), 2);
-        const qreal full = window->property("entriesWidth").toReal();
-        QVERIFY2(list->width() < full * 0.9, qPrintable(QString::number(list->width())));
         QTRY_COMPARE(list->width(), full);
+        QVERIFY2(openedOut(), qPrintable(QString::number(widths.size())));
+        QTest::keyClick(window, Qt::Key_1);
+        QTRY_VERIFY(!list->isVisible());
+        widths.clear();
+        QTest::keyClick(window, Qt::Key_2);
+        QTRY_COMPARE(list->width(), full);
+        QVERIFY2(openedOut(), qPrintable(QString::number(widths.size())));
+
+        // With room for two, the third pane opening brings the sources in
+        // beside the articles, and closing it takes them away again.
+        auto *sourcesPane = item(window->contentItem(), "sources");
+        window->setWidth(window->property("entriesWidth").toInt() + reader->property("floorWidth").toInt()
+                         + window->property("sourcesWidth").toInt() / 2);
+        QTRY_COMPARE(window->property("fits").toInt(), 2);
+        at = entries->mapToScene(QPointF(entries->width() / 2, entries->height() / 2));
+        swipe(12, 6, false, 0);
+        wheel(Qt::ScrollEnd, {});
+        QCOMPARE(window->property("panes").toInt(), 3);
+        QTRY_VERIFY(sourcesPane->isVisible() && !reader->isVisible());
+        at = entries->mapToScene(QPointF(entries->width() / 2, entries->height() / 2));
+        swipe(-12, 6, false, 0);
+        wheel(Qt::ScrollEnd, {});
+        QCOMPARE(window->property("panes").toInt(), 2);
+        QTRY_VERIFY(!sourcesPane->isVisible() && reader->isVisible());
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }

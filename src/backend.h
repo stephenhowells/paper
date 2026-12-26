@@ -79,6 +79,9 @@ class Backend : public QObject {
     // How often, in minutes, the lists come up to date from Miniflux while
     // Paper is open: 5, 15, 30 or 60, or 0 for only when it opens.
     Q_PROPERTY(int syncMinutes READ syncMinutes WRITE setSyncMinutes NOTIFY syncMinutesChanged)
+    // The article list sits still at its top, so a sync may replace it;
+    // the window says so.
+    Q_PROPERTY(bool listResting READ listResting WRITE setListResting NOTIFY listRestingChanged)
     // The categories folded in the sources, by id.
     Q_PROPERTY(QVariantList folded READ folded NOTIFY foldedChanged)
     // The last Mark as Read can still be taken back (Z).
@@ -130,6 +133,8 @@ public:
     void setReadingScale(double scale);
     int syncMinutes() const { return m_syncMinutes; }
     void setSyncMinutes(int minutes);
+    bool listResting() const { return m_listResting; }
+    void setListResting(bool resting);
     QVariantList folded() const;
     bool undoable() const { return !m_undoIds.isEmpty(); }
 
@@ -332,6 +337,7 @@ signals:
     void placeholderChanged();
     void readingScaleChanged();
     void syncMinutesChanged();
+    void listRestingChanged();
     void foldedChanged();
     void undoableChanged();
     // Articles marked read that Z can put back, said in a line.
@@ -593,6 +599,12 @@ private:
     // Fires syncMinutes after the lists last loaded.
     QTimer *m_syncTimer = nullptr;
     void markLoaded();
+    void syncNow();
+    bool m_listResting = true;
+    // A sync came while the list was scrolled or loading: its articles
+    // load again once it's back at the top.
+    bool m_listStale = false;
+    friend class PaperTests;
     QSet<qint64> m_folded;
     // Each source's listing options, by optionsKey.
     QJsonObject m_listOptions;

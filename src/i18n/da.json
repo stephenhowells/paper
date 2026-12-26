@@ -117,9 +117,10 @@
   "Edit Feed": "Rediger feed",
   "Edit Feed…": "Rediger feed…",
   "Esc clears the search": "Esc rydder søgningen",
-  "Every 15 Minutes": "Hvert kvarter",
-  "Every 30 Minutes": "Hver halve time",
-  "Every 5 Minutes": "Hvert 5. minut",
+  "Every %Ln Minutes": {
+    "one": "Hvert minut",
+    "other": "Hvert %Ln. minut"
+  },
   "Every Hour": "Hver time",
   "Export": "Eksportér",
   "Export Subscriptions": "Eksportér abonnementer",
@@ -194,7 +195,7 @@
   "Offline": "Offline",
   "Oldest First": "Ældste først",
   "Only %1 of %2 articles were changed.": "Kun %1 af %2 artikler blev ændret.",
-  "Only on Open": "Kun ved start",
+  "Only at Startup": "Kun ved start",
   "Open a link": "Åbn et link",
   "Open a link in the article": "Åbn et link i artiklen",
   "Open in your browser": "Åbn i din browser",

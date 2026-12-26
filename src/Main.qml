@@ -649,10 +649,17 @@ ApplicationWindow {
             const closing = (travel < 0) !== win.rightToLeft
             // Too narrow for more panes, the swipe steps from one to the
             // next: on toward the reader, or back to the lists.
-            if (win.shown === 1)
+            // Otherwise it counts the panes in view, from the first shown to
+            // the reader: room for two, opening the third brings the
+            // sources in beside the articles, and closing goes back.
+            if (win.shown === 1) {
                 win.moveFocus(closing ? 1 : -1)
-            else
-                win.panes = closing ? Math.max(1, win.panes - 1) : Math.min(3, win.panes + 1)
+            } else {
+                const open = 3 - win.firstPane
+                win.panes = closing ? Math.max(1, open - 1) : Math.min(3, open + 1)
+                if (!closing && win.firstPane > 3 - win.panes)
+                    win.focusPane = 3 - win.panes
+            }
             done = true
         }
         function onReleased() {
@@ -1014,10 +1021,9 @@ ApplicationWindow {
                 delegate: PaperMenuItem {
                     required property int modelData
                     objectName: "sync" + modelData
-                    text: modelData === 5 ? qsTr("Every 5 Minutes")
-                        : modelData === 15 ? qsTr("Every 15 Minutes")
-                        : modelData === 30 ? qsTr("Every 30 Minutes")
-                        : modelData === 60 ? qsTr("Every Hour") : qsTr("Only on Open")
+                    // Numbers in the desktop's digits, as the counts are.
+                    text: modelData === 0 ? qsTr("Only at Startup")
+                        : modelData === 60 ? qsTr("Every Hour") : qsTr("Every %Ln Minutes", "", modelData)
                     toggle: true
                     ticked: backend.syncMinutes === modelData
                     onTriggered: backend.syncMinutes = modelData

@@ -187,6 +187,8 @@ Item {
         cacheBuffer: Math.max(0, Math.round(list.height * 2))
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         onAtYEndChanged: if (list.atYEnd && backend.canLoadMore) backend.loadMore()
+        // A sync replaces the list only while it rests at its top.
+        Binding { target: backend; property: "listResting"; value: list.atYBeginning && !list.moving }
 
         // Labels say AlignLeft so mirroring puts them on the right in a
         // right-to-left language even when a feed's name is in English.

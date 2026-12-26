@@ -261,11 +261,23 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     connect(m_keptTimer, &QTimer::timeout, this, &Backend::saveKept);
     m_syncTimer = new QTimer(this);
     m_syncTimer->setSingleShot(true);
-    // Busy when it fires, Paper tries again an interval on.
+    m_syncTimer->setObjectName("syncTimer");
     connect(m_syncTimer, &QTimer::timeout, this, [this] {
-        if (m_syncMinutes > 0)
-            m_syncTimer->start(m_syncMinutes * 60000);
-        refreshQuietly();
+        if (!m_configured || m_syncMinutes == 0)
+            return;
+        // Busy, Paper tries again shortly; early, it waits out the rest.
+        if (m_refreshing || m_viewPending) {
+            m_syncTimer->start(10000);
+            return;
+        }
+        if (m_lastLoad.isValid()) {
+            const qint64 left = qint64(m_syncMinutes) * 60000 - m_lastLoad.msecsTo(QDateTime::currentDateTimeUtc());
+            if (left > 0) {
+                m_syncTimer->start(left);
+                return;
+            }
+        }
+        syncNow();
     });
     loadPlaces();
     if (m_configured) {
@@ -598,6 +610,7 @@ void Backend::resetSession() {
     m_startList = {};
     m_lastLoad = {};
     m_syncTimer->stop();
+    m_listStale = false;
     m_sourcesWanted = false;
     m_imageRequests.clear();
     // The old session's fetches will never answer.
@@ -982,6 +995,8 @@ void Backend::loadEntries(bool reset) {
         return;
     }
     const View view = reset && m_viewPending ? m_pending : shownView();
+    if (reset)
+        m_listStale = false;
     const int generation = reset ? ++m_listGeneration : m_listGeneration;
     const int epoch = m_writeEpoch;
     const int departed = m_departed;
@@ -1784,6 +1799,7 @@ void Backend::refreshNext() {
             return;
         if (!m_refreshFailures.isEmpty())
             emit notice(tr("Couldn't refresh %1.").arg(m_refreshFailures.join(", ")), true);
+        markLoaded();
         loadSources([this] {
             setRefreshing(false);
         });
@@ -3098,13 +3114,31 @@ void Backend::setSyncMinutes(int minutes) {
 void Backend::refreshQuietly() {
     if (!m_configured || m_refreshing || m_viewPending || m_syncMinutes == 0)
         return;
-    // A few seconds' grace, so the timer finds the interval passed.
-    if (m_lastLoad.isValid() && m_lastLoad.secsTo(QDateTime::currentDateTimeUtc()) < m_syncMinutes * 60 - 5)
+    if (m_lastLoad.isValid() && m_lastLoad.msecsTo(QDateTime::currentDateTimeUtc()) < qint64(m_syncMinutes) * 60000)
         return;
+    syncNow();
+}
+
+void Backend::syncNow() {
     markLoaded();
     loadSources();
-    // An article open keeps its list as it is, under the reader's eyes.
-    if (m_entryIndex < 0)
+    // An article open keeps its list as it is, under the reader's eyes;
+    // so does a list scrolled down or loading more, until it's back at
+    // the top.
+    if (m_entryIndex >= 0)
+        return;
+    if (m_listResting && !m_loading)
+        loadEntries(true);
+    else
+        m_listStale = true;
+}
+
+void Backend::setListResting(bool resting) {
+    if (resting == m_listResting)
+        return;
+    m_listResting = resting;
+    emit listRestingChanged();
+    if (resting && m_listStale && m_entryIndex < 0 && !m_loading && !m_viewPending && m_search.isEmpty())
         loadEntries(true);
 }
 
