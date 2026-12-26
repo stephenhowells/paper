@@ -1936,6 +1936,7 @@ private slots:
         QCOMPARE(saved().value("raindrop_token").toString(), QString("rd-token"));
         QCOMPARE(QFileInfo(config).permissions() & 0x0fff, QFile::ReadUser | QFile::WriteUser);
         QCOMPARE(backend->saveTarget(), QString("reader"));
+        // Each collection once, though both lists name the top one.
         QTRY_COMPARE(backend->raindropCollections().size(), 3);
         // Two named alike: the nested one says where it is.
         const QVariantList collections = backend->raindropCollections();

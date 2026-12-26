@@ -234,7 +234,8 @@ private:
             } else if (url.path() == "/rest/v1/collections") {
                 response = R"({"result":true,"items":[{"_id":10,"title":"Reading"}]})";
             } else if (url.path() == "/rest/v1/collections/childrens") {
-                response = R"({"result":true,"items":[{"_id":11,"title":"Design notes"},{"_id":12,"title":"Reading","parent":{"$id":11}}]})";
+                // As some accounts answer: a top collection again among the nested.
+                response = R"({"result":true,"items":[{"_id":10,"title":"Reading"},{"_id":11,"title":"Design notes"},{"_id":12,"title":"Reading","parent":{"$id":11}}]})";
             } else if (method == "POST" && url.path() == "/rest/v1/raindrop") {
                 const QJsonObject drop = QJsonDocument::fromJson(body).object();
                 raindrops << drop;

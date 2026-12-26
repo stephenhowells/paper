@@ -2520,8 +2520,12 @@ void Backend::loadRaindropCollections() {
     const auto collect = [this, found, pending, failed, token, generation](const ServiceReply &reply) {
         if (!reply.error.isEmpty() || !reply.json.object().value("result").toBool())
             *failed = true;
-        for (const QJsonValue &value : reply.json.object().value("items").toArray())
-            found->append(value.toObject());
+        // Both lists can name the same collection: it counts once.
+        for (const QJsonValue &value : reply.json.object().value("items").toArray()) {
+            const qint64 id = value.toObject().value("_id").toInteger();
+            if (std::none_of(found->cbegin(), found->cend(), [id](const QJsonObject &item) { return item.value("_id").toInteger() == id; }))
+                found->append(value.toObject());
+        }
         if (--*pending > 0 || *failed || generation != m_collectionsGeneration || token != m_tokens.value("raindrop"))
             return;
         QHash<qint64, QString> titles;
