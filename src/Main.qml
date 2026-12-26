@@ -54,7 +54,7 @@ ApplicationWindow {
     // is up, so typing a letter never triggers one.
     readonly property bool typing: (win.activeFocusItem instanceof TextInput) || win.setupShown
                                    || subscribeDialog.visible || confirm.visible || help.visible
-                                   || optionsMenu.visible || feedMenu.visible || categoryMenu.visible || listMenu.visible
+                                   || optionsMenu.visible || articleMenu.visible || feedMenu.visible || categoryMenu.visible || listMenu.visible
                                    || nameDialog.visible || picker.visible || editFeed.visible || integrations.visible || reader.figureShown || reader.noteShown
     // A page with the keyboard keeps the keys that move around in it; the
     // letters and numbers stay Paper's, and a field in the page claims
@@ -240,12 +240,16 @@ ApplicationWindow {
             title: qsTr("Discussion"), detail: comments.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/.*$/, ""),
             glyph: "link", value: { kind: "link", url: comments }
         }]
-        const items = discussion.concat(backend.articleLinks().filter((link) => link.url !== comments).map((link) => ({
+        // The article's headings, to go to its sections by name.
+        const sections = reader.headings().map((heading) => ({
+            title: heading.title, detail: qsTr("Section"), glyph: "", value: { kind: "section", position: heading.position }
+        }))
+        const items = discussion.concat(sections).concat(backend.articleLinks().filter((link) => link.url !== comments).map((link) => ({
             title: link.text, detail: link.host, value: { kind: "link", url: link.url }
         })).concat(backend.footnotes().map((note) => ({
             title: note.text, detail: qsTr("Note %1").arg(note.number), glyph: "", value: { kind: "note", key: note.key }
         }))))
-        picker.show(items, qsTr("Open a link"), qsTr("This article has no links."))
+        picker.show(items, qsTr("Links and sections"), qsTr("This article has no links or sections."))
     }
 
     function picked(item, alternate) {
@@ -260,9 +264,16 @@ ApplicationWindow {
             if (!win.paneShown(2))
                 win.focusPane = 2
         } else if (value.kind === "markdown") {
-            win.copyMarkdown()
+            if (value.page)
+                backend.copyMarkdown("", value.page, value.pageTitle ?? "")
+            else
+                win.copyMarkdown()
         } else if (value.kind === "save") {
-            backend.save(value.id, value.collection, value.title ?? "")
+            backend.save(value.id, value.collection, value.title ?? "", value.page ?? "", value.pageTitle ?? "")
+        } else if (value.kind === "section") {
+            if (!win.paneShown(2))
+                win.focusPane = 2
+            reader.goToPosition(value.position)
         } else if (value.kind === "note") {
             if (!win.paneShown(2))
                 win.focusPane = 2
@@ -448,6 +459,21 @@ ApplicationWindow {
         }
         // Needs no service: a citation for notes, with any passage selected.
         items.push({ title: qsTr("Copy as Markdown"), detail: "Shift+C", glyph: "document", value: { kind: "markdown" } })
+        // The page the browser has gone on to, as well, named by its site
+        // so where it goes is plain; W stays on the article.
+        const page = reader.browsing && reader.webPage ? reader.webPage.current.toString() : ""
+        if (/^https?:\/\//i.test(page) && page !== backend.article.url) {
+            const host = page.replace(/^https?:\/\/(www\.)?/i, "").replace(/[\/?#].*$/, "")
+            const title = reader.webPage.title
+            for (const service of backend.services) {
+                if (service.connected)
+                    items.push({ title: qsTr("Current page"), detail: service.name + " · " + host,
+                                 glyph: service.id === "reader" ? "readwise" : "raindrop",
+                                 value: { kind: "save", id: service.id, collection: -2, title: "", page: page, pageTitle: title } })
+            }
+            items.push({ title: qsTr("Current page"), detail: qsTr("Copy as Markdown") + " · " + host, glyph: "document",
+                         value: { kind: "markdown", page: page, pageTitle: title } })
+        }
         return items
     }
 
@@ -571,8 +597,8 @@ ApplicationWindow {
     // The menu key opens the selected source's menu, as a right click does.
     Shortcut {
         sequences: ["Menu", "Shift+F10"]
-        enabled: !win.typing && win.focusPane === 0
-        onActivated: sources.openMenu()
+        enabled: !win.typing && win.focusPane < 2
+        onActivated: win.focusPane === 0 ? sources.openMenu() : entries.openMenu()
     }
     // The page shown, when there is one; the article's link otherwise.
     Shortcut {
@@ -587,8 +613,11 @@ ApplicationWindow {
         sequence: "Alt+Left"
         enabled: !win.typing && (reader.browsing ? reader.webPage !== null : reader.hasArticle)
         onActivated: {
-            if (!reader.browsing)
-                backend.retrace(-1)
+            // A place gone to in the article comes back first.
+            if (!reader.browsing) {
+                if (!reader.backInArticle())
+                    backend.retrace(-1)
+            }
             else if (reader.webPage.canGoBack)
                 reader.webPage.goBack()
             else
@@ -795,6 +824,7 @@ ApplicationWindow {
                     reader.openLinkedNow()
                 }
                 onSubscribeAsked: subscribeDialog.open()
+                onRowMenuRequested: (row, unread, starred, at) => articleMenu.show(row, unread, starred, at)
                 // Let go, before or after its results were read, the search
                 // gives back the article being read, at its line; done, its
                 // results take the keyboard.
@@ -976,6 +1006,68 @@ ApplicationWindow {
         }
     }
 
+    // What is kept to read offline, measured as the menu opens, and a way
+    // to let it go: the article open, places and unsent changes stay.
+    component StorageRow: Item {
+        id: storageRow
+        objectName: "storageRow"
+        implicitHeight: Math.round(win.ui * 2.4)
+        implicitWidth: storageLabel.implicitWidth + storageValue.implicitWidth + clearButton.implicitWidth + Math.round(win.ui * 4.2)
+        Accessible.role: Accessible.StaticText
+        Accessible.name: storageLabel.text + ", " + storageValue.text
+        LayoutMirroring.enabled: win.rightToLeft
+        LayoutMirroring.childrenInherit: true
+        readonly property bool clearable: backend.storage.articles > 1 || backend.storage.bytes > 0
+        Label {
+            id: storageLabel
+            anchors.left: parent.left
+            anchors.leftMargin: Math.round(win.ui * 1.1) + (win.rightToLeft ? 0 : 1)
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Offline")
+        }
+        Label {
+            id: storageValue
+            anchors.right: clearButton.left
+            anchors.rightMargin: Math.round(win.ui * 0.5)
+            anchors.verticalCenter: parent.verticalCenter
+            font.pixelSize: Math.round(win.ui * 0.86)
+            font.features: { "tnum": 1 }
+            color: theme.quiet(0.55, theme.background, 4.5)
+            text: !backend.storage.measured ? "…"
+                : qsTr("%Ln articles", "", backend.storage.articles) + " · "
+                  + Qt.locale().formattedDataSize(backend.storage.bytes, 0, Locale.DataSizeTraditionalFormat)
+        }
+        Item {
+            id: clearButton
+            objectName: "clearStorage"
+            anchors.right: parent.right
+            anchors.rightMargin: Math.round(win.ui * 0.7)
+            anchors.verticalCenter: parent.verticalCenter
+            implicitWidth: clearText.implicitWidth + Math.round(win.ui * 1.2)
+            width: implicitWidth
+            height: Math.round(win.ui * 1.9)
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Clear Offline Copies")
+            Accessible.onPressAction: if (storageRow.clearable) backend.clearStorage()
+            Rectangle {
+                anchors.fill: parent
+                radius: theme.corner
+                readonly property color lit: theme.colors.selection
+                color: Qt.rgba(lit.r, lit.g, lit.b, storageRow.clearable && clearHover.hovered ? 1 : 0)
+                Behavior on color { ColorAnimation { duration: 70 } }
+            }
+            Label {
+                id: clearText
+                anchors.centerIn: parent
+                text: qsTr("Clear")
+                font.pixelSize: Math.round(win.ui * 0.86)
+                color: storageRow.clearable ? theme.foreground : theme.quiet(0.3, theme.background, 1.5)
+            }
+            HoverHandler { id: clearHover; cursorShape: storageRow.clearable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+            TapHandler { onTapped: if (storageRow.clearable) backend.clearStorage() }
+        }
+    }
+
     component SizeStep: Item {
         id: sizeStep
         property string glyph
@@ -1033,6 +1125,7 @@ ApplicationWindow {
     PaperMenu {
         id: optionsMenu
         objectName: "optionsMenu"
+        onAboutToShow: backend.measureStorage()
         PaperMenuItem { text: qsTr("Subscribe…"); hint: "N"; onTriggered: subscribeDialog.open() }
         PaperMenuItem { text: qsTr("New Category…"); onTriggered: win.newCategory() }
         PaperMenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
@@ -1044,7 +1137,7 @@ ApplicationWindow {
             onTriggered: theme.toggleAppearance()
         }
         TextSizeRow {}
-        // How often the lists come up to date from Miniflux, which fetches
+        // How often the lists come up to date from the server, which fetches
         // the feeds on its own schedule.
         PaperMenu {
             id: syncMenu
@@ -1066,6 +1159,7 @@ ApplicationWindow {
                 onObjectRemoved: (index, object) => syncMenu.removeItem(object)
             }
         }
+        StorageRow {}
         PaperMenuItem {
             objectName: "copyMarkdownItem"
             text: qsTr("Copy as Markdown")
@@ -1112,6 +1206,53 @@ ApplicationWindow {
                     color: colophon.ink
                 }
             }
+        }
+    }
+
+    // A headline's own menu, to act on it without opening it. Its keys are
+    // shown when it is the article open, the one they act on.
+    PaperMenu {
+        id: articleMenu
+        objectName: "articleMenu"
+        property int row: -1
+        property bool unread: false
+        property bool starred: false
+        readonly property bool open: articleMenu.row >= 0 && articleMenu.row === backend.entryIndex
+        function show(row, unread, starred, at) {
+            articleMenu.row = row
+            articleMenu.unread = unread
+            articleMenu.starred = starred
+            win.popupAt(articleMenu, at)
+        }
+        PaperMenuItem {
+            objectName: "rowReadItem"
+            text: articleMenu.unread ? qsTr("Mark as Read") : qsTr("Mark as Unread")
+            hint: articleMenu.open ? "M" : ""
+            onTriggered: backend.toggleReadAt(articleMenu.row)
+        }
+        PaperMenuItem {
+            objectName: "rowStarItem"
+            text: articleMenu.starred ? qsTr("Unstar") : qsTr("Star")
+            hint: articleMenu.open ? "S" : ""
+            onTriggered: backend.toggleStarAt(articleMenu.row)
+        }
+        PaperMenuItem {
+            text: qsTr("Mark Older as Read")
+            hint: articleMenu.open ? "Shift+A" : ""
+            onTriggered: backend.markOlderRead(articleMenu.row)
+        }
+        MenuSeparator {}
+        PaperMenuItem {
+            text: qsTr("Copy Link")
+            hint: articleMenu.open ? "C" : ""
+            enabled: backend.entryUrl(articleMenu.row) !== ""
+            onTriggered: backend.copyLink(backend.entryUrl(articleMenu.row))
+        }
+        PaperMenuItem {
+            text: qsTr("Open in Browser")
+            hint: articleMenu.open ? "Shift+V" : ""
+            enabled: backend.entryUrl(articleMenu.row) !== ""
+            onTriggered: Qt.openUrlExternally(backend.entryUrl(articleMenu.row))
         }
     }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QAbstractNetworkCache>
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
@@ -88,6 +89,10 @@ public:
     void fetch(const QUrl &url, QObject *context, Callback done);
     // Where fetched images are kept between runs.
     void setImageCache(const QString &directory) { m_images.setCacheDirectory(directory, 512LL * 1024 * 1024); }
+    void clearImageCache() {
+        if (m_images.cache())
+            m_images.cache()->clear();
+    }
 
 private:
     void send(const QByteArray &verb, const QUrl &url, const QByteArray &body, const QByteArray &contentType,

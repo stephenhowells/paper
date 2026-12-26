@@ -113,7 +113,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `G` then `F`, or a click on the feed's name | List the article's feed, with the article still open |
 | `H` / `L` | Move between panes (in the sources, `Left` and `Right` fold and unfold the selected category) |
 | `Enter` | Open the selection |
-| `Space` | Page down in the article, then the next unread |
+| `Space` | Page down in the article, then the next unread. At the end it says whether newer articles are waiting (the next `Space` loads them) or you've reached the end of what was downloaded |
 | `Shift+Space` | Page up |
 | `M` | Mark read or unread |
 | `S` | Star or unstar |
@@ -124,13 +124,13 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `Shift+V` | Open the original, or the page shown, in your browser |
 | `C` | Copy the article's link, or the address of the page shown |
 | `Shift+C` | Copy the article as a Markdown link, after the selected passage as a quote |
-| `Alt+Left` / `Alt+Right` | Back or forward through the articles you've read, leaving their read marks alone; in a page, back or forward in it |
-| `G` then `L` | Open a link in the article by typing part of it (`Shift+Enter` opens it in your browser) |
+| `Alt+Left` / `Alt+Right` | Back or forward through the articles you've read, leaving their read marks alone; after going to a section, back to where you were; in a page, back or forward in it |
+| `G` then `L` | Go to a section of the article, or open one of its links, by typing part of it (`Shift+Enter` opens a link in your browser). The article's own contents links go to the section too |
 | `I` | Show a picture full size: `+` and `-` zoom, the arrows pan, `J` and `K` step through the pictures, `Esc` puts it back. A click on a picture does the same |
 | `Ctrl+F` | Find words in the article, or in the page shown: `Enter` and `Shift+Enter` step through the matches, `Esc` goes back to where you were, `Ctrl+Enter` stays at the match |
 | `Ctrl` `+`, `-`, `0` | Larger, smaller or the usual reading size, kept between sessions. **Text Size** in the menu does the same |
 | `W` | Save to Readwise Reader or Raindrop (once connected) |
-| `Shift+W` | Save this article somewhere else, or to another Raindrop collection, or copy it as Markdown |
+| `Shift+W` | Save this article somewhere else, or to another Raindrop collection, or copy it as Markdown; after following a link, save or copy the page shown instead |
 | `F` | Fetch the full article through Miniflux |
 | `R` | Refresh: ask Miniflux to refresh the feeds, then reload. On a touchpad, pull the article list down past its top |
 | `/` | Search all articles (`Esc` clears it and goes back to the article you were reading) |
@@ -138,12 +138,14 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `N` | Subscribe to a feed or a website: fills in the site shown in the reader, or an address you copied |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |
-| `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, change server, integrations |
-| `1` `2` `3` | Show one, two or three panes |
+| `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, text size, sync, offline copies, change server, integrations |
+| `1` `2` `3` | Show one, two or three panes, kept between sessions |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
 
 Opening an article marks it read. A right click on a feed offers **Mark All as Read**, **Hide Read Articles**, **Oldest First**, **Move to**, **Always Full Text** (for feeds that only send a summary), **Open Links** (for link blogs), **Edit Feed…** and **Unsubscribe…**. Categories, and Unread, Starred and Today, offer the listing options too. The menu key or `Shift+F10` opens the same menu for the selected source.
+
+A right click on a headline marks it read or unread, stars it, marks older articles as read, copies its link or opens it in your browser, without opening it. The menu key does the same for the selected headline.
 
 ## How it behaves
 
@@ -162,8 +164,8 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **The article** is sanitized before it is shown: an allow-list of tags and attributes, links only to `http`, `https` and `mailto`, and no scripts, styles, forms or frames. A YouTube or Vimeo embed becomes a link to the video. Images load in the background and are drawn no wider than the column.
 - **Pictures are kept** in `~/.cache/paper-reader`. Those in the articles listed download in the background before you open them, and thumbnails are kept once shown, so moving around is quick and what you've seen stays readable offline. The cache keeps the most recent 512 MB of pictures and 128 MB of thumbnails.
 - **Light and dark** follow the Omarchy theme, or Paper's own palette elsewhere. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
-- **Articles you've opened are kept** too, the last 300 or so, with the full text fetched with `F` and the pages of the list you read through. Paper opens on the article you left, and `G G` finds one you read yesterday, offline as well. Each Miniflux account has its own.
-- **Offline**, whatever has loaded stays readable. A mark or star waits on disk in `~/.local/state/paper-reader`, as you made it, and goes once the server answers and has said the key is still the same account's, even after a restart. Only the field you changed is sent, so a star given on your phone meanwhile stays. **Mark All as Read** and saves to Readwise Reader or Raindrop are never sent later on their own: they fail and say so, and Mark All waits until earlier marks have gone.
+- **Articles you've opened are kept** too, the last 300 or so, with the full text fetched with `F` and the pages of the list you read through. Paper opens on the article you left, and `G G` finds one you read yesterday, offline as well. Each Miniflux account has its own. **Offline** in the `O` menu shows how much is kept, and **Clear** lets it go, keeping the article open, your places in articles and anything not yet sent.
+- **Offline**, whatever has loaded stays readable. A mark or star waits on disk in `~/.local/state/paper-reader`, as you made it, and goes as soon as the network is back and the server has said the key is still the same account's, even after a restart. The foot of the sources counts what is waiting. An article whose text never downloaded says so and stays unread until the text arrives. Only the field you changed is sent, so a star given on your phone meanwhile stays. **Mark All as Read** and saves to Readwise Reader or Raindrop are never sent later on their own: they fail and say so, and Mark All waits until earlier marks have gone.
 - **Menus show their keys** at the end of each row, so the mouse teaches the keyboard.
 
 Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. They see Paper's light or dark as their preferred color scheme; on desktops that don't let an app choose its scheme, such as Hyprland, a switch with `D` reaches pages from the next start. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.

@@ -20,6 +20,15 @@ Item {
     signal searchFinished(bool cancelled)
     // The Subscribe button of a list with no feeds yet.
     signal subscribeAsked()
+    // A row's menu: from the pointer (`at` null) or the keyboard (the row).
+    signal rowMenuRequested(int row, bool unread, bool starred, var at)
+
+    function openMenu() {
+        const at = list.currentItem
+        const flags = backend.entryFlags(list.currentIndex)
+        if (at && flags.unread !== undefined)
+            pane.rowMenuRequested(list.currentIndex, flags.unread, flags.starred, at)
+    }
 
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property color fg: theme.foreground
@@ -382,7 +391,13 @@ Item {
 
             HoverHandler { id: hover }
             TapHandler {
-                onTapped: {
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onTapped: (point, button) => {
+                    // A menu opened on a row leaves the article open as it is.
+                    if (button === Qt.RightButton) {
+                        pane.rowMenuRequested(row.index, row.unread, row.starred, null)
+                        return
+                    }
                     backend.selectEntry(row.index)
                     pane.picked()
                     pane.opened()

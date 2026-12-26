@@ -28,6 +28,8 @@
 #include <QTextDocument>
 #include <QThreadPool>
 #include <QNetworkInformation>
+#include <QDirIterator>
+#include <QPointer>
 #include <QTimer>
 
 namespace {
@@ -1544,6 +1546,31 @@ void Backend::toggleStar() {
         change(m_entryIndex, Star, !m_entries.at(m_entryIndex).starred);
 }
 
+void Backend::toggleReadAt(int row) {
+    if (row >= 0 && row < m_entries.rowCount())
+        change(row, Read, !m_entries.at(row).unread);
+}
+
+void Backend::toggleStarAt(int row) {
+    if (row >= 0 && row < m_entries.rowCount())
+        change(row, Star, !m_entries.at(row).starred);
+}
+
+QVariantMap Backend::entryFlags(int row) const {
+    if (row < 0 || row >= m_entries.rowCount())
+        return {};
+    return {{"unread", m_entries.at(row).unread}, {"starred", m_entries.at(row).starred}};
+}
+
+QString Backend::entryUrl(int row) const {
+    if (row < 0 || row >= m_entries.rowCount())
+        return {};
+    const QUrl url(m_entries.at(row).url, QUrl::TolerantMode);
+    if (!url.isValid() || url.host().isEmpty() || (url.scheme() != "https" && url.scheme() != "http"))
+        return {};
+    return url.toString(QUrl::FullyEncoded);
+}
+
 std::shared_ptr<void> Backend::hold() {
     ++m_held;
     return std::shared_ptr<void>(nullptr, [this](void *) {
@@ -1584,11 +1611,13 @@ void Backend::markAllRead(const QString &key) {
     markFilteredRead(entryQuery(shownView()), key);
 }
 
-void Backend::markOlderRead() {
-    if (m_entryIndex < 0 || m_viewPending)
+void Backend::markOlderRead(int row) {
+    if (row < 0)
+        row = m_entryIndex;
+    if (row < 0 || row >= m_entries.rowCount() || m_viewPending)
         return;
     QUrlQuery filter = entryQuery(shownView());
-    filter.addQueryItem("before", QString::number(m_entries.at(m_entryIndex).published.toSecsSinceEpoch()));
+    filter.addQueryItem("before", QString::number(m_entries.at(row).published.toSecsSinceEpoch()));
     markFilteredRead(filter, listKey());
 }
 
@@ -2642,15 +2671,30 @@ void Backend::loadRaindropCollections() {
     askService("raindrop", "GET", "/rest/v1/collections/childrens", {}, token, collect);
 }
 
-void Backend::save(const QString &id, qint64 collection, const QString &collectionTitle) {
+namespace {
+// A page the browser shows, when it is a web page: its address, or none.
+QString webPage(const QString &address) {
+    const QUrl url(address);
+    return (url.scheme() == "https" || url.scheme() == "http") && !url.host().isEmpty() ? url.toString(QUrl::FullyEncoded)
+                                                                                         : QString();
+}
+} // namespace
+
+void Backend::save(const QString &id, qint64 collection, const QString &collectionTitle, const QString &pageUrl,
+                   const QString &pageTitle) {
     const QString token = m_tokens.value(id);
     if (token.isEmpty() || m_entryIndex < 0)
         return;
-    const QString url = originalUrl();
+    const QString page = webPage(pageUrl);
+    if (!pageUrl.isEmpty() && page.isEmpty())
+        return;
+    const QString url = page.isEmpty() ? originalUrl() : page;
     if (url.isEmpty())
         return;
-    // The article as it is now: the answer names it even after J.
-    QString title = m_entries.at(m_entryIndex).title;
+    // The article, or the page, as it is now: the answer names it even after J.
+    const QString fullTitle = page.isEmpty() ? m_entries.at(m_entryIndex).title
+                            : pageTitle.trimmed().isEmpty() ? QUrl(page).host() : pageTitle.simplified();
+    QString title = fullTitle;
     if (title.size() > 60)
         title = title.left(58).trimmed() + QChar(0x2026);
     QString where = serviceName(id);
@@ -2658,7 +2702,7 @@ void Backend::save(const QString &id, qint64 collection, const QString &collecti
     QString path;
     if (id == "reader") {
         path = "/api/v3/save/";
-        body = json(QJsonObject{{"url", url}, {"title", m_entries.at(m_entryIndex).title}, {"saved_using", "Paper"}});
+        body = json(QJsonObject{{"url", url}, {"title", fullTitle}, {"saved_using", "Paper"}});
     } else {
         if (collection == -2) {
             collection = m_raindropCollection;
@@ -2668,7 +2712,7 @@ void Backend::save(const QString &id, qint64 collection, const QString &collecti
             where = tr("%1 in Raindrop").arg(collectionTitle);
         }
         path = "/rest/v1/raindrop";
-        body = json(QJsonObject{{"link", url}, {"title", m_entries.at(m_entryIndex).title},
+        body = json(QJsonObject{{"link", url}, {"title", fullTitle},
                                 {"collection", QJsonObject{{"$id", collection}}}, {"pleaseParse", QJsonObject()}});
     }
     askService(id, "POST", path, body, token, [this, id, title, where, collection, busy = hold()](const ServiceReply &reply) {
@@ -3202,6 +3246,49 @@ void Backend::syncNow() {
         setListStale(true);
 }
 
+QVariantMap Backend::storage() const {
+    return {{"articles", int(m_kept.size())}, {"bytes", double(std::max<qint64>(0, m_storageBytes))},
+            {"measured", m_storageBytes >= 0}};
+}
+
+void Backend::measureStorage() {
+    const int request = ++m_storageRequest;
+    const QStringList places{m_cacheDir + "/images", m_cacheDir + "/thumbnails", accountFile("articles", m_cacheDir)};
+    QPointer<Backend> self(this);
+    QThreadPool::globalInstance()->start([self, request, places] {
+        qint64 bytes = 0;
+        for (const QString &place : places) {
+            const QFileInfo info(place);
+            if (info.isFile())
+                bytes += info.size();
+            else if (info.isDir())
+                for (QDirIterator it(place, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); it.hasNext();)
+                    bytes += it.nextFileInfo().size();
+        }
+        QMetaObject::invokeMethod(qApp, [self, request, bytes] {
+            if (!self || request != self->m_storageRequest)
+                return;
+            self->m_storageBytes = bytes;
+            emit self->storageChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Backend::clearStorage() {
+    m_client.clearImageCache();
+    for (QDirIterator it(m_cacheDir + "/thumbnails", QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); it.hasNext();)
+        QFile::remove(it.next());
+    // The article open stays readable where it is.
+    m_kept.erase(std::remove_if(m_kept.begin(), m_kept.end(), [this](const QJsonObject &article) {
+                     return m_entryIndex < 0 || article.value("entry").toObject().value("id").toInteger() != m_entryId;
+                 }), m_kept.end());
+    saveKept();
+    m_prefetched.clear();
+    emit storageChanged();
+    emit notice(tr("Offline copies cleared."), false);
+    measureStorage();
+}
+
 void Backend::setListStale(bool stale) {
     if (stale == m_listStale)
         return;
@@ -3264,6 +3351,35 @@ QVariantList Backend::findText(QQuickItem *text, const QString &words) const {
     for (QTextCursor at = doc->find(words); !at.isNull(); at = doc->find(words, at))
         found.append(QVariant(QVariantList{at.selectionStart(), at.selectionEnd()}));
     return found;
+}
+
+QVariantList Backend::headings(QQuickItem *text) const {
+    auto *document = text ? text->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+    QVariantList found;
+    if (!document)
+        return found;
+    for (QTextBlock block = document->textDocument()->begin(); block.isValid(); block = block.next()) {
+        // The image marker's object character and stray spaces say nothing.
+        const QString title = block.text().remove(QChar::ObjectReplacementCharacter).simplified();
+        if (block.blockFormat().headingLevel() > 0 && !title.isEmpty())
+            found.append(QVariantMap{{"title", title}, {"position", block.position()}});
+    }
+    return found;
+}
+
+int Backend::anchorPosition(QQuickItem *text, const QString &link) const {
+    auto *document = text ? text->property("textDocument").value<QQuickTextDocument *>() : nullptr;
+    if (!document || !link.startsWith(QLatin1String("section:")))
+        return -1;
+    const QString name = QStringLiteral("s:") + link.mid(8);
+    for (QTextBlock block = document->textDocument()->begin(); block.isValid(); block = block.next()) {
+        if (block.charFormat().anchorNames().contains(name))
+            return block.position();
+        for (auto it = block.begin(); !it.atEnd(); ++it)
+            if (it.fragment().charFormat().anchorNames().contains(name))
+                return it.fragment().position();
+    }
+    return -1;
 }
 
 int Backend::figureAt(QQuickItem *text, qreal x, qreal y) const {
@@ -3948,20 +4064,26 @@ void Backend::showArticleFeed() {
     m_keepOpen = true;
 }
 
-void Backend::copyMarkdown(const QString &selection) {
+void Backend::copyMarkdown(const QString &selection, const QString &pageUrl, const QString &pageTitle) {
     if (m_entryIndex < 0)
         return;
     const Entry &entry = m_entries.at(m_entryIndex);
-    QString title = entry.title.isEmpty() ? entry.url : entry.title;
+    // The page the browser shows is cited as a link alone: its passages
+    // aren't Paper's to quote.
+    const QString page = webPage(pageUrl);
+    if (!pageUrl.isEmpty() && page.isEmpty())
+        return;
+    QString title = !page.isEmpty() ? (pageTitle.trimmed().isEmpty() ? page : pageTitle.simplified())
+                  : entry.title.isEmpty() ? entry.url : entry.title;
     title.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
-    QString url = QUrl(entry.url).toString(QUrl::FullyEncoded);
+    QString url = page.isEmpty() ? QUrl(entry.url).toString(QUrl::FullyEncoded) : page;
     url.replace('(', "%28").replace(')', "%29");
     const QString link = url.isEmpty() ? title : QStringLiteral("[%1](%2)").arg(title, url);
     QString text = link;
     // Blank lines around the passage go; the indentation inside it stays,
     // as code needs.
     static const QRegularExpression lineBreak(QStringLiteral("\\R"));
-    QStringList passage = selection.split(lineBreak);
+    QStringList passage = page.isEmpty() ? selection.split(lineBreak) : QStringList();
     while (!passage.isEmpty() && passage.first().trimmed().isEmpty())
         passage.removeFirst();
     while (!passage.isEmpty() && passage.last().trimmed().isEmpty())

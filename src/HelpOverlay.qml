@@ -107,7 +107,7 @@ Popup {
                             { keys: "Alt  ←  →", action: qsTr("Back or forward: articles read, or in the page") },
                             { keys: "C", action: qsTr("Copy the link, or the page's") },
                             { keys: "Shift  C", action: qsTr("Copy as Markdown, with the selection") },
-                            { keys: "G  L", action: qsTr("Open a link in the article") },
+                            { keys: "G  L", action: qsTr("Go to a section or open a link") },
                             { keys: "I", action: qsTr("Show a picture full size") },
                             { keys: "Ctrl  F", action: qsTr("Find in the article or page") }
                         ].concat(backend.canSave ? [

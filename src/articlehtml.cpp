@@ -272,6 +272,17 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
     };
     QList<Capture> captures;
     QHash<QString, QString> targets;
+    // Each element with an id gets an anchor, s:N, for a link within the
+    // article (a table of contents) to land on.
+    QHash<QString, int> anchors;
+    const auto anchorFor = [&](const Token &token) -> QString {
+        const QString id = decodeEntities(token.attribute("id")).trimmed();
+        if (id.isEmpty() || anchors.contains(id) || anchors.size() >= 500)
+            return {};
+        const int n = int(anchors.size());
+        anchors.insert(id, n);
+        return QStringLiteral("<a name=\"s:%1\"></a>").arg(n);
+    };
     const QUrl page = base.adjusted(QUrl::RemoveFragment);
 
     tokenize(html, [&](const Token &token) {
@@ -361,8 +372,13 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
             tag = "div";
         else if (name == "figcaption")
             tag = "p";
-        else if (!keptElements().contains(name))
-            return; // unknown or inline-only: keep the text, drop the tag
+        else if (!keptElements().contains(name)) {
+            // Unknown or inline-only: keep the text, and a place to land,
+            // drop the tag.
+            if (open)
+                out += anchorFor(token);
+            return;
+        }
 
         if (!open) {
             if (!voidElements().contains(tag))
@@ -401,13 +417,15 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
             attributes += QStringLiteral(" class=\"caption\"");
         }
         out += "<" + tag + attributes + ">";
+        if (!voidElements().contains(tag) && tag != "a")
+            out += anchorFor(token);
     });
 
     // A footnote's number, a link within the page set as a superscript (or
     // around one) or marked as a footnote's, opens its note as note:N. One
     // back from a note (↩) has nowhere to go in a popover, so it goes. Any
     // other link within the page, such as a table of contents, goes to that
-    // place in the original.
+    // place in the article, or in the original when it isn't there.
     static const QRegularExpression inPage(QStringLiteral("<a href=\"#([^\"]*)\"( class=\"fnref\")?>(.*?)</a>"),
                                            QRegularExpression::DotMatchesEverythingOption);
     static const QRegularExpression arrows(QStringLiteral("^[\\s\\x{21A9}\\x{21B5}\\x{2934}\\x{FE0E}\\x{FE0F}]*$"),
@@ -415,6 +433,7 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
     static const QRegularExpression strayArrows(QStringLiteral("[\\x{21A9}\\x{21B5}\\x{2934}][\\x{FE0E}\\x{FE0F}]?"));
     static const QRegularExpression tags(QStringLiteral("<[^>]*>"));
     QHash<QString, QString> keys; // the note each id became, once
+    QSet<int> used; // the anchors a link goes to
     QString linked;
     qsizetype last = 0;
     for (auto it = inPage.globalMatch(out); it.hasNext();) {
@@ -426,7 +445,8 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         const bool back = arrows.match(decodeEntities(QString(inner).remove(tags))).hasMatch();
         if (back)
             continue;
-        const bool superscript = inner.contains(QLatin1String("<sup>")) || linked.endsWith(QLatin1String("<sup>"));
+        static const QRegularExpression supBefore(QStringLiteral("<sup>(<a name=\"s:\\d+\"></a>)?$"));
+        const bool superscript = inner.contains(QLatin1String("<sup>")) || supBefore.matchView(QStringView(linked).right(40)).hasMatch();
         const QString note = targets.value(id).remove(strayArrows).simplified();
         if (!note.isEmpty() && (superscript || !match.captured(2).isEmpty())) {
             QString key = keys.value(id);
@@ -436,6 +456,9 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
                 result.notes.insert(key, note);
             }
             linked += QStringLiteral("<a class=\"note\" href=\"note:%1\">%2</a>").arg(key, inner);
+        } else if (anchors.contains(id)) {
+            used.insert(anchors.value(id));
+            linked += QStringLiteral("<a href=\"section:%1\">%2</a>").arg(anchors.value(id)).arg(inner);
         } else if (isWebUrl(page)) {
             QUrl there = page;
             there.setFragment(id);
@@ -447,6 +470,20 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
     if (last > 0) {
         linked += QStringView(out).mid(last);
         out = linked;
+    }
+    // Only the places a link goes to keep their anchors.
+    if (!anchors.isEmpty()) {
+        static const QRegularExpression anchor(QStringLiteral("<a name=\"s:(\\d+)\"></a>"));
+        QString kept;
+        qsizetype from = 0;
+        for (auto it = anchor.globalMatch(out); it.hasNext();) {
+            const QRegularExpressionMatch match = it.next();
+            kept += QStringView(out).mid(from, match.capturedStart() - from);
+            if (used.contains(match.captured(1).toInt()))
+                kept += match.captured(0);
+            from = match.capturedEnd();
+        }
+        out = kept + QStringView(out).mid(from);
     }
 
     // A code block as one block of lines, so the reader can draw one ground
@@ -514,8 +551,8 @@ QList<ArticleHtml::Link> ArticleHtml::links(const QString &html) {
     for (auto it = anchor.globalMatch(html); it.hasNext();) {
         const QRegularExpressionMatch match = it.next();
         const QUrl url(decodeEntities(match.captured(1)), QUrl::StrictMode);
-        // A footnote's number goes nowhere outside the article.
-        if (!url.isValid() || url.scheme() == "note" || seen.contains(url))
+        // A footnote's number, or a place in the article, goes nowhere outside it.
+        if (!url.isValid() || url.scheme() == "note" || url.scheme() == "section" || seen.contains(url))
             continue;
         seen.insert(url);
         QString text = decodeEntities(QString(match.captured(2)).remove(tags)).simplified();

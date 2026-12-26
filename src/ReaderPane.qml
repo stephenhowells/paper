@@ -70,6 +70,36 @@ Item {
     // A figure shown across the pane (I, or a click on it).
     readonly property bool figureShown: figureView.index >= 0
     readonly property bool noteShown: notePopup.visible
+    // A place in the article to go to (a heading from G L, a link within
+    // it): brought near the top of the view, the line left kept so
+    // Alt+Left can come back to it.
+    property real returnY: -1
+    function goToPosition(position) {
+        if (position < 0)
+            return
+        pane.returnY = flick.contentY
+        pane.scrollToPosition(position)
+    }
+    // Back to where the view was before going to a place in the article,
+    // once.
+    function backInArticle() {
+        if (pane.returnY < 0)
+            return false
+        scroll.to = Math.min(pane.returnY, Math.max(0, flick.contentHeight - flick.height))
+        pane.returnY = -1
+        scroll.restart()
+        return true
+    }
+    function scrollToPosition(position) {
+        const line = bodyText.positionToRectangle(position)
+        const end = Math.max(0, flick.contentHeight - flick.height)
+        scroll.to = Math.max(0, Math.min(end, pane.bodyTop() + line.y - Math.round(pane.ui * 1.5)))
+        scroll.restart()
+    }
+    function headings() {
+        return backend.headings(bodyText)
+    }
+
     // A note picked from G L: shown below the top of the view.
     function showNote(key) {
         notePopup.show(backend.footnote(key), Qt.point(pane.width / 2, Math.round(pane.ui * 3)))
@@ -327,6 +357,7 @@ Item {
             // No article (none chosen, another list, another server): the
             // page goes too, and the next article starts afresh.
             articleWatch.shownId = id
+            pane.returnY = -1
             pane.linkWanted = false
             pane.page = ""
             figureView.close()
@@ -595,7 +626,9 @@ Item {
                 // A web link opens here; the sanitizer lets through mail
                 // links too, which go to the desktop.
                 onLinkActivated: (link) => {
-                    if (link.startsWith("note:")) {
+                    if (link.startsWith("section:")) {
+                        pane.goToPosition(backend.anchorPosition(bodyText, link))
+                    } else if (link.startsWith("note:")) {
                         const at = bodyText.mapToItem(pane, bodyHover.point.position.x, bodyHover.point.position.y)
                         notePopup.show(backend.footnote(link.slice(5)), at)
                     } else if (/^https?:/i.test(link))

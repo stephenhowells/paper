@@ -35,6 +35,8 @@ class Backend : public QObject {
     // A sync found the counts moved while the list was held still, under an
     // article or scrolled down: newer articles wait for loadNewArticles.
     Q_PROPERTY(bool listStale READ listStale NOTIFY listStaleChanged)
+    // What is kept to read offline: {articles, bytes, measured}.
+    Q_PROPERTY(QVariantMap storage READ storage NOTIFY storageChanged)
     // The places an article can be saved to (Integrations): each as {id,
     // name, connected, isDefault}; Raindrop also with its collection.
     Q_PROPERTY(QVariantList services READ services NOTIFY servicesChanged)
@@ -164,6 +166,13 @@ public:
     Q_INVOKABLE bool nextUnread();
     Q_INVOKABLE void toggleRead();
     Q_INVOKABLE void toggleStar();
+    // The same for a row in the list, without opening it (its menu).
+    Q_INVOKABLE void toggleReadAt(int row);
+    Q_INVOKABLE void toggleStarAt(int row);
+    // A row's web page, or empty when it has none.
+    Q_INVOKABLE QString entryUrl(int row) const;
+    // A row's {unread, starred}, or nothing past the list.
+    Q_INVOKABLE QVariantMap entryFlags(int row) const;
     // Marks the list named by `listKey` read, if it is still the one shown.
     Q_INVOKABLE void markAllRead(const QString &listKey);
     Q_INVOKABLE void refresh();
@@ -201,7 +210,8 @@ public:
     // Everything in a feed or category marked read, shown or not.
     Q_INVOKABLE void markSourceRead(int kind, qint64 id);
     // Every article in the list published before the one open.
-    Q_INVOKABLE void markOlderRead();
+    // Older than the article open, or than the row given.
+    Q_INVOKABLE void markOlderRead(int row = -1);
     // Puts back as unread what the last Mark as Read changed.
     Q_INVOKABLE void undoMarkRead();
     // The list again, without asking Miniflux to fetch the feeds, every
@@ -239,13 +249,19 @@ public:
     // The open article's feed listed, with the article still open (G F).
     Q_INVOKABLE void showArticleFeed();
     // The article as a Markdown link, after the selection as a quote.
-    Q_INVOKABLE void copyMarkdown(const QString &selection);
+    Q_INVOKABLE void copyMarkdown(const QString &selection, const QString &pageUrl = {}, const QString &pageTitle = {});
     // A web address on the clipboard, alone, or empty.
     Q_INVOKABLE QString clipboardAddress() const;
     // Read and star changes waiting for the server to be reachable.
     Q_INVOKABLE int pendingChanges() const;
     int waiting() const { return m_waitingShown; }
     bool listStale() const { return m_listStale; }
+    QVariantMap storage() const;
+    // Measured away from the window, so asking never holds it up.
+    Q_INVOKABLE void measureStorage();
+    // The kept articles and pictures go; the article open, places in
+    // articles, unsent changes and the start's list stay.
+    Q_INVOKABLE void clearStorage();
     // The list again, keeping the article open, then on to the next unread.
     Q_INVOKABLE void loadNewArticles();
     // The open article's pictures that have arrived: {source, caption,
@@ -254,6 +270,10 @@ public:
     // Where the words are in the reader's text, case aside, as [start, end]
     // pairs in its own positions, first to last.
     Q_INVOKABLE QVariantList findText(QQuickItem *text, const QString &words) const;
+    // The article's headings in the drawn text: {title, position}.
+    Q_INVOKABLE QVariantList headings(QQuickItem *text) const;
+    // Where a link within the article lands (section:N), or -1.
+    Q_INVOKABLE int anchorPosition(QQuickItem *text, const QString &link) const;
     // Which of figures() the reader's text shows at x, y; -1 for none.
     Q_INVOKABLE int figureAt(QQuickItem *text, qreal x, qreal y) const;
     // Where the article drawn by text has code blocks and table rows, as
@@ -315,7 +335,9 @@ public:
     // The open article saved by its link: to a service, and for Raindrop
     // to a collection (-2 for the one chosen, -1 for Unsorted). The answer
     // names that article, whatever is open by then.
-    Q_INVOKABLE void save(const QString &id, qint64 collection = -2, const QString &collectionTitle = {});
+    // With a page, the page the reader's browser shows instead of the article.
+    Q_INVOKABLE void save(const QString &id, qint64 collection = -2, const QString &collectionTitle = {},
+                          const QString &pageUrl = {}, const QString &pageTitle = {});
     // Where a service answers; tests point it at a fake.
     void setServiceServer(const QString &id, const QUrl &server) { m_serviceServers.insert(id, server); }
     // The feed's recent articles fetched from their sites again.
@@ -355,6 +377,7 @@ signals:
     void panesChanged();
     void waitingChanged();
     void listStaleChanged();
+    void storageChanged();
     void listRestingChanged();
     void foldedChanged();
     void undoableChanged();
@@ -631,6 +654,8 @@ private:
     // load again once it's back at the top.
     bool m_listStale = false;
     bool m_nextAfterReload = false;
+    qint64 m_storageBytes = -1;
+    int m_storageRequest = 0;
     // The rows before loadNewArticles, to tell what came.
     QSet<qint64> m_beforeReload;
     void setListStale(bool stale);

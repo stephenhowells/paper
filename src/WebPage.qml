@@ -14,6 +14,7 @@ Item {
     // The keyboard is in the page, so the keys that move around in it are its own.
     readonly property bool focused: view.activeFocus
     readonly property url current: view.url
+    readonly property string title: view.title
     // Still coming in, as far as anyone looking can tell. A page that has
     // drawn can stay loading for as long as one of its requests hangs (an
     // advert, an analytics call), so a page at 100%, or one stalled for two

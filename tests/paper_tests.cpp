@@ -307,7 +307,7 @@ private slots:
         QVERIFY2(notes.html.contains("<pre><code>first line<br>  second &lt;b&gt;</code></pre>"), qPrintable(notes.html));
         QCOMPARE(ArticleHtml::excerpt(notes.html.left(notes.html.indexOf("<pre>"))), QString("Claim. More. Top"));
         // A table of contents is no footnote: it goes to the place in the
-        // original. A number set inside its link is one, and a note cited
+        // article, marked there. A number set inside its link is one, and a note cited
         // twice is one note. A long note is cut, not kept whole.
         const auto more = ArticleHtml::sanitize(
             "<p><a href=\"#intro\">Introduction</a></p><h2 id=\"intro\">Introduction</h2>"
@@ -315,7 +315,9 @@ private slots:
             " and <a class=\"footnote-ref\" href=\"#n4\">[4]</a>.</p>"
             "<ol><li id=\"n3\">Third.</li><li id=\"n4\">" + QString(4000, 'x') + "</li></ol>",
             QUrl("https://site.example/posts/1"));
-        QVERIFY2(more.html.contains("<a href=\"https://site.example/posts/1#intro\">Introduction</a>"), qPrintable(more.html));
+        QVERIFY2(more.html.contains("<a href=\"section:0\">Introduction</a>"), qPrintable(more.html));
+        QVERIFY2(more.html.contains("<h2><a name=\"s:0\"></a>Introduction</h2>"), qPrintable(more.html));
+        QVERIFY(ArticleHtml::links(more.html).isEmpty());
         QVERIFY2(more.html.contains("<a class=\"note\" href=\"note:0\"><sup>3</sup></a>"), qPrintable(more.html));
         QVERIFY(more.html.contains("<sup><a class=\"note\" href=\"note:0\">3</a></sup>"));
         QVERIFY(more.html.contains("<a class=\"note\" href=\"note:1\">[4]</a>"));
@@ -1152,6 +1154,37 @@ private slots:
         Backend again(dir.path() + "/config.json");
         QVERIFY(again.opensLinks(10));
         QVERIFY(!again.opensLinks(20));
+    }
+
+    // What is kept offline is measured, and Clear lets it go but for the
+    // article open; unsent changes stay.
+    void offlineCopiesAreMeasuredAndCleared() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QTRY_VERIFY(readJson(dir.filePath("config.json")).contains("user_id"));
+        QTRY_VERIFY(!backend->loading());
+        backend->selectEntry(0);
+        backend->selectEntry(1);
+        backend->selectEntry(2);
+        const qint64 open = backend->article().value("id").toLongLong();
+        // Written a moment after they change.
+        QTRY_VERIFY(!QDir(dir.filePath("cache")).entryList({"articles-*.json"}).isEmpty());
+        backend->measureStorage();
+        QTRY_VERIFY(backend->storage().value("measured").toBool());
+        QCOMPARE(backend->storage().value("articles").toInt(), 3);
+        QVERIFY(backend->storage().value("bytes").toDouble() > 0);
+        server.down = true;
+        backend->toggleStar();
+        QTRY_COMPARE(backend->pendingChanges(), 1);
+        backend->clearStorage();
+        QCOMPARE(backend->storage().value("articles").toInt(), 1);
+        QCOMPARE(backend->recentArticles().size(), 1);
+        QCOMPARE(backend->recentArticles().at(0).toMap().value("id").toLongLong(), open);
+        QCOMPARE(backend->pendingChanges(), 1);
+        QVERIFY(!backend->article().isEmpty());
     }
 
     // A headline kept for the start without its text, too long for that
@@ -2117,6 +2150,18 @@ private slots:
         QTRY_COMPARE(server.raindrops.size(), 2);
         QCOMPARE(server.raindrops[1].value("collection").toObject().value("$id").toInteger(), -1);
         QCOMPARE(Backend(config).saveTargetName(), QString("Reading in Raindrop"));
+        // The page the browser went on to, by its own address and title; a
+        // page that isn't a web page goes nowhere.
+        backend->save("raindrop", -2, {}, "https://elsewhere.example/post?id=3", "  A linked   post ");
+        QTRY_COMPARE(server.raindrops.size(), 3);
+        QCOMPARE(server.raindrops[2].value("link").toString(), QString("https://elsewhere.example/post?id=3"));
+        QCOMPARE(server.raindrops[2].value("title").toString(), QString("A linked post"));
+        QTRY_VERIFY(notices.last()[0].toString().startsWith("Saved “A linked post”"));
+        backend->save("raindrop", -2, {}, "file:///etc/passwd", "x");
+        QTest::qWait(150);
+        QCOMPARE(server.raindrops.size(), 3);
+        backend->copyMarkdown("ignored passage", "https://elsewhere.example/post?id=3", "A [linked] post");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("[A \\[linked\\] post](https://elsewhere.example/post?id=3)"));
 
         // A token revoked there offers to reconnect, never "saved".
         server.raindropToken = "revoked";
@@ -2781,6 +2826,9 @@ private slots:
                                    "then a little more.</p>").arg(i);
         body.insert(body.indexOf("<p>Paragraph 3 "), QStringLiteral("<p><img src=\"%1/img/900.png\" alt=\"A chart\"></p>").arg(server.url()));
         body.insert(body.indexOf("<p>Paragraph 50 "), QStringLiteral("<p><img src=\"%1/img/901.png\" title=\"A map\"></p>").arg(server.url()));
+        // A contents link, to a section further down.
+        body += "<p><a href=\"#results\">Back to the results</a></p>";
+        body.insert(body.indexOf("<p>Paragraph 62 "), "<h2 id=\"results\">Results</h2>");
         body += "<p>See <a href=\"https://margin.example/one\">the first essay</a> and "
                 "<a href=\"https://elsewhere.example/two\">another</a>.</p>";
         QJsonObject long_ = server.entry(900, server.feeds[0], "A long one", QDateTime::currentDateTimeUtc().addSecs(60), true, false);
@@ -2823,7 +2871,7 @@ private slots:
         flick->setProperty("contentY", 1800);
         QTest::qWait(200);
         const QString reading = topWords();
-        QVERIFY(reading.contains("Paragraph"));
+        QVERIFY2(reading.contains("Paragraph"), qPrintable(reading));
 
         // Narrower and wider: the same line stays at the top.
         w.window->resize(1000, 800);
@@ -2915,7 +2963,7 @@ private slots:
         QTest::keyClick(w.window, Qt::Key_G);
         QTest::keyClick(w.window, Qt::Key_L);
         QTRY_VERIFY(picker->property("opened").toBool());
-        QCOMPARE(picker->property("items").toList().size(), 2);
+        QCOMPARE(picker->property("items").toList().size(), 3);
         typeText(w.window, "another");
         QCOMPARE(picker->property("matches").toList().size(), 1);
         QTest::keyClick(w.window, Qt::Key_Return);
@@ -2923,6 +2971,34 @@ private slots:
         QCOMPARE(reader->property("page").toString(), QString("https://elsewhere.example/two"));
         QTest::keyClick(w.window, Qt::Key_Escape);
         QTRY_COMPARE(reader->property("page").toString(), QString());
+
+        // A heading in G L goes to its section; Alt+Left comes back to the
+        // line left, then the contents link at the top does the same.
+        const auto nearTop = [&](const QString &words) {
+            const qreal y = flick->property("contentY").toReal() - body_->mapToItem(flick->property("contentItem").value<QQuickItem *>(), QPointF()).y();
+            int pos = 0;
+            QMetaObject::invokeMethod(body_, "positionAt", Q_RETURN_ARG(int, pos), Q_ARG(qreal, 1), Q_ARG(qreal, y + 4));
+            QString text;
+            QMetaObject::invokeMethod(body_, "getText", Q_RETURN_ARG(QString, text), Q_ARG(int, pos), Q_ARG(int, pos + 140));
+            return text.contains(words);
+        };
+        flick->setProperty("contentY", 0);
+        QTest::qWait(50);
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::keyClick(w.window, Qt::Key_L);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        typeText(w.window, "results");
+        QCOMPARE(picker->property("matches").toList().size(), 1);
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QTRY_VERIFY(nearTop("Results"));
+        QTest::keyClick(w.window, Qt::Key_Left, Qt::AltModifier);
+        QTRY_VERIFY(flick->property("contentY").toReal() < 5);
+        QVERIFY(QMetaObject::invokeMethod(body_, "linkActivated", Q_ARG(QString, "section:0")));
+        QTRY_VERIFY(nearTop("Results"));
+        QTest::keyClick(w.window, Qt::Key_Left, Qt::AltModifier);
+        QTRY_VERIFY(flick->property("contentY").toReal() < 5);
+        QCOMPARE(w.backend->article().value("id").toLongLong(), qint64(900));
 
         // G G goes to a source by part of its name.
         QTest::keyClick(w.window, Qt::Key_G);
@@ -3024,6 +3100,50 @@ private slots:
     // Fingers pulling the article list down past its top stretch it; let go
     // far enough, and Paper refreshes, the list held open on a turning ring
     // until it has. A short pull, or a fling into the top, does nothing.
+    // A right click on a headline opens its menu, which acts on that row
+    // and leaves the article open as it was.
+    void windowActsOnARowFromItsMenu() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend *backend = w.backend.get();
+        QTRY_VERIFY(backend->entries()->rowCount() == 9 && !backend->loading());
+        backend->selectEntry(0);
+        const qint64 open = backend->article().value("id").toLongLong();
+        auto *list = item(w.window->contentItem(), "entryList");
+        QVERIFY(list);
+        const auto rowItem = [&](int index) {
+            QQuickItem *found = nullptr;
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, found), Q_ARG(int, index));
+            return found;
+        };
+        QQuickItem *second = nullptr;
+        QTRY_VERIFY((second = rowItem(2)));
+        const bool starred = backend->entries()->at(2).starred;
+        const QPoint at = second->mapToScene(QPointF(second->width() / 2, second->height() / 2)).toPoint();
+        QTest::mouseClick(w.window, Qt::RightButton, {}, at);
+        auto *menu = w.window->findChild<QObject *>("articleMenu");
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("row").toInt(), 2);
+        auto *star = menu->findChild<QObject *>("rowStarItem");
+        QVERIFY(star);
+        QCOMPARE(star->property("hint").toString(), QString());
+        QMetaObject::invokeMethod(star, "triggered");
+        QTRY_COMPARE(backend->entries()->at(2).starred, !starred);
+        QCOMPARE(backend->article().value("id").toLongLong(), open);
+        QTRY_COMPARE(server.find(backend->entries()->at(2).id)->value("starred").toBool(), !starred);
+        QMetaObject::invokeMethod(menu, "close");
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        // The open article's own menu teaches its keys.
+        QTest::mouseClick(w.window, Qt::RightButton, {},
+                          rowItem(0)->mapToScene(QPointF(40, 20)).toPoint());
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->findChild<QObject *>("rowStarItem")->property("hint").toString(), QString("S"));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     // Space past the last unread says which end it is: newer articles a
     // sync held back, which the next Space loads and opens; or the end.
     void windowSaysWhichEndSpaceReached() {
