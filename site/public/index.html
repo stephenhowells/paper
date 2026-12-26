@@ -222,7 +222,7 @@
       <div class="actions">
         <a class="btn solid" href="#install">Install Paper</a>
         <a class="btn" href="https://github.com/stephenhowells/paper">Source on GitHub</a>
-        <span class="note">0.4.0 · MIT</span>
+        <span class="note">0.5.0 · MIT</span>
       </div>
     </div>
   </section>
@@ -257,20 +257,20 @@
     <article>
       <h3>At home on your desktop</h3>
       <p>On Omarchy, Paper follows the theme, accent, text size and language as you change them. Elsewhere on Arch it brings its own light and dark, a <kbd>D</kbd> apart.</p>
-      <p>Pictures download ahead of you and stay cached, so what has loaded stays readable offline. A feed Miniflux can't fetch says so quietly, and <em>Edit Feed</em> mends it without a trip to the web.</p>
+      <p>Pictures download ahead of you and stay cached, and articles you've opened read offline. A star or mark made on a train is sent once you're back. A feed Miniflux can't fetch says so quietly, and <em>Edit Feed</em> mends it without a trip to the web.</p>
       <p>Each feed keeps its own habits: a link blog can open every post at the page it points to, and a busy one can stay out of Unread until you go looking.</p>
     </article>
   </div>
 
-  <aside class="stop-press" aria-labelledby="new04">
-    <h3 id="new04">New in 0.4</h3>
+  <aside class="stop-press" aria-labelledby="new05">
+    <h3 id="new05">New in 0.5</h3>
     <ul>
-      <li>Save to Readwise Reader or Raindrop with <kbd>W</kbd></li>
-      <li>Code, tables and footnotes set for reading</li>
-      <li>Web pages in Paper's light or dark, with <kbd>Alt</kbd> <kbd>←</kbd> to go back</li>
-      <li>One window: <code>feed:</code> links open in it</li>
-      <li>Tokens kept in your keyring, when one is open</li>
-      <li>Saving on any key you choose</li>
+      <li>Articles you've opened, full text too, read offline</li>
+      <li>Marks and stars made offline sent when you're back</li>
+      <li>Back through what you read with <kbd>Alt</kbd> <kbd>←</kbd></li>
+      <li>An article's feed, kept open, with <kbd>G</kbd> <kbd>F</kbd></li>
+      <li>Copy as Markdown with <kbd>Shift</kbd> <kbd>C</kbd></li>
+      <li>Subscribe to the site you're viewing with <kbd>N</kbd></li>
     </ul>
   </aside>
 
@@ -359,7 +359,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
 sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
           <li><h4>Install the release</h4>
             <p>pacman downloads the package with its detached signature, <code>.pkg.tar.zst.sig</code>, and checks one against the other. Updates don't arrive by themselves this way; install each new release the same way, or use the repository.</p>
-            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.4.0/paper-reader-0.4.0-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
+            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.5.0/paper-reader-0.5.0-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
 
@@ -367,7 +367,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
         <ol class="steps">
           <li><h4>Build the release yourself</h4>
             <p>This builds the tagged release with the same recipe the AUR will use, runs its tests, and installs the package. It needs <code>base-devel</code> and <code>git</code>.</p>
-            <div class="cmd"><pre>git clone --branch v0.4.0 https://github.com/stephenhowells/paper
+            <div class="cmd"><pre>git clone --branch v0.5.0 https://github.com/stephenhowells/paper
 cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
