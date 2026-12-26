@@ -1007,9 +1007,14 @@ ApplicationWindow {
             implicitHeight: Math.round(win.ui * 2)
             Accessible.role: Accessible.StaticText
             Accessible.name: qsTr("Paper %1").arg(Qt.application.version)
+            // Where the rows' labels start: at the right, right to left, but
+            // read in its own order, as the name and number are Latin.
             Row {
                 id: colophon
-                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.left: win.rightToLeft ? undefined : parent.left
+                anchors.right: win.rightToLeft ? parent.right : undefined
+                anchors.leftMargin: Math.round(win.ui * 1.1) + 1
+                anchors.rightMargin: Math.round(win.ui * 1.1)
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: Math.round(win.ui * 0.1)
                 spacing: Math.round(win.ui * 0.3)
