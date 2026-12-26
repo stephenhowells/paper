@@ -64,8 +64,8 @@ sudo pacman -Syu paper-reader
 **From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has the same signed package, to install by itself. pacman wants a trusted signature for a package given by URL, so without the key above, download it first:
 
 ```bash
-curl -LO https://github.com/stephenhowells/paper/releases/download/v0.5.3/paper-reader-0.5.3-1-x86_64.pkg.tar.zst
-sudo pacman -U ./paper-reader-0.5.3-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/stephenhowells/paper/releases/download/v0.5.4/paper-reader-0.5.4-1-x86_64.pkg.tar.zst
+sudo pacman -U ./paper-reader-0.5.4-1-x86_64.pkg.tar.zst
 ```
 
 **From source.** This builds the same package from the tagged code, runs the tests, and installs it:

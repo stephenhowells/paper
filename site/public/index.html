@@ -222,7 +222,7 @@
       <div class="actions">
         <a class="btn solid" href="#install">Install Paper</a>
         <a class="btn" href="https://github.com/stephenhowells/paper">Source on GitHub</a>
-        <span class="note">0.5.3 · MIT</span>
+        <span class="note">0.5.4 · MIT</span>
       </div>
     </div>
   </section>
@@ -273,6 +273,7 @@
       <li>Copy as Markdown with <kbd>Shift</kbd> <kbd>C</kbd></li>
       <li>Subscribe to the site you're viewing with <kbd>N</kbd></li>
       <li>Pull the list down to refresh, with a quiet ring while it syncs</li>
+      <li>Sync every 5, 15, 30 or 60 minutes, or only at startup</li>
       <li>A button for each place you save to, Reader or Raindrop</li>
     </ul>
   </aside>
@@ -362,7 +363,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
 sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
           <li><h4>Install the release</h4>
             <p>pacman downloads the package with its detached signature, <code>.pkg.tar.zst.sig</code>, and checks one against the other. Updates don't arrive by themselves this way; install each new release the same way, or use the repository.</p>
-            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.5.3/paper-reader-0.5.3-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
+            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.5.4/paper-reader-0.5.4-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
 
@@ -370,7 +371,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
         <ol class="steps">
           <li><h4>Build the release yourself</h4>
             <p>This builds the tagged release with the same recipe the AUR will use, runs its tests, and installs the package. It needs <code>base-devel</code> and <code>git</code>.</p>
-            <div class="cmd"><pre>git clone --branch v0.5.3 https://github.com/stephenhowells/paper
+            <div class="cmd"><pre>git clone --branch v0.5.4 https://github.com/stephenhowells/paper
 cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
