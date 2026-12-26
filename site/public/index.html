@@ -222,7 +222,7 @@
       <div class="actions">
         <a class="btn solid" href="#install">Install Paper</a>
         <a class="btn" href="https://github.com/stephenhowells/paper">Source on GitHub</a>
-        <span class="note">0.5.4 · MIT</span>
+        <span class="note">1.0.0 · MIT</span>
       </div>
     </div>
   </section>
@@ -263,18 +263,15 @@
     </article>
   </div>
 
-  <aside class="stop-press" aria-labelledby="new05">
-    <h3 id="new05">New in 0.5</h3>
+  <aside class="stop-press" aria-labelledby="new10">
+    <h3 id="new10">New in 1.0</h3>
     <ul>
-      <li>Articles you've opened, full text too, read offline</li>
-      <li>Marks and stars made offline sent when you're back</li>
-      <li>Back through what you read with <kbd>Alt</kbd> <kbd>←</kbd></li>
-      <li>An article's feed, kept open, with <kbd>G</kbd> <kbd>F</kbd></li>
-      <li>Copy as Markdown with <kbd>Shift</kbd> <kbd>C</kbd></li>
-      <li>Subscribe to the site you're viewing with <kbd>N</kbd></li>
-      <li>Pull the list down to refresh, with a quiet ring while it syncs</li>
-      <li>Sync every 5, 15, 30 or 60 minutes, or only at startup</li>
-      <li>A button for each place you save to, Reader or Raindrop</li>
+      <li>Jump to any heading or footnote with <kbd>G</kbd> <kbd>L</kbd></li>
+      <li>Right-click a headline to mark, star or copy it unopened</li>
+      <li>Save the page you've browsed to with <kbd>Shift</kbd> <kbd>W</kbd></li>
+      <li>See what's kept for offline reading, and clear it, from the menu</li>
+      <li>One, two or three panes, just as you left them</li>
+      <li>Two full reviews of the code, and every finding fixed</li>
     </ul>
   </aside>
 
@@ -363,7 +360,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
 sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
           <li><h4>Install the release</h4>
             <p>pacman downloads the package with its detached signature, <code>.pkg.tar.zst.sig</code>, and checks one against the other. Updates don't arrive by themselves this way; install each new release the same way, or use the repository.</p>
-            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.5.4/paper-reader-0.5.4-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
+            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v1.0.0/paper-reader-1.0.0-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
 
@@ -371,7 +368,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
         <ol class="steps">
           <li><h4>Build the release yourself</h4>
             <p>This builds the tagged release with the same recipe the AUR will use, runs its tests, and installs the package. It needs <code>base-devel</code> and <code>git</code>.</p>
-            <div class="cmd"><pre>git clone --branch v0.5.4 https://github.com/stephenhowells/paper
+            <div class="cmd"><pre>git clone --branch v1.0.0 https://github.com/stephenhowells/paper
 cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
