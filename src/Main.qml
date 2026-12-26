@@ -998,6 +998,38 @@ ApplicationWindow {
         PaperMenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
         PaperMenuItem { objectName: "integrationsItem"; text: qsTr("Integrations…"); onTriggered: integrations.open() }
         PaperMenuItem { text: qsTr("Keyboard Shortcuts"); hint: "?"; onTriggered: help.open() }
+        // A colophon at the foot: the app's name and version, small and
+        // quiet, there to read and not to choose.
+        Item {
+            objectName: "versionLine"
+            enabled: false
+            implicitWidth: colophon.implicitWidth + Math.round(win.ui * 2.2)
+            implicitHeight: Math.round(win.ui * 2)
+            Accessible.role: Accessible.StaticText
+            Accessible.name: qsTr("Paper %1").arg(Qt.application.version)
+            Row {
+                id: colophon
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: Math.round(win.ui * 0.1)
+                spacing: Math.round(win.ui * 0.3)
+                readonly property color ink: theme.quiet(0.45, theme.background, 4.5)
+                Label {
+                    text: "Paper"
+                    font.pixelSize: Math.round(win.ui * 0.74)
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.3
+                    color: colophon.ink
+                }
+                Label {
+                    text: Qt.application.version
+                    font.pixelSize: Math.round(win.ui * 0.74)
+                    font.letterSpacing: 0.3
+                    font.features: { "tnum": 1 }
+                    color: colophon.ink
+                }
+            }
+        }
     }
 
     PaperMenu {
