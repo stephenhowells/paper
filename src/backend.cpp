@@ -50,8 +50,10 @@ constexpr int RefreshParallel = 4;
 constexpr int IdsPage = 10000;
 // How long a Mark as Read can be taken back, in ms.
 constexpr int UndoTime = 8000;
-// The window back after this long, in s, reloads its lists quietly.
-constexpr int QuietRefreshAfter = 120;
+// The sync intervals offered, in minutes; 0 is only when Paper opens.
+bool syncChoice(int minutes) {
+    return minutes == 0 || minutes == 5 || minutes == 15 || minutes == 30 || minutes == 60;
+}
 
 QString imageKey(const QUrl &url) {
     return QString::fromLatin1(QCryptographicHash::hash(url.toEncoded(), QCryptographicHash::Sha1).toHex());
@@ -233,6 +235,8 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         m_raindropCollection = collection.value("id").toInteger(-1);
         m_raindropCollectionTitle = collection.value("title").toString();
         m_readingScale = std::clamp(config.value("reading_scale").toDouble(1.0), 0.8, 1.6);
+        if (const int minutes = config.value("sync_minutes").toInt(15); syncChoice(minutes))
+            m_syncMinutes = minutes;
         for (const QJsonValue &id : config.value("folded_categories").toArray())
             m_folded.insert(id.toInteger());
         m_listOptions = config.value("list_options").toObject();
@@ -255,6 +259,14 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     m_keptTimer->setSingleShot(true);
     m_keptTimer->setInterval(2500);
     connect(m_keptTimer, &QTimer::timeout, this, &Backend::saveKept);
+    m_syncTimer = new QTimer(this);
+    m_syncTimer->setSingleShot(true);
+    // Busy when it fires, Paper tries again an interval on.
+    connect(m_syncTimer, &QTimer::timeout, this, [this] {
+        if (m_syncMinutes > 0)
+            m_syncTimer->start(m_syncMinutes * 60000);
+        refreshQuietly();
+    });
     loadPlaces();
     if (m_configured) {
         loadKept();
@@ -585,6 +597,7 @@ void Backend::resetSession() {
     m_startFeeds = {};
     m_startList = {};
     m_lastLoad = {};
+    m_syncTimer->stop();
     m_sourcesWanted = false;
     m_imageRequests.clear();
     // The old session's fetches will never answer.
@@ -623,7 +636,7 @@ void Backend::resetSession() {
 void Backend::reload() {
     if (!m_configured)
         return;
-    m_lastLoad = QDateTime::currentDateTimeUtc();
+    markLoaded();
     // Whose the key is comes first: the lists are read for that account,
     // and meanwhile the cached ones show.
     if (m_userId == 0) {
@@ -3058,12 +3071,37 @@ void Backend::refreshFeed(qint64 feedId) {
     });
 }
 
-void Backend::refreshQuietly() {
-    if (!m_configured || m_refreshing || m_viewPending)
-        return;
-    if (m_lastLoad.isValid() && m_lastLoad.secsTo(QDateTime::currentDateTimeUtc()) < QuietRefreshAfter)
-        return;
+void Backend::markLoaded() {
     m_lastLoad = QDateTime::currentDateTimeUtc();
+    if (m_syncMinutes > 0)
+        m_syncTimer->start(m_syncMinutes * 60000);
+    else
+        m_syncTimer->stop();
+}
+
+void Backend::setSyncMinutes(int minutes) {
+    if (!syncChoice(minutes) || minutes == m_syncMinutes)
+        return;
+    m_syncMinutes = minutes;
+    emit syncMinutesChanged();
+    // The new interval counts from the last load; past it already, the
+    // lists come up to date now.
+    if (minutes == 0)
+        m_syncTimer->stop();
+    else if (m_lastLoad.isValid())
+        m_syncTimer->start(std::max<qint64>(1000, minutes * 60000 - m_lastLoad.msecsTo(QDateTime::currentDateTimeUtc())));
+    if (const QString error = saveConfig({{"sync_minutes", minutes == 15 ? QJsonValue() : QJsonValue(minutes)}});
+        !error.isEmpty())
+        emit notice(error, true);
+}
+
+void Backend::refreshQuietly() {
+    if (!m_configured || m_refreshing || m_viewPending || m_syncMinutes == 0)
+        return;
+    // A few seconds' grace, so the timer finds the interval passed.
+    if (m_lastLoad.isValid() && m_lastLoad.secsTo(QDateTime::currentDateTimeUtc()) < m_syncMinutes * 60 - 5)
+        return;
+    markLoaded();
     loadSources();
     // An article open keeps its list as it is, under the reader's eyes.
     if (m_entryIndex < 0)

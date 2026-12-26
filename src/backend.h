@@ -76,6 +76,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap placeholder READ placeholder WRITE setPlaceholder NOTIFY placeholderChanged)
     // The reading type's size, a share of the desktop's (Ctrl +, - and 0).
     Q_PROPERTY(double readingScale READ readingScale WRITE setReadingScale NOTIFY readingScaleChanged)
+    // How often, in minutes, the lists come up to date from Miniflux while
+    // Paper is open: 5, 15, 30 or 60, or 0 for only when it opens.
+    Q_PROPERTY(int syncMinutes READ syncMinutes WRITE setSyncMinutes NOTIFY syncMinutesChanged)
     // The categories folded in the sources, by id.
     Q_PROPERTY(QVariantList folded READ folded NOTIFY foldedChanged)
     // The last Mark as Read can still be taken back (Z).
@@ -125,6 +128,8 @@ public:
     void setImageWidth(int width);
     double readingScale() const { return m_readingScale; }
     void setReadingScale(double scale);
+    int syncMinutes() const { return m_syncMinutes; }
+    void setSyncMinutes(int minutes);
     QVariantList folded() const;
     bool undoable() const { return !m_undoIds.isEmpty(); }
 
@@ -183,9 +188,9 @@ public:
     Q_INVOKABLE void markOlderRead();
     // Puts back as unread what the last Mark as Read changed.
     Q_INVOKABLE void undoMarkRead();
-    // The list again, without asking Miniflux to fetch the feeds, when the
-    // window comes back after a while: the counts, and the articles when
-    // none is open.
+    // The list again, without asking Miniflux to fetch the feeds, every
+    // syncMinutes and when the window comes back after as long: the
+    // counts, and the articles when none is open.
     Q_INVOKABLE void refreshQuietly();
     Q_INVOKABLE void setFolded(qint64 categoryId, bool folded);
     // A source's own way of listing: {hideRead, oldestFirst}.
@@ -326,6 +331,7 @@ signals:
     void imageWidthChanged();
     void placeholderChanged();
     void readingScaleChanged();
+    void syncMinutesChanged();
     void foldedChanged();
     void undoableChanged();
     // Articles marked read that Z can put back, said in a line.
@@ -583,6 +589,10 @@ private:
     QSet<QUrl> m_imageFailed;
     QVariantMap m_placeholder;
     double m_readingScale = 1.0;
+    int m_syncMinutes = 15;
+    // Fires syncMinutes after the lists last loaded.
+    QTimer *m_syncTimer = nullptr;
+    void markLoaded();
     QSet<qint64> m_folded;
     // Each source's listing options, by optionsKey.
     QJsonObject m_listOptions;

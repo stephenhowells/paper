@@ -706,7 +706,7 @@ ApplicationWindow {
                 function onFirstPaneChanged() {
                     const forward = win.firstPane > panesRow.lastFirst
                     panesRow.lastFirst = win.firstPane
-                    if (win.shown !== 1)
+                    if (win.fits !== 1)
                         return
                     const side = (forward ? 1 : -1) * (win.rightToLeft ? -1 : 1)
                     paneSlide.from = side * Math.round(win.ui * 2)
@@ -733,7 +733,10 @@ ApplicationWindow {
                 onListMenuRequested: (kind, title, at) => listMenu.show(kind, at)
                 onNewCategoryRequested: win.newCategory()
                 onOptionsRequested: win.openOptions()
-                Behavior on Layout.preferredWidth { enabled: win.shown > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                // Wide enough for more than one pane, they open and close in
+                // place, to and from the reading column alone; narrower, one
+                // slides in after another.
+                Behavior on Layout.preferredWidth { enabled: win.fits > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
 
             EntriesPane {
@@ -768,7 +771,7 @@ ApplicationWindow {
                     }
                     win.contentItem.forceActiveFocus()
                 }
-                Behavior on Layout.preferredWidth { enabled: win.shown > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on Layout.preferredWidth { enabled: win.fits > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
             }
 
             ReaderPane {
@@ -822,7 +825,7 @@ ApplicationWindow {
         Accessible.checkable: menuItem.toggle
         Accessible.checked: menuItem.ticked
         // Room for the check or the key, so a long label never runs into it.
-        readonly property real trailing: menuItem.toggle ? Math.round(win.ui * 2.6)
+        readonly property real trailing: menuItem.toggle || menuItem.subMenu ? Math.round(win.ui * 2.6)
                     : menuItem.hint !== "" ? Math.round(win.ui * 2.2) + keyLabel.implicitWidth : Math.round(win.ui * 1.1)
         // Mirroring moves the label and the check, not the padding.
         rightPadding: win.rightToLeft ? Math.round(win.ui * 1.1) : menuItem.trailing
@@ -835,6 +838,18 @@ ApplicationWindow {
         leftInset: 5
         rightInset: 5
         background: RowHighlight { id: menuRow; on: menuItem.highlighted; active: menuItem.enabled }
+        // A submenu's row ends in the same fine line as the other icons,
+        // pointing the way it opens.
+        arrow: LineIcon {
+            visible: menuItem.subMenu
+            x: win.rightToLeft ? Math.round(win.ui * 1.1) : menuItem.width - width - Math.round(win.ui * 1.1)
+            y: (menuItem.height - height) / 2
+            width: Math.round(win.ui * 1.1)
+            height: width
+            name: "chevron"
+            rotation: win.rightToLeft ? 90 : -90
+            color: theme.quiet(0.5, menuRow.shown ? theme.colors.selection : theme.background, 4.5)
+        }
         LineIcon {
             visible: menuItem.ticked
             anchors.verticalCenter: parent.verticalCenter
@@ -988,6 +1003,29 @@ ApplicationWindow {
             onTriggered: theme.toggleAppearance()
         }
         TextSizeRow {}
+        // How often the lists come up to date from Miniflux, which fetches
+        // the feeds on its own schedule.
+        PaperMenu {
+            id: syncMenu
+            objectName: "syncMenu"
+            title: qsTr("Sync")
+            Instantiator {
+                model: [5, 15, 30, 60, 0]
+                delegate: PaperMenuItem {
+                    required property int modelData
+                    objectName: "sync" + modelData
+                    text: modelData === 5 ? qsTr("Every 5 Minutes")
+                        : modelData === 15 ? qsTr("Every 15 Minutes")
+                        : modelData === 30 ? qsTr("Every 30 Minutes")
+                        : modelData === 60 ? qsTr("Every Hour") : qsTr("Only on Open")
+                    toggle: true
+                    ticked: backend.syncMinutes === modelData
+                    onTriggered: backend.syncMinutes = modelData
+                }
+                onObjectAdded: (index, object) => syncMenu.insertItem(index, object)
+                onObjectRemoved: (index, object) => syncMenu.removeItem(object)
+            }
+        }
         PaperMenuItem {
             objectName: "copyMarkdownItem"
             text: qsTr("Copy as Markdown")

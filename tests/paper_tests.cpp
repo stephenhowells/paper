@@ -1373,6 +1373,29 @@ private slots:
         QVERIFY(backend.recentArticles().isEmpty());
     }
 
+    // How often to sync is kept, and only the intervals offered are taken.
+    void syncIntervalIsKept() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QCOMPARE(backend->syncMinutes(), 15);
+            QVERIFY(!readJson(config).contains("sync_minutes"));
+            backend->setSyncMinutes(7);
+            QCOMPARE(backend->syncMinutes(), 15);
+            backend->setSyncMinutes(0);
+            QCOMPARE(readJson(config).value("sync_minutes").toInt(-1), 0);
+        }
+        Backend backend(config);
+        QCOMPARE(backend.syncMinutes(), 0);
+        QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+        backend.setSyncMinutes(60);
+        QCOMPARE(readJson(config).value("sync_minutes").toInt(), 60);
+    }
+
     // An account check that failed is asked again with the next change,
     // and what waited for it goes then.
     void anAccountCheckIsAskedAgain() {
@@ -3164,9 +3187,15 @@ private slots:
         QCOMPARE(window->property("panes").toInt(), 1);
         QVERIFY(!reader->property("browsing").toBool());
         QTRY_VERIFY(!sheet->isVisible());
+        // From the reading column alone, the list opens out, not at once.
+        auto *list = item(window->contentItem(), "entries");
+        QVERIFY(!list->isVisible());
         swipe(12, 6, false, 0);
         wheel(Qt::ScrollEnd, {});
         QCOMPARE(window->property("panes").toInt(), 2);
+        const qreal full = window->property("entriesWidth").toReal();
+        QVERIFY2(list->width() < full * 0.9, qPrintable(QString::number(list->width())));
+        QTRY_COMPARE(list->width(), full);
 
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
