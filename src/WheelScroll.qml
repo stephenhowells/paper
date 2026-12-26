@@ -54,37 +54,6 @@ MouseArea {
     // Takes only the wheel: clicks, drags and hovers reach what is below.
     acceptedButtons: Qt.NoButton
 
-    // The fingers' speed as they lift, in px/s, worked out as Chromium does:
-    // a least-squares fit of where they were, anchored at their last move
-    // and counting back through the moves of the last 200 ms, pause before
-    // lifting included.
-    function liftSpeed(now) {
-        const moves = area.recent
-        if (moves.length === 0)
-            return 0
-        let elapsed = now - moves[moves.length - 1][0]
-        // Fingers that came to rest before lifting meant to stop.
-        if (elapsed > 150)
-            return 0
-        let n = 1, t = 0, x = 0, tt = 0, st = 0, tx = 0, sx = 0
-        for (let i = moves.length - 1; i >= 0; --i) {
-            // Each move took the time since the one before it.
-            const dt = i > 0 ? moves[i][0] - moves[i - 1][0] : 16
-            elapsed += dt
-            if (elapsed > 200)
-                break
-            t += dt / 1000
-            x += moves[i][1]
-            ++n
-            tt += t * t; st += t; tx += t * x; sx += x
-        }
-        if (n === 1)
-            return 0
-        const det = n * tt - st * st
-        const v = det > 0 ? (n * tx - st * sx) / det : 0
-        return Math.max(-20000, Math.min(20000, v))
-    }
-
     // Lets go: whatever the page was doing stops where it is.
     function stop() {
         glide.stop()
@@ -152,7 +121,7 @@ MouseArea {
             // on again, leaves the page carrying on.
             if (area.recent.length === 0)
                 return
-            area.coast = area.liftSpeed(now)
+            area.coast = wheelClock.liftSpeed(area.recent, now)
             console.debug(scrollLog, "coast", area.coast)
             area.recent = []
             if (area.coast !== 0)
@@ -197,11 +166,8 @@ MouseArea {
             }
             if (area.coast !== 0) {
                 step += area.coast * dt
-                // Chromium's fling curve: a falling exponential, less a
-                // steady 172 px/s, so it comes to a definite stop.
-                const sign = area.coast > 0 ? 1 : -1
-                const speed = (Math.abs(area.coast) + 172) * Math.exp(-3.7 * dt) - 172
-                area.coast = speed > 0 ? sign * speed : 0
+                // Chromium's fling curve, shared with the swipes.
+                area.coast = wheelClock.decay(area.coast, dt)
             }
             const y = area.scrollTo(f.contentY - step)
             // An end of the page stops it.

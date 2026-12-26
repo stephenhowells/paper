@@ -83,18 +83,31 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     m_roundingTimeout.setSingleShot(true);
     m_roundingTimeout.setInterval(500);
     connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
-    connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this] { m_roundingTimeout.stop(); });
+    connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        m_roundingTimeout.stop();
+        // Never started: finished won't come, so the round ends here.
+        if (error == QProcess::FailedToStart)
+            m_asking.clear();
+    });
     connect(&m_roundingProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         m_roundingTimeout.stop();
         const auto value = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object().value("int");
-        if (code == 0 && status == QProcess::NormalExit && value.isDouble() && value.toInt(-1) >= 0
-            && value.toInt() != m_radius) {
+        const QString option = m_asking.isEmpty() ? QString() : m_asking.takeFirst();
+        const bool read = code == 0 && status == QProcess::NormalExit && value.isDouble() && value.toInt(-1) >= 0;
+        if (read && option == "decoration:rounding" && value.toInt() != m_radius) {
             m_radius = value.toInt();
             emit changed();
+        } else if (read && option == "animations:enabled" && (value.toInt() != 0) != m_motion) {
+            m_motion = value.toInt() != 0;
+            emit changed();
         }
+        // A reload meanwhile starts the round again; otherwise the next.
         if (m_roundingAgain) {
             m_roundingAgain = false;
+            m_asking.clear();
             refreshRounding();
+        } else if (!m_asking.isEmpty()) {
+            askNext();
         }
     });
 
@@ -149,7 +162,12 @@ void Theme::refreshRounding() {
         m_roundingAgain = true;
         return;
     }
-    m_roundingProcess.start(m_hyprctl, {"-j", "getoption", "decoration:rounding"});
+    m_asking = {QStringLiteral("decoration:rounding"), QStringLiteral("animations:enabled")};
+    askNext();
+}
+
+void Theme::askNext() {
+    m_roundingProcess.start(m_hyprctl, {"-j", "getoption", m_asking.first()});
     m_roundingTimeout.start();
 }
 

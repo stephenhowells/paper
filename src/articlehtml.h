@@ -37,16 +37,20 @@ public:
         QUrl url;
     };
 
-    // What to draw for an image: a source and its full size, or nothing.
+    // What to draw for an image: a source and its full size, or nothing;
+    // failed when it couldn't load, so its description shows instead.
     struct Picture {
         QString source;
         QSize size;
+        bool failed = false;
     };
 
     static Sanitized sanitize(const QString &html, const QUrl &base = {});
 
     // The sanitized HTML with each image as picture(index) has it, drawn at
-    // most maxWidth wide; an image with no source or size is left out.
+    // most maxWidth wide; an image with no source or size is left out, and
+    // one that failed shows its alt text in the caption style, unless the
+    // caption right after it already says so.
     static QString render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture);
 
     // The web and mail links in sanitized HTML, each address once, in order.

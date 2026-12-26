@@ -2,7 +2,10 @@
 
 #include <QAbstractNetworkCache>
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QVariantMap>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QUrl>
@@ -81,11 +84,63 @@ public:
     QString apiKey() const { return m_apiKey; }
     static QUrl normalizeServer(const QString &url);
 
-    void get(const QString &path, const QUrlQuery &query, QObject *context, Callback done);
-    void put(const QString &path, const QByteArray &json, QObject *context, Callback done, const QUrlQuery &query = {});
-    void post(const QString &path, const QByteArray &body, QObject *context, Callback done,
-              const QByteArray &contentType = "application/json");
-    void remove(const QString &path, QObject *context, Callback done);
+    // Which articles to list, in Paper's terms; the client turns it into the
+    // server's own query.
+    struct EntryFilter {
+        bool unreadOnly = false;
+        bool starredOnly = false;
+        // Leaves out feeds kept out of Unread and Today.
+        bool globallyVisible = false;
+        qint64 feedId = 0;
+        qint64 categoryId = 0;
+        // Published after or before these times, in seconds since 1970; 0
+        // for no bound.
+        qint64 publishedAfter = 0;
+        qint64 publishedBefore = 0;
+        QString search;
+        // Newest first unless oldestFirst; unordered skips sorting at all.
+        bool oldestFirst = false;
+        bool unordered = false;
+        int limit = 0;
+        int offset = 0;
+    };
+    // A feed's settings, in Paper's terms: title, feedUrl, siteUrl,
+    // scraperRules, disabled, hideGlobally, crawler, and error when its
+    // last fetch failed.
+    static QVariantMap feedSettings(const QJsonObject &feed);
+
+    // Each answers through done with the server's reply as it came.
+    void me(QObject *context, Callback done);
+    void categories(QObject *context, Callback done);
+    void feeds(QObject *context, Callback done);
+    // Unread counts by feed.
+    void counters(QObject *context, Callback done);
+    // A page of articles: {total, entries}.
+    void entries(const EntryFilter &filter, QObject *context, Callback done);
+    void entry(qint64 id, QObject *context, Callback done);
+    // A page of the matching articles' ids: {total, entry_ids}.
+    void entryIds(const EntryFilter &filter, QObject *context, Callback done);
+    void setRead(const QJsonArray &ids, bool read, QObject *context, Callback done);
+    void setStarred(const QJsonArray &ids, bool starred, QObject *context, Callback done);
+    // The article's whole text, fetched from its site: {content}.
+    void fetchContent(qint64 id, QObject *context, Callback done);
+    // Fetches the feed now; forced, its latest articles are read again.
+    void refreshFeed(qint64 id, bool force, QObject *context, Callback done);
+    void feedIcon(qint64 feedId, QObject *context, Callback done);
+    // The feeds a page links to: [{url, title}].
+    void discover(const QString &url, QObject *context, Callback done);
+    // Subscribes to a feed, in a category when one is given: {feed_id}.
+    void subscribe(const QString &feedUrl, qint64 categoryId, QObject *context, Callback done);
+    void unsubscribe(qint64 feedId, QObject *context, Callback done);
+    // Changes a feed by Paper's names, as feedSettings gives them, plus
+    // categoryId.
+    void updateFeed(qint64 feedId, const QVariantMap &changes, QObject *context, Callback done);
+    void createCategory(const QString &title, QObject *context, Callback done);
+    void renameCategory(qint64 id, const QString &title, QObject *context, Callback done);
+    void categoryFeeds(qint64 id, QObject *context, Callback done);
+    void deleteCategory(qint64 id, QObject *context, Callback done);
+    void importOpml(const QByteArray &opml, QObject *context, Callback done);
+    void exportOpml(QObject *context, Callback done);
 
     // A plain GET of any URL, for images: never carries the API key, since
     // feed images live on other hosts.
@@ -98,6 +153,12 @@ public:
     }
 
 private:
+    static QUrlQuery entryQuery(const EntryFilter &filter, bool ids);
+    void get(const QString &path, const QUrlQuery &query, QObject *context, Callback done);
+    void put(const QString &path, const QByteArray &json, QObject *context, Callback done, const QUrlQuery &query = {});
+    void post(const QString &path, const QByteArray &body, QObject *context, Callback done,
+              const QByteArray &contentType = "application/json");
+    void remove(const QString &path, QObject *context, Callback done);
     void send(const QByteArray &verb, const QUrl &url, const QByteArray &body, const QByteArray &contentType,
               bool authenticated, QObject *context, Callback done);
 

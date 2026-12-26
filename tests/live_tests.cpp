@@ -47,8 +47,10 @@ private slots:
         Miniflux client;
         client.setServer(m_url, m_key);
         QJsonDocument feeds, entries, entry;
-        client.get("/feeds", {}, this, [&](const Miniflux::Reply &reply) { QVERIFY2(reply.ok(), qPrintable(reply.error)); feeds = reply.json; });
-        client.get("/entries", {{"limit", "5"}, {"direction", "desc"}}, this, [&](const Miniflux::Reply &reply) {
+        client.feeds(this, [&](const Miniflux::Reply &reply) { QVERIFY2(reply.ok(), qPrintable(reply.error)); feeds = reply.json; });
+        Miniflux::EntryFilter latest;
+        latest.limit = 5;
+        client.entries(latest, this, [&](const Miniflux::Reply &reply) {
             QVERIFY2(reply.ok(), qPrintable(reply.error));
             entries = reply.json;
         });
@@ -58,7 +60,7 @@ private slots:
         QVERIFY(!list.isEmpty());
         const Entry first = Entry::fromJson(list.first().toObject());
         QVERIFY(first.id > 0 && !first.title.isEmpty());
-        client.get(QStringLiteral("/entries/%1").arg(first.id), {}, this, [&](const Miniflux::Reply &reply) {
+        client.entry(first.id, this, [&](const Miniflux::Reply &reply) {
             QVERIFY2(reply.ok(), qPrintable(reply.error));
             entry = reply.json;
         });

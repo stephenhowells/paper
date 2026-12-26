@@ -215,7 +215,7 @@ Rectangle {
                 objectName: "foldChevron"
                 visible: row.isCategory
                 opacity: row.folded || hover.hovered ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 120 } }
+                Behavior on opacity { NumberAnimation { duration: theme.ms(120) } }
                 x: pane.rightToLeft
                    ? Math.max(label.x + label.width - label.contentWidth - Math.round(pane.ui * 0.25) - width, count.x + count.width + 4)
                    : Math.min(label.x + label.contentWidth + Math.round(pane.ui * 0.25), count.x - width - 4)
@@ -225,7 +225,7 @@ Rectangle {
                 name: "chevron"
                 // Folded, it points along the reading, as a closed list does.
                 rotation: row.folded ? (pane.rightToLeft ? 90 : -90) : 0
-                Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                Behavior on rotation { NumberAnimation { duration: theme.ms(140); easing.type: Easing.OutCubic } }
                 color: theme.quiet(0.5, row.surface, 3)
                 TapHandler {
                     // Wider than it looks, so it's easy to hit.

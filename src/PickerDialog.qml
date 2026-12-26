@@ -13,7 +13,8 @@ Popup {
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     // Each {title, detail, icon, glyph, value}: icon is a feed's picture,
-    // glyph a line icon's name; either may be empty.
+    // glyph a line icon's name; either may be empty. One with typedFor set
+    // waits until something is typed.
     property var items: []
     property string label
     property string emptyText
@@ -43,8 +44,9 @@ Popup {
     // Otherwise in their own order, or by `tie` where an item has one.
     readonly property var matches: {
         const query = field.text.trim().toLocaleLowerCase()
+        // An item marked typedFor shows only when typed for.
         if (query === "")
-            return picker.items
+            return picker.items.filter((item) => !item.typedFor)
         const ranked = []
         picker.items.forEach((item, order) => {
             const title = item.title.toLocaleLowerCase()

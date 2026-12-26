@@ -243,7 +243,8 @@ public:
     Q_INVOKABLE bool retrace(int step);
     // The articles opened lately, newest first, kept offline: {id, title,
     // feed, feedIcon}.
-    Q_INVOKABLE QVariantList recentArticles() const;
+    // The articles kept, newest first, at most `limit` of them.
+    Q_INVOKABLE QVariantList recentArticles(int limit = 60) const;
     // One of them opened again, in the list shown.
     Q_INVOKABLE void openRecent(qint64 id);
     // The open article's feed listed, with the article still open (G F).
@@ -272,6 +273,8 @@ public:
     Q_INVOKABLE QVariantList findText(QQuickItem *text, const QString &words) const;
     // The article's headings in the drawn text: {title, position}.
     Q_INVOKABLE QVariantList headings(QQuickItem *text) const;
+    // The paragraph holding a text position, as [start, end].
+    Q_INVOKABLE QVariantList paragraphAt(QQuickItem *text, int position) const;
     // Where a link within the article lands (section:N), or -1.
     Q_INVOKABLE int anchorPosition(QQuickItem *text, const QString &link) const;
     // Which of figures() the reader's text shows at x, y; -1 for none.
@@ -419,8 +422,8 @@ private:
     // Every unread article the filter names marked read, by id, so the
     // marks can be taken back; `key`, when set, is the list they must
     // still be in.
-    void markFilteredRead(QUrlQuery filter, const QString &key);
-    void markAllByIds(const QUrlQuery &filter, QJsonArray ids, const IdsCallback &done);
+    void markFilteredRead(Miniflux::EntryFilter filter, const QString &key);
+    void markAllByIds(const Miniflux::EntryFilter &filter, QJsonArray ids, const IdsCallback &done);
     void markBatch(const QJsonArray &ids, int from, bool unread, const Miniflux::Callback &done);
     // The rows listed among `ids` shown read or unread, the list's length
     // kept right where reading takes rows out of its filter.
@@ -430,7 +433,7 @@ private:
     bool unreadOnly(const View &view) const;
     QString optionsKey(int kind, qint64 id) const { return QStringLiteral("%1:%2").arg(kind).arg(id); }
     void showList(Source::Kind kind, qint64 id, int index, const QString &search);
-    QUrlQuery entryQuery(const View &view) const;
+    Miniflux::EntryFilter entryFilter(const View &view) const;
     View shownView() const { return {m_kind, m_kindId, m_sourceIndex, m_search}; }
     const Source *currentSource() const;
     qint64 todayStart() const;

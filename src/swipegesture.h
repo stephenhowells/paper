@@ -31,8 +31,6 @@ class SwipeGesture : public QObject {
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
 
 public:
-    // Fingers still for longer than this before lifting have stopped.
-    static constexpr qint64 RestMs = 150;
     // A touchpad's move as Wayland reports it, in its own units: Qt's
     // angle is twelve times it, and its pixels are rounded with the error
     // carried on, so only the angle is read.

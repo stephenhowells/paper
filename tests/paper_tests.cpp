@@ -59,11 +59,13 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
-// A hyprctl that answers with response.json beside it and counts its calls.
+// A hyprctl that answers with response-<option>.json beside it, or else
+// response.json, and counts its calls by option.
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
-    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
-                       + "/response.json'\n");
+    const QByteArray dir = directory.toUtf8();
+    write(command, "#!/bin/bash\necho \"$3\" >> '" + dir + "/calls'\nf='" + dir + "/response-'\"$3\".json\n"
+                   "[ -f \"$f\" ] || f='" + dir + "/response.json'\ncat \"$f\"\n");
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
 }
@@ -373,6 +375,19 @@ private slots:
         });
         QCOMPARE(html, QString("<p><img src=\"image://article/wide.jpg\" width=\"600\" height=\"337\">"
                                "<img src=\"image://article/small.png\" width=\"120\" height=\"40\"></p>"));
+
+        // A picture that couldn't load says what it showed, in the caption
+        // style; not when the figure's own caption says it already, or when
+        // it said nothing.
+        const auto failed = ArticleHtml::sanitize(
+            "<p><img src=\"https://a.example/a.jpg\" alt=\"A heron & its catch\"></p>"
+            "<figure><img src=\"https://a.example/b.jpg\" alt=\"The harbour at dawn\">"
+            "<figcaption>The harbour at dawn</figcaption></figure>"
+            "<p><img src=\"https://a.example/c.jpg\"></p>");
+        const QString said = ArticleHtml::render(failed, 600, [](int) { return ArticleHtml::Picture{{}, {}, true}; });
+        QCOMPARE(said.count("class=\"caption\""), 2); // the heron, and the figure's own caption
+        QVERIFY2(said.contains("<span class=\"caption\">A heron &amp; its catch</span>"), qPrintable(said));
+        QCOMPARE(said.count("The harbour at dawn"), 1);
     }
 
     void excerptAndThumbnailComeFromTheContent() {
@@ -955,7 +970,8 @@ private slots:
         QTRY_VERIFY(!backend->loading());
         backend->markAllRead(backend->listKey());
         QTRY_COMPARE(backend->sources()->at(1).unread, 0);
-        QVERIFY(server.requests.filter("/v1/entries/ids?").last().contains("starred=true&status=unread"));
+        const QString asked = server.requests.filter("/v1/entries/ids?").last();
+        QVERIFY(asked.contains("starred=true") && asked.contains("status=unread"));
         QTRY_COMPARE(backend->sources()->at(0).unread, 6);
     }
 
@@ -2701,25 +2717,38 @@ private slots:
         QLocalServer events;
         QVERIFY(events.listen(hypr.filePath("events.sock")));
 
-        // Once on start, and once more when the event socket connects.
+        // Once on start, and again when the event socket connects: the
+        // rounding and the animations, the round started over when the
+        // socket comes before the first answer.
         Theme theme(dir.path(), nullptr, command, events.fullServerName());
         QTRY_VERIFY(events.hasPendingConnections());
         QLocalSocket *hyprland = events.nextPendingConnection();
-        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_VERIFY(lines(hypr.filePath("calls")) >= 3);
         QTRY_COMPARE(theme.radius(), 4);
+        QTest::qWait(300);
+        const int asked = lines(hypr.filePath("calls"));
+        QFile calls(hypr.filePath("calls"));
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        QVERIFY(calls.readAll().contains("animations:enabled"));
+        QVERIFY(theme.motion());
+        QCOMPARE(theme.ms(160), 160);
 
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
+        QVERIFY(write(hypr.filePath("response-animations:enabled.json"), "{\"int\":0}"));
         QTest::qWait(300);
-        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        QCOMPARE(lines(hypr.filePath("calls")), asked);
         // Events arrive in pieces; only a whole configreloaded line counts.
         hyprland->write("activewindow>>kitty,~\nconfigrel");
         hyprland->flush();
         QTest::qWait(100);
-        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        QCOMPARE(lines(hypr.filePath("calls")), asked);
         hyprland->write("oaded>>\n");
         QTRY_COMPARE(theme.radius(), 10);
         QCOMPARE(theme.corner(), 10);
-        QCOMPARE(lines(hypr.filePath("calls")), 3);
+        // Animations off in Hyprland: Paper's motion is instant.
+        QTRY_VERIFY(!theme.motion());
+        QCOMPARE(theme.ms(160), 0);
+        QCOMPARE(lines(hypr.filePath("calls")), asked + 2);
     }
 
     void themeReachesHyprlandOnceItListens() {
@@ -3146,6 +3175,16 @@ private slots:
         QTRY_VERIFY(!finder->property("shown").toBool());
         QTest::qWait(250);
         QVERIFY(flick->property("contentY").toReal() > 2000);
+        // Ctrl+Shift+Enter stays with the match's whole paragraph selected.
+        QTest::keyClick(w.window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(finder->property("shown").toBool());
+        typeText(w.window, "paragraph 6");
+        QTest::keyClick(w.window, Qt::Key_Return, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(!finder->property("shown").toBool());
+        const QString paragraph = body_->property("selectedText").toString();
+        QVERIFY2(paragraph.startsWith("Paragraph 6") && paragraph.size() > 40, qPrintable(paragraph));
+        QVERIFY(!paragraph.contains("Paragraph 7") && !paragraph.contains(QChar::ParagraphSeparator));
+        QMetaObject::invokeMethod(body_, "deselect");
         QTest::keyClick(w.window, Qt::Key_I);
         QTRY_VERIFY(reader->property("figureShown").toBool());
         QTest::keyClick(w.window, Qt::Key_Escape);
@@ -3200,6 +3239,29 @@ private slots:
         typeText(w.window, "orb");
         QTest::keyClick(w.window, Qt::Key_Return);
         QTRY_COMPARE(w.backend->listTitle(), QString("Low Orbit"));
+
+        // Untyped, it lists the latest 60 articles kept; typed, all of them.
+        for (int i = 0; i < 70; ++i)
+            w.backend->m_kept.append(QJsonObject{{"entry", QJsonObject{
+                {"id", 5000 + i}, {"feed_id", 10},
+                {"title", i == 69 ? QStringLiteral("An almanac from long ago") : QStringLiteral("Kept %1").arg(i)},
+                {"feed", QJsonObject{{"title", "The Margin"}}}}}});
+        const auto shown = [&] { return picker->property("matches").toList(); };
+        const auto lists = [&](qint64 id) {
+            const QVariantList items = shown();
+            return std::any_of(items.cbegin(), items.cend(), [id](const QVariant &item) {
+                return item.toMap().value("value").toMap().value("id").toLongLong() == id;
+            });
+        };
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QMetaObject::invokeMethod(w.window, "jumpToSource");
+        QTRY_VERIFY(picker->property("opened").toBool());
+        QVERIFY(!lists(5069));
+        typeText(w.window, "almanac");
+        QTRY_VERIFY(lists(5069));
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        w.backend->m_kept.resize(w.backend->m_kept.size() - 70);
 
         // A folded category hides its feeds, but not the one being read.
         w.backend->setFolded(2, true);

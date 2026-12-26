@@ -44,7 +44,7 @@ Rectangle {
     border.color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
     opacity: toast.shown ? 1 : 0
     visible: opacity > 0
-    Behavior on opacity { NumberAnimation { duration: 160 } }
+    Behavior on opacity { NumberAnimation { duration: theme.ms(160) } }
 
     Row {
         anchors.centerIn: parent

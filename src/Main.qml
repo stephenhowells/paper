@@ -170,7 +170,8 @@ ApplicationWindow {
 
     // Every source, to go to by typing part of its name (G G): the three
     // smart lists, the articles opened last, the rest of the sources, then
-    // the rest of what was read lately, findable offline by its title.
+    // the rest of what was read lately, findable offline by its title: all
+    // the articles kept once something is typed.
     function jumpToSource() {
         const sources = []
         let category = ""
@@ -189,13 +190,15 @@ ApplicationWindow {
                 tie: i
             })
         }
-        const recent = backend.recentArticles().map((article, index) => ({
+        // Every article kept, found by typing; untyped, only the latest 60.
+        const recent = backend.recentArticles(1000).map((article, index) => ({
             title: article.title,
             detail: qsTr("Opened · %1").arg(article.feed),
             icon: article.feedIcon,
             feed: true,
             value: { kind: "recent", id: article.id },
-            tie: backend.sources.count + index
+            tie: backend.sources.count + index,
+            typedFor: index >= 60
         }))
         const items = sources.slice(0, 3).concat(recent.slice(0, 3), sources.slice(3), recent.slice(3))
         picker.show(items, qsTr("Go to"), qsTr("No sources yet."))
@@ -794,8 +797,8 @@ ApplicationWindow {
                     paneFade.restart()
                 }
             }
-            NumberAnimation { id: paneSlide; target: paneShift; property: "x"; to: 0; duration: 170; easing.type: Easing.OutCubic }
-            NumberAnimation { id: paneFade; target: panesRow; property: "opacity"; from: 0.9; to: 1; duration: 170; easing.type: Easing.OutQuad }
+            NumberAnimation { id: paneSlide; target: paneShift; property: "x"; to: 0; duration: theme.ms(170); easing.type: Easing.OutCubic }
+            NumberAnimation { id: paneFade; target: panesRow; property: "opacity"; from: 0.9; to: 1; duration: theme.ms(170); easing.type: Easing.OutQuad }
 
             SourcesPane {
                 id: sources
@@ -816,7 +819,7 @@ ApplicationWindow {
                 // Wide enough for more than one pane, they open and close in
                 // place, to and from the reading column alone; narrower, one
                 // slides in after another.
-                Behavior on Layout.preferredWidth { enabled: win.fits > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on Layout.preferredWidth { enabled: win.fits > 1; NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
             }
 
             EntriesPane {
@@ -856,7 +859,7 @@ ApplicationWindow {
                     }
                     win.contentItem.forceActiveFocus()
                 }
-                Behavior on Layout.preferredWidth { enabled: win.fits > 1; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on Layout.preferredWidth { enabled: win.fits > 1; NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
             }
 
             ReaderPane {

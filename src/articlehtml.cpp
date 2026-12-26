@@ -540,6 +540,15 @@ QString ArticleHtml::render(const Sanitized &article, int maxWidth, const std::f
         if (index < 0 || index >= article.images.size())
             continue;
         const Picture shown = picture(index);
+        if (shown.failed) {
+            const QString caption = article.captions.value(index);
+            // What a figure's own caption says after it needn't be said twice.
+            const QString after = QStringView(html).mid(i, 160 + caption.size() * 2).toString();
+            if (!caption.isEmpty() && !after.contains(caption.toHtmlEscaped(), Qt::CaseInsensitive)
+                && !after.contains(caption, Qt::CaseInsensitive))
+                out += QStringLiteral("<span class=\"caption\">%1</span>").arg(escapeAttribute(caption));
+            continue;
+        }
         if (shown.source.isEmpty() || shown.size.isEmpty())
             continue;
         const QSize size = fit(shown.size, maxWidth);

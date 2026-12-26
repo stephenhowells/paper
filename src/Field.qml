@@ -63,7 +63,7 @@ T.TextField {
             visible: field.floated
             color: theme.background
         }
-        Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-        Behavior on font.pixelSize { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on y { NumberAnimation { duration: theme.ms(120); easing.type: Easing.OutCubic } }
+        Behavior on font.pixelSize { NumberAnimation { duration: theme.ms(120); easing.type: Easing.OutCubic } }
     }
 }

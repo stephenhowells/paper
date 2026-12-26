@@ -92,7 +92,7 @@ Item {
         backgroundColor: view.darkReady && !theme.light ? theme.background : "white"
         // A page stalled on its way shows what it has, rather than nothing.
         opacity: !view.failed && (view.loadProgress >= 60 || !view.loading || stall.stalled) ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 160 } }
+        Behavior on opacity { NumberAnimation { duration: theme.ms(160) } }
 
         onFindTextFinished: (result) => {
             page.found = result.numberOfMatches

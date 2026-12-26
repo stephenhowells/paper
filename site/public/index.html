@@ -158,7 +158,7 @@
   .closing img { width: 150px; opacity: .8; }
   .closing p { font: italic 400 26px/1.35 var(--serif); margin: 0; max-width: 22em; color: var(--body); }
   footer { border-top: 3px double var(--ink); padding: 20px 0 44px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
-  footer a { margin-left: 18px; }
+  footer .links { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 
   @media (max-width: 900px) {
     .lead, .install, .try-intro { grid-template-columns: 1fr; gap: 20px; }
@@ -194,7 +194,7 @@
     .cmd pre { padding-right: 16px; padding-top: 44px; }
     .closing { grid-template-columns: 1fr; }
     .closing img { width: 110px; }
-    footer a { margin: 0 14px 0 0; }
+    footer .links { column-gap: 14px; }
   }
   @media (prefers-reduced-motion: reduce) { .demo, .demo * { transition: none; } }
 </style>
@@ -222,7 +222,7 @@
       <div class="actions">
         <a class="btn solid" href="#install">Install Paper</a>
         <a class="btn" href="https://github.com/stephenhowells/paper">Source on GitHub</a>
-        <span class="note">1.0.0 · MIT</span>
+        <span class="note">1.1.0 · MIT</span>
       </div>
     </div>
   </section>
@@ -263,15 +263,15 @@
     </article>
   </div>
 
-  <aside class="stop-press" aria-labelledby="new10">
-    <h3 id="new10">New in 1.0</h3>
+  <aside class="stop-press" aria-labelledby="new11">
+    <h3 id="new11">New in 1.1</h3>
     <ul>
+      <li>Select a found passage's paragraph with <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Enter</kbd></li>
+      <li><kbd>G</kbd> <kbd>G</kbd> finds any article kept for offline reading by its title</li>
+      <li>A picture that can't load says what it showed</li>
+      <li>Still and instant when Hyprland's animations are off</li>
       <li>Jump to any heading or footnote with <kbd>G</kbd> <kbd>L</kbd></li>
       <li>Right-click a headline to mark, star or copy it unopened</li>
-      <li>Save the page you've browsed to with <kbd>Shift</kbd> <kbd>W</kbd></li>
-      <li>See what's kept for offline reading, and clear it, from the menu</li>
-      <li>One, two or three panes, just as you left them</li>
-      <li>Two full reviews of the code, and every finding fixed</li>
     </ul>
   </aside>
 
@@ -360,7 +360,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
 sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
           <li><h4>Install the release</h4>
             <p>pacman downloads the package with its detached signature, <code>.pkg.tar.zst.sig</code>, and checks one against the other. Updates don't arrive by themselves this way; install each new release the same way, or use the repository.</p>
-            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v1.0.0/paper-reader-1.0.0-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
+            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v1.1.0/paper-reader-1.1.0-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
 
@@ -368,7 +368,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
         <ol class="steps">
           <li><h4>Build the release yourself</h4>
             <p>This builds the tagged release with the same recipe the AUR will use, runs its tests, and installs the package. It needs <code>base-devel</code> and <code>git</code>.</p>
-            <div class="cmd"><pre>git clone --branch v1.0.0 https://github.com/stephenhowells/paper
+            <div class="cmd"><pre>git clone --branch v1.1.0 https://github.com/stephenhowells/paper
 cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
@@ -383,7 +383,7 @@ cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</b
 
   <footer>
     <span>Paper is set in Literata and Instrument Sans. Made for Omarchy by Stephen Howells.</span>
-    <span><a href="https://github.com/stephenhowells/paper">GitHub</a><a href="https://github.com/stephenhowells/paper/releases">Releases</a><a href="https://miniflux.app">Miniflux</a></span>
+    <span class="links"><a href="https://github.com/stephenhowells/paper">GitHub</a><a href="https://github.com/stephenhowells/paper/releases">Releases</a><a href="https://miniflux.app">Miniflux</a></span>
   </footer>
 </div>
 <script src="/app.js" defer></script>

@@ -32,6 +32,9 @@ class Theme : public QObject {
     // "desktop" to look as the Omarchy theme does, or "light" or "dark" when
     // the user has picked the other (D). Kept between runs.
     Q_PROPERTY(QString appearance READ appearance NOTIFY changed)
+    // False when Hyprland's animations are off: Paper's own motion is then
+    // instant too, while drags still follow the fingers.
+    Q_PROPERTY(bool motion READ motion NOTIFY changed)
 
 public:
     // Tests pass a temp directory, a fake hyprctl, and their own event socket.
@@ -49,6 +52,9 @@ public:
     int corner() const { return std::clamp(m_radius, 6, 10); }
     int textSize() const { return m_textSize; }
     QString appearance() const { return m_appearance; }
+    bool motion() const { return m_motion; }
+    // An animation's duration: as given, or none when motion is off.
+    Q_INVOKABLE int ms(int duration) const { return m_motion ? duration : 0; }
     // Light if it is dark, dark if it is light. Back at the desktop's own,
     // it follows the desktop again.
     Q_INVOKABLE void toggleAppearance();
@@ -82,6 +88,7 @@ private:
     // when anything differs, or when `force` says the text size did.
     void apply(bool force = false);
     void refreshRounding();
+    void askNext();
 
     QString m_directory;
     QString m_shellConfig;
@@ -97,6 +104,9 @@ private:
     QTimer m_debounce;
     QString m_hyprctl;
     int m_radius = 0;
+    bool m_motion = true;
+    // The Hyprland options still to ask for in this round, one at a time.
+    QStringList m_asking;
     bool m_roundingAgain = false;
     QProcess m_roundingProcess;
     QTimer m_roundingTimeout;

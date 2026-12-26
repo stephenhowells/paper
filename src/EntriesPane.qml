@@ -184,7 +184,7 @@ Item {
         // Follows the fingers down past its top, and rests open while it syncs.
         transform: Translate { y: scroll.pull }
         opacity: pane.hideRows ? 0 : 1
-        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
+        Behavior on opacity { NumberAnimation { duration: theme.ms(140); easing.type: Easing.OutQuad } }
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: listHeader.bottom
@@ -376,7 +376,7 @@ Item {
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                             opacity: thumb.status === Image.Ready ? (row.unread ? 1 : 0.6) : 0
-                            Behavior on opacity { NumberAnimation { duration: 140 } }
+                            Behavior on opacity { NumberAnimation { duration: theme.ms(140) } }
                         }
                         RoundedCorners {
                             anchors.fill: parent

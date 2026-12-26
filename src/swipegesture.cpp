@@ -1,4 +1,5 @@
 #include "swipegesture.h"
+#include "fling.h"
 #include "wheelclock.h"
 
 #include <QGuiApplication>
@@ -11,41 +12,6 @@ namespace {
 
 // Chromium on Wayland reads a compositor's 10 per wheel click as 120 px.
 constexpr qreal ChromiumGain = 12;
-// Chromium's fling curve (ui/events/gestures/fling_curve.cc): the speed
-// falls as e^(-3.7 t), less a steady 172 px/s.
-constexpr qreal FlingGamma = 3.7;
-constexpr qreal FlingBeta = 172;
-
-// The fingers' speed as they lift, in px/s: Chromium's least-squares fit of
-// where they were, anchored at their last move and counting back through
-// the moves of the last 200 ms, the pause before lifting included.
-qreal liftSpeed(const QList<QPair<qint64, qreal>> &moves, qint64 now) {
-    if (moves.isEmpty())
-        return 0;
-    qint64 elapsed = now - moves.last().first;
-    // Fingers that came to rest before lifting meant to stop.
-    if (elapsed > SwipeGesture::RestMs)
-        return 0;
-    int n = 1;
-    qreal t = 0, x = 0, tt = 0, st = 0, tx = 0, sx = 0;
-    for (qsizetype i = moves.size() - 1; i >= 0; --i) {
-        const qint64 dt = i > 0 ? moves[i].first - moves[i - 1].first : 16;
-        elapsed += dt;
-        if (elapsed > 200)
-            break;
-        t += dt / 1000.0;
-        x += moves[i].second;
-        ++n;
-        tt += t * t;
-        st += t;
-        tx += t * x;
-        sx += x;
-    }
-    const qreal det = n * tt - st * st;
-    if (n == 1 || det <= 0)
-        return 0;
-    return std::clamp((n * tx - st * sx) / det, -20000.0, 20000.0);
-}
 
 } // namespace
 
@@ -81,10 +47,9 @@ void SwipeGesture::coastStep() {
     const qreal dt = std::min<qint64>(now - m_lastStep, 50) / 1000.0;
     m_lastStep = now;
     const bool shown = m_enabled && m_area && m_area->isVisible();
-    const qreal sign = m_speed < 0 ? -1 : 1;
     const qreal step = m_speed * dt;
-    m_speed = sign * ((std::abs(m_speed) + FlingBeta) * std::exp(-FlingGamma * dt) - FlingBeta);
-    if (!shown || m_speed * sign <= 0) {
+    m_speed = Fling::decay(m_speed, dt);
+    if (!shown || m_speed == 0) {
         stopCoasting();
         return;
     }
@@ -190,7 +155,7 @@ bool SwipeGesture::eventFilter(QObject *watched, QEvent *event) {
             m_scrolling = false;
             // Timed by the compositor's clock, as Chromium does: the time
             // an event is handled says little when several come at once.
-            m_speed = liftSpeed(m_moves, qint64(wheel->timestamp()));
+            m_speed = Fling::liftSpeed(m_moves, qint64(wheel->timestamp()));
             if (m_speed != 0) {
                 m_lastStep = m_clock.elapsed();
                 m_coast.start();

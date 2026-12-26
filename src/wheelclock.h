@@ -6,6 +6,9 @@
 #include <QLoggingCategory>
 #include <QWheelEvent>
 #include <QObject>
+#include <QVariantList>
+
+#include "fling.h"
 
 // When the last wheel or touchpad event happened, by the compositor's clock,
 // in ms. QML's wheel events carry no time, and the time one is handled says
@@ -19,6 +22,18 @@ public:
         QCoreApplication::instance()->installEventFilter(this);
     }
     Q_INVOKABLE double last() const { return double(m_last); }
+    // Fling's speed and curve for QML's scrolling, the same as a swipe's:
+    // moves are [time in ms, distance] pairs.
+    Q_INVOKABLE double liftSpeed(const QVariantList &moves, double now) const {
+        QList<QPair<qint64, double>> list;
+        for (const QVariant &move : moves) {
+            const QVariantList pair = move.toList();
+            if (pair.size() == 2)
+                list.append({qint64(pair[0].toDouble()), pair[1].toDouble()});
+        }
+        return Fling::liftSpeed(list, qint64(now));
+    }
+    Q_INVOKABLE double decay(double speed, double dt) const { return Fling::decay(speed, dt); }
 
     // Every wheel and touchpad event as it arrives, for telling how a
     // compositor reports them: QT_LOGGING_RULES="paper.scroll=true".

@@ -130,7 +130,7 @@ Item {
         focusPolicy: Qt.TabFocus
         Material.roundedScale: theme.corner
         opacity: rail.revealed ? 1 : button.resting ? 0.6 : 0
-        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
+        Behavior on opacity { NumberAnimation { duration: theme.ms(140); easing.type: Easing.OutQuad } }
         Accessible.name: button.tip
         Accessible.checkable: button.on || button.glyph !== "back"
         Accessible.checked: button.on
@@ -342,7 +342,7 @@ Item {
         id: scroll
         target: flick
         property: "contentY"
-        duration: 180
+        duration: theme.ms(180)
         easing.type: Easing.OutCubic
     }
 
@@ -443,7 +443,7 @@ Item {
                 id: fadeIn
                 from: 0.2
                 to: 1
-                duration: 140
+                duration: theme.ms(140)
                 easing.type: Easing.OutQuad
             }
 
@@ -781,7 +781,7 @@ Item {
             color: theme.background
             Behavior on position {
                 enabled: !swipe.active
-                NumberAnimation { id: slide; duration: 260; easing.type: Easing.OutCubic }
+                NumberAnimation { id: slide; duration: theme.ms(260); easing.type: Easing.OutCubic }
             }
 
             // A soft shadow on the page's leading side while it is pulled.
@@ -826,8 +826,8 @@ Item {
                 width: parent.width * (pane.webPage ? pane.webPage.progress : 0) / 100
                 color: theme.accent
                 opacity: pane.webPage && pane.webPage.loading ? 1 : 0
-                Behavior on width { NumberAnimation { duration: 120 } }
-                Behavior on opacity { NumberAnimation { duration: 200 } }
+                Behavior on width { NumberAnimation { duration: theme.ms(120) } }
+                Behavior on opacity { NumberAnimation { duration: theme.ms(200) } }
             }
         }
     }
@@ -913,7 +913,7 @@ Item {
         color: Qt.rgba(0.05, 0.05, 0.06, 1)
         opacity: figureView.index >= 0 ? 1 : 0
         visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
+        Behavior on opacity { NumberAnimation { duration: theme.ms(140); easing.type: Easing.OutQuad } }
 
         function show(index) {
             figureView.figures = backend.figures()
@@ -1053,7 +1053,8 @@ Item {
 
     // Ctrl+F: a single line at the top of the pane finds words in the
     // article, or in the page shown. Enter and Shift+Enter step through the
-    // matches; Esc goes back to where the reading was, Ctrl+Enter stays.
+    // matches; Esc goes back to where the reading was, Ctrl+Enter stays,
+    // and Ctrl+Shift+Enter stays with the match's paragraph selected.
     function openFind() {
         if (!pane.hasArticle && !pane.browsing)
             return
@@ -1082,7 +1083,7 @@ Item {
         border.color: theme.colors.selection
         visible: opacity > 0
         opacity: finder.shown ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+        Behavior on opacity { NumberAnimation { duration: theme.ms(120); easing.type: Easing.OutQuad } }
 
         // The article the bar opened on, by its id, or the page, by its
         // address: Esc goes back only within the same one.
@@ -1181,6 +1182,19 @@ Item {
             finder.show((finder.match + delta + finder.matches.length) % finder.matches.length, true)
         }
 
+        // Stays at the match with its whole paragraph selected, ready for
+        // Shift+C to quote it.
+        function takeParagraph() {
+            if (finder.web || finder.match < 0 || finder.match >= finder.matches.length) {
+                finder.close(false)
+                return
+            }
+            const paragraph = backend.paragraphAt(bodyText, finder.matches[finder.match][0])
+            finder.close(false)
+            if (paragraph.length === 2 && paragraph[1] > paragraph[0])
+                bodyText.select(paragraph[0], paragraph[1])
+        }
+
         // Selects the match, and brings it a third of the way down the view
         // when it's out of sight.
         function show(index, bring) {
@@ -1227,7 +1241,9 @@ Item {
                 if (event.key === Qt.Key_Escape) {
                     finder.close(true)
                 } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                    if (event.modifiers & Qt.ControlModifier)
+                    if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier))
+                        finder.takeParagraph()
+                    else if (event.modifiers & Qt.ControlModifier)
                         finder.close(false)
                     else
                         finder.step(event.modifiers & Qt.ShiftModifier ? -1 : 1)
@@ -1303,8 +1319,8 @@ Item {
             pane.picked()
             pane.noteClosed()
         }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120; easing.type: Easing.OutQuad } }
-        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 90 } }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: theme.ms(120); easing.type: Easing.OutQuad } }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: theme.ms(90) } }
         contentItem: Flickable {
             id: noteFlick
             implicitHeight: noteText.implicitHeight

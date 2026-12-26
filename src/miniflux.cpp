@@ -114,6 +114,143 @@ void Miniflux::remove(const QString &path, QObject *context, Callback done) {
     send("DELETE", url, {}, {}, true, context, std::move(done));
 }
 
+namespace {
+QByteArray compact(const QJsonObject &object) {
+    return QJsonDocument(object).toJson(QJsonDocument::Compact);
+}
+} // namespace
+
+QVariantMap Miniflux::feedSettings(const QJsonObject &feed) {
+    return {{"title", feed.value("title").toString()},
+            {"feedUrl", feed.value("feed_url").toString()},
+            {"siteUrl", feed.value("site_url").toString()},
+            {"scraperRules", feed.value("scraper_rules").toString()},
+            {"disabled", feed.value("disabled").toBool()},
+            {"hideGlobally", feed.value("hide_globally").toBool()},
+            {"crawler", feed.value("crawler").toBool()},
+            {"error", feed.value("parsing_error_count").toInt() > 0 ? feed.value("parsing_error_message").toString().simplified()
+                                                                    : QString()}};
+}
+
+QUrlQuery Miniflux::entryQuery(const EntryFilter &filter, bool ids) {
+    QUrlQuery query;
+    if (!filter.unordered) {
+        query.addQueryItem("order", "published_at");
+        query.addQueryItem("direction", filter.oldestFirst ? "asc" : "desc");
+    }
+    // Its words go encoded, every one: Miniflux reads the query as Go does,
+    // and takes a bare + for a space.
+    if (!filter.search.isEmpty())
+        query.addQueryItem("search", QString::fromLatin1(QUrl::toPercentEncoding(filter.search)));
+    if (filter.unreadOnly)
+        query.addQueryItem("status", "unread");
+    if (filter.starredOnly)
+        query.addQueryItem("starred", "true");
+    if (filter.globallyVisible)
+        query.addQueryItem("globally_visible", "true");
+    if (filter.feedId != 0)
+        query.addQueryItem("feed_id", QString::number(filter.feedId));
+    if (filter.categoryId != 0)
+        query.addQueryItem("category_id", QString::number(filter.categoryId));
+    // The ids endpoint names published_after "after".
+    if (filter.publishedAfter != 0)
+        query.addQueryItem(ids ? "after" : "published_after", QString::number(filter.publishedAfter));
+    if (filter.publishedBefore != 0)
+        query.addQueryItem("before", QString::number(filter.publishedBefore));
+    if (filter.limit > 0)
+        query.addQueryItem("limit", QString::number(filter.limit));
+    if (filter.offset > 0)
+        query.addQueryItem("offset", QString::number(filter.offset));
+    return query;
+}
+
+void Miniflux::me(QObject *context, Callback done) { get("/me", {}, context, std::move(done)); }
+void Miniflux::categories(QObject *context, Callback done) { get("/categories", {}, context, std::move(done)); }
+void Miniflux::feeds(QObject *context, Callback done) { get("/feeds", {}, context, std::move(done)); }
+void Miniflux::counters(QObject *context, Callback done) { get("/feeds/counters", {}, context, std::move(done)); }
+
+void Miniflux::entries(const EntryFilter &filter, QObject *context, Callback done) {
+    get("/entries", entryQuery(filter, false), context, std::move(done));
+}
+
+void Miniflux::entry(qint64 id, QObject *context, Callback done) {
+    get(QStringLiteral("/entries/%1").arg(id), {}, context, std::move(done));
+}
+
+void Miniflux::entryIds(const EntryFilter &filter, QObject *context, Callback done) {
+    get("/entries/ids", entryQuery(filter, true), context, std::move(done));
+}
+
+void Miniflux::setRead(const QJsonArray &ids, bool read, QObject *context, Callback done) {
+    put("/entries", compact({{"entry_ids", ids}, {"status", read ? "read" : "unread"}}), context, std::move(done));
+}
+
+void Miniflux::setStarred(const QJsonArray &ids, bool starred, QObject *context, Callback done) {
+    put("/entries", compact({{"entry_ids", ids}, {"starred", starred}}), context, std::move(done));
+}
+
+void Miniflux::fetchContent(qint64 id, QObject *context, Callback done) {
+    get(QStringLiteral("/entries/%1/fetch-content").arg(id), {}, context, std::move(done));
+}
+
+void Miniflux::refreshFeed(qint64 id, bool force, QObject *context, Callback done) {
+    put(QStringLiteral("/feeds/%1/refresh").arg(id), {}, context, std::move(done),
+        force ? QUrlQuery{{"force", "true"}} : QUrlQuery());
+}
+
+void Miniflux::feedIcon(qint64 feedId, QObject *context, Callback done) {
+    get(QStringLiteral("/feeds/%1/icon").arg(feedId), {}, context, std::move(done));
+}
+
+void Miniflux::discover(const QString &url, QObject *context, Callback done) {
+    post("/discover", compact({{"url", url}}), context, std::move(done));
+}
+
+void Miniflux::subscribe(const QString &feedUrl, qint64 categoryId, QObject *context, Callback done) {
+    QJsonObject body{{"feed_url", feedUrl}};
+    if (categoryId > 0)
+        body.insert("category_id", categoryId);
+    post("/feeds", compact(body), context, std::move(done));
+}
+
+void Miniflux::unsubscribe(qint64 feedId, QObject *context, Callback done) {
+    remove(QStringLiteral("/feeds/%1").arg(feedId), context, std::move(done));
+}
+
+void Miniflux::updateFeed(qint64 feedId, const QVariantMap &changes, QObject *context, Callback done) {
+    static const QList<QPair<QString, QString>> names{{"title", "title"}, {"feedUrl", "feed_url"},
+                                                      {"scraperRules", "scraper_rules"}, {"disabled", "disabled"},
+                                                      {"hideGlobally", "hide_globally"}, {"crawler", "crawler"},
+                                                      {"categoryId", "category_id"}};
+    QJsonObject body;
+    for (const auto &[ours, theirs] : names)
+        if (changes.contains(ours))
+            body.insert(theirs, QJsonValue::fromVariant(changes.value(ours)));
+    put(QStringLiteral("/feeds/%1").arg(feedId), compact(body), context, std::move(done));
+}
+
+void Miniflux::createCategory(const QString &title, QObject *context, Callback done) {
+    post("/categories", compact({{"title", title}}), context, std::move(done));
+}
+
+void Miniflux::renameCategory(qint64 id, const QString &title, QObject *context, Callback done) {
+    put(QStringLiteral("/categories/%1").arg(id), compact({{"title", title}}), context, std::move(done));
+}
+
+void Miniflux::categoryFeeds(qint64 id, QObject *context, Callback done) {
+    get(QStringLiteral("/categories/%1/feeds").arg(id), {}, context, std::move(done));
+}
+
+void Miniflux::deleteCategory(qint64 id, QObject *context, Callback done) {
+    remove(QStringLiteral("/categories/%1").arg(id), context, std::move(done));
+}
+
+void Miniflux::importOpml(const QByteArray &opml, QObject *context, Callback done) {
+    post("/import", opml, context, std::move(done), "application/xml");
+}
+
+void Miniflux::exportOpml(QObject *context, Callback done) { get("/export", {}, context, std::move(done)); }
+
 void Miniflux::fetch(const QUrl &url, QObject *context, Callback done) {
     send("GET", url, {}, {}, false, context, std::move(done));
 }
