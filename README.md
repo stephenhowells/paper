@@ -64,8 +64,8 @@ sudo pacman -Syu paper-reader
 **From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has the same signed package, to install by itself. pacman wants a trusted signature for a package given by URL, so without the key above, download it first:
 
 ```bash
-curl -LO https://github.com/stephenhowells/paper/releases/download/v1.0.0/paper-reader-1.0.0-1-x86_64.pkg.tar.zst
-sudo pacman -U ./paper-reader-1.0.0-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/stephenhowells/paper/releases/download/v1.1.0/paper-reader-1.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./paper-reader-1.1.0-1-x86_64.pkg.tar.zst
 ```
 
 **From source.** This builds the same package from the tagged code, runs the tests, and installs it:
@@ -127,7 +127,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `Alt+Left` / `Alt+Right` | Back or forward through the articles you've read, leaving their read marks alone; after going to a section, back to where you were; in a page, back or forward in it |
 | `G` then `L` | Go to a section of the article, or open one of its links, by typing part of it (`Shift+Enter` opens a link in your browser). The article's own contents links go to the section too |
 | `I` | Show a picture full size: `+` and `-` zoom, the arrows pan, `J` and `K` step through the pictures, `Esc` puts it back. A click on a picture does the same |
-| `Ctrl+F` | Find words in the article, or in the page shown: `Enter` and `Shift+Enter` step through the matches, `Esc` goes back to where you were, `Ctrl+Enter` stays at the match |
+| `Ctrl+F` | Find words in the article, or in the page shown: `Enter` and `Shift+Enter` step through the matches, `Esc` goes back to where you were, `Ctrl+Enter` stays at the match, `Ctrl+Shift+Enter` stays with its paragraph selected for `Shift+C` |
 | `Ctrl` `+`, `-`, `0` | Larger, smaller or the usual reading size, kept between sessions. **Text Size** in the menu does the same |
 | `W` | Save to Readwise Reader or Raindrop (once connected) |
 | `Shift+W` | Save this article somewhere else, or to another Raindrop collection, or copy it as Markdown; after following a link, save or copy the page shown instead |
