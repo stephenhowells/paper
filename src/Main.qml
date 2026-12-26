@@ -783,7 +783,6 @@ ApplicationWindow {
                 onNoteClosed: win.contentItem.forceActiveFocus()
                 onBack: win.moveFocus(-1)
                 onFeedAsked: win.showArticleFeed()
-                onSaveAsked: win.save()
                 onDownloadAsked: (url) => confirm.ask(qsTr("Download this file?"),
                                                       qsTr("A file from %1 will open in your browser, which saves it.")
                                                           .arg(url.toString().replace(/^[a-z]+:\/\/([^\/?#]+).*$/i, "$1")),

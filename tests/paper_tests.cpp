@@ -3603,9 +3603,10 @@ private slots:
 
         // Without a service there is no button, and W does nothing.
         QTest::keyClick(window, Qt::Key_J);
-        auto *button = item(window->contentItem(), "saveButton");
-        QVERIFY(button);
-        QVERIFY(!button->isVisible());
+        auto *button = item(window->contentItem(), "save-reader");
+        auto *dropButton = item(window->contentItem(), "save-raindrop");
+        QVERIFY(button && dropButton);
+        QVERIFY(!button->isVisible() && !dropButton->isVisible());
         QTest::keyClick(window, Qt::Key_W);
         QTest::qWait(100);
         QVERIFY(server.saved.isEmpty());
@@ -3641,8 +3642,15 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(server.raindrops.size(), 1);
         QCOMPARE(server.raindrops[0].value("collection").toObject().value("$id").toInteger(), 11);
-        // W still saves to Reader, and says so.
+        // W still saves to Reader, and says so; Raindrop has a button of
+        // its own, beside it, that saves to its collection.
         QVERIFY(button->property("tip").toString().startsWith("Save to Readwise Reader"));
+        QVERIFY(button->property("tip").toString().endsWith("  W"));
+        QVERIFY(dropButton->isVisible());
+        QCOMPARE(dropButton->property("tip").toString(), QString("Save to Raindrop"));
+        QMetaObject::invokeMethod(dropButton, "clicked");
+        QTRY_COMPARE(server.raindrops.size(), 2);
+        QCOMPARE(server.saved.size(), 1);
 
         // A token refused offers Reconnect; Tab reaches it, and Space or
         // Return opens the token dialog without moving the article. An

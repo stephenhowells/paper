@@ -15,8 +15,6 @@ Item {
     signal back()
     // The feed's name clicked: its articles, in view.
     signal feedAsked()
-    // Save (W), from the rail.
-    signal saveAsked()
     // A page asked to download a file.
     signal downloadAsked(url url)
     property bool canGoBack: false
@@ -675,12 +673,21 @@ Item {
             tip: qsTr("Copy the link") + "  C"
             onClicked: backend.copyLink()
         }
-        RailButton {
-            objectName: "saveButton"
-            visible: backend.canSave
-            glyph: backend.saveTarget === "reader" ? "readwise" : backend.saveTarget === "raindrop" ? "raindrop" : "bookmark"
-            tip: (backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…")) + "  " + backend.saveShortcut
-            onClicked: pane.saveAsked()
+        // A button for each service connected, saving there; the one W
+        // saves to says so.
+        // Made once, by id, so a change to the services updates them in
+        // place rather than making them afresh under the pointer.
+        Repeater {
+            model: ["reader", "raindrop"]
+            RailButton {
+                required property string modelData
+                readonly property var service: backend.services.find((s) => s.id === modelData) ?? ({})
+                objectName: "save-" + modelData
+                visible: service.connected ?? false
+                glyph: modelData === "reader" ? "readwise" : "raindrop"
+                tip: qsTr("Save to %1").arg(service.name ?? "") + (service.isDefault ? "  " + backend.saveShortcut : "")
+                onClicked: backend.save(modelData)
+            }
         }
     }
 
