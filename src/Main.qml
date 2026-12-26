@@ -78,8 +78,8 @@ ApplicationWindow {
     }
     onPanesChanged: win.focusPane = Math.max(win.focusPane, 3 - win.panes)
 
-    // Space past the last unread says which end it is: newer articles a
-    // sync found, which the next Space loads; the end of what was
+    // Space past the last unread says which end it is: a sync came while
+    // reading, whose list the next Space loads (it may hold nothing new); the end of what was
     // downloaded, offline; or the end of the list.
     property bool loadOnSpace: false
     function reachedTheEnd() {
@@ -89,7 +89,7 @@ ApplicationWindow {
             backend.loadNewArticles()
         } else if (backend.listStale && !backend.offline) {
             win.loadOnSpace = true
-            toast.show(qsTr("New articles · Space loads them"), false)
+            toast.show(qsTr("Synced · Space shows what's new"), false)
         } else {
             toast.show(backend.offline ? qsTr("End of downloaded articles.") : qsTr("No more unread articles here."), false)
         }
@@ -273,10 +273,12 @@ ApplicationWindow {
         } else if (value.kind === "section") {
             if (!win.paneShown(2))
                 win.focusPane = 2
+            reader.page = ""
             reader.goToPosition(value.position)
         } else if (value.kind === "note") {
             if (!win.paneShown(2))
                 win.focusPane = 2
+            reader.page = ""
             reader.showNote(value.key)
         } else if (value.kind === "link") {
             // Web pages open here, or with Shift in the desktop's browser;
@@ -462,7 +464,10 @@ ApplicationWindow {
         // The page the browser has gone on to, as well, named by its site
         // so where it goes is plain; W stays on the article.
         const page = reader.browsing && reader.webPage ? reader.webPage.current.toString() : ""
-        if (/^https?:\/\//i.test(page) && page !== backend.article.url) {
+        // The same page, give or take a trailing slash or a place in it,
+        // is the article's.
+        const bare = (url) => String(url ?? "").replace(/#.*$/, "").replace(/\/+$/, "").toLowerCase()
+        if (/^https?:\/\//i.test(page) && bare(page) !== bare(backend.article.url)) {
             const host = page.replace(/^https?:\/\/(www\.)?/i, "").replace(/[\/?#].*$/, "")
             const title = reader.webPage.title
             for (const service of backend.services) {
@@ -545,7 +550,16 @@ ApplicationWindow {
             reader.openFind()
         }
     }
-    Shortcut { sequence: "I"; enabled: !win.typing && reader.hasArticle; onActivated: reader.openFigure() }
+    // The figure, in the reader, shown first when it was hidden.
+    Shortcut {
+        sequence: "I"
+        enabled: !win.typing && reader.hasArticle && !reader.browsing
+        onActivated: {
+            if (!win.paneShown(2))
+                win.focusPane = 2
+            reader.openFigure()
+        }
+    }
     // The reading size, kept between sessions: larger, smaller, as the desktop's.
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; enabled: !win.typing; onActivated: backend.readingScale += 0.1 }
     Shortcut { sequence: "Ctrl+-"; enabled: !win.typing; onActivated: backend.readingScale -= 0.1 }
@@ -950,6 +964,8 @@ ApplicationWindow {
     component TextSizeRow: Item {
         id: sizeRow
         objectName: "textSizeRow"
+        // Reached with Up and Down, as the menu's items are.
+        activeFocusOnTab: true
         implicitHeight: Math.round(win.ui * 2.4)
         implicitWidth: sizeLabel.implicitWidth + steps.implicitWidth + Math.round(win.ui * 3.4)
         Accessible.role: Accessible.Slider
@@ -1011,13 +1027,29 @@ ApplicationWindow {
     component StorageRow: Item {
         id: storageRow
         objectName: "storageRow"
+        // Reached with Up and Down, as the menu's items are.
+        activeFocusOnTab: true
         implicitHeight: Math.round(win.ui * 2.4)
         implicitWidth: storageLabel.implicitWidth + storageValue.implicitWidth + clearButton.implicitWidth + Math.round(win.ui * 4.2)
         Accessible.role: Accessible.StaticText
         Accessible.name: storageLabel.text + ", " + storageValue.text
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
-        readonly property bool clearable: backend.storage.articles > 1 || backend.storage.bytes > 0
+        readonly property bool clearable: backend.storage.clearable
+        // From the keyboard, the row is the button: Return or Space clears.
+        Keys.onPressed: (event) => {
+            if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter && event.key !== Qt.Key_Space)
+                return
+            event.accepted = true
+            if (storageRow.clearable)
+                backend.clearStorage()
+        }
+        RowHighlight {
+            anchors.fill: parent
+            anchors.leftMargin: 5
+            anchors.rightMargin: 5
+            on: storageRow.activeFocus
+        }
         Label {
             id: storageLabel
             anchors.left: parent.left
@@ -1053,7 +1085,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 radius: theme.corner
                 readonly property color lit: theme.colors.selection
-                color: Qt.rgba(lit.r, lit.g, lit.b, storageRow.clearable && clearHover.hovered ? 1 : 0)
+                color: Qt.rgba(lit.r, lit.g, lit.b, storageRow.clearable && clearHover.hovered && !storageRow.activeFocus ? 1 : 0)
                 Behavior on color { ColorAnimation { duration: 70 } }
             }
             Label {
@@ -1097,6 +1129,13 @@ ApplicationWindow {
 
     // A menu on an opaque surface of its own: Material draws the menu's
     // inside an elevation effect, which the software renderer leaves out.
+    // A hairline between groups in every menu.
+    component PaperMenuSeparator: MenuSeparator {
+        topPadding: Math.round(win.ui * 0.2)
+        bottomPadding: Math.round(win.ui * 0.2)
+        contentItem: Rectangle { implicitHeight: 1; color: theme.colors.selection }
+    }
+
     component PaperMenu: Menu {
         id: paperMenu
         // As wide as its longest row, which Danish needs more often.
@@ -1130,7 +1169,7 @@ ApplicationWindow {
         PaperMenuItem { text: qsTr("New Category…"); onTriggered: win.newCategory() }
         PaperMenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
         PaperMenuItem { text: qsTr("Export Subscriptions…"); onTriggered: backend.exportOpml() }
-        MenuSeparator {}
+        PaperMenuSeparator {}
         PaperMenuItem {
             text: theme.light ? qsTr("Switch to Dark") : qsTr("Switch to Light")
             hint: "D"
@@ -1217,12 +1256,34 @@ ApplicationWindow {
         property int row: -1
         property bool unread: false
         property bool starred: false
+        property string listKey
         readonly property bool open: articleMenu.row >= 0 && articleMenu.row === backend.entryIndex
         function show(row, unread, starred, at) {
             articleMenu.row = row
             articleMenu.unread = unread
             articleMenu.starred = starred
+            articleMenu.listKey = backend.listKey
             win.popupAt(articleMenu, at)
+        }
+        // Its row is an index: once the rows under it move or another list
+        // comes, it would act on another article, so it closes instead.
+        // Flags changed meanwhile (a sync) are read again.
+        Connections {
+            target: articleMenu.visible ? backend.entries : null
+            function onModelReset() { articleMenu.close() }
+            function onRowsInserted(parent, first) { if (first <= articleMenu.row) articleMenu.close() }
+            function onRowsRemoved(parent, first) { if (first <= articleMenu.row) articleMenu.close() }
+            function onDataChanged(from, to) {
+                if (from.row <= articleMenu.row && articleMenu.row <= to.row) {
+                    const flags = backend.entryFlags(articleMenu.row)
+                    articleMenu.unread = flags.unread
+                    articleMenu.starred = flags.starred
+                }
+            }
+        }
+        Connections {
+            target: articleMenu.visible ? backend : null
+            function onListChanged() { if (backend.listKey !== articleMenu.listKey || backend.listPending) articleMenu.close() }
         }
         PaperMenuItem {
             objectName: "rowReadItem"
@@ -1241,7 +1302,7 @@ ApplicationWindow {
             hint: articleMenu.open ? "Shift+A" : ""
             onTriggered: backend.markOlderRead(articleMenu.row)
         }
-        MenuSeparator {}
+        PaperMenuSeparator {}
         PaperMenuItem {
             text: qsTr("Copy Link")
             hint: articleMenu.open ? "C" : ""
@@ -1290,12 +1351,9 @@ ApplicationWindow {
             height: visible ? implicitHeight : 0
             onTriggered: backend.refreshFeed(feedMenu.feedId)
         }
-        MenuSeparator {
+        PaperMenuSeparator {
             visible: feedMenu.broken
             height: visible ? implicitHeight : 0
-            topPadding: Math.round(win.ui * 0.2)
-            bottomPadding: Math.round(win.ui * 0.2)
-            contentItem: Rectangle { implicitHeight: 1; color: theme.colors.selection }
         }
         PaperMenuItem {
             text: qsTr("Mark All as Read")
@@ -1354,11 +1412,7 @@ ApplicationWindow {
             height: visible ? implicitHeight : 0
             onTriggered: backend.refetchFullText(feedMenu.feedId)
         }
-        MenuSeparator {
-            topPadding: Math.round(win.ui * 0.2)
-            bottomPadding: Math.round(win.ui * 0.2)
-            contentItem: Rectangle { implicitHeight: 1; color: theme.colors.selection }
-        }
+        PaperMenuSeparator {}
         PaperMenuItem { objectName: "editFeedItem"; text: qsTr("Edit Feed…"); onTriggered: editFeed.edit(feedMenu.feedId) }
         PaperMenuItem { text: qsTr("Unsubscribe…"); onTriggered: win.askUnsubscribe(feedMenu.feedId, feedMenu.feedTitle) }
     }

@@ -461,10 +461,16 @@ private:
     // Asks the server whose the key is, when that isn't known yet.
     void verify(std::function<void()> then = {});
     bool m_verifying = false;
+    // The lists wait for the account's answer, and load once it comes.
+    bool m_listsWaitAccount = false;
+    bool accountReady();
     QList<std::function<void()>> m_afterVerify;
     // A write the server failed for a while (5xx, 408, 429): tried again
     // with the next answer that works.
     bool m_retryWrites = false;
+    static constexpr int MinRetryDelay = 15 * 1000;
+    static constexpr int MaxRetryDelay = 5 * 60 * 1000;
+    int m_retryDelay = MinRetryDelay;
     // Refuses a bulk mark while single ones wait: it would run ahead of them.
     bool bulkBlocked(bool replay);
     // Holds quitting until a write or export in flight has finished.
@@ -523,6 +529,7 @@ private:
     int m_held = 0;
     bool m_quitting = false;
     bool m_quitWarned = false;
+    int m_quitAttempt = 0;
     // The list last loaded: a new one shows once its articles arrive, and
     // if they can't, this one comes back.
     // The list asked for, while the one shown (m_kind, m_kindId, m_search,
@@ -535,7 +542,6 @@ private:
     // Bumped by every write sent or answered: a page or counts fetched
     // across one may predate it, and are fetched again.
     int m_writeEpoch = 0;
-    bool m_sourcesWanted = false;
     // Mark All is in flight: single writes wait for it, and it for them.
     bool m_bulk = false;
     QList<std::function<void()>> m_afterWrites;
@@ -585,7 +591,8 @@ private:
     static QString tokenKey(const QString &id);
     static QJsonValue keyringList(const QSet<QString> &keys);
     bool stageSecret(const QString &key, const QString &value, const QString &account, QSet<QString> &keys,
-                     QJsonObject &changes) const;
+                     QJsonObject &changes, QString *previous = nullptr) const;
+    void unstageSecret(const QString &key, const QString &account, const QString &previous);
     QJsonObject accountChanges(QSet<QString> &keys, QList<QPair<QString, QString>> &retire) const;
     // Where the Miniflux key is kept in the keyring.
     QString m_apiKeyAccount;
@@ -634,6 +641,8 @@ private:
     QHash<QUrl, QSize> m_imageSizes;
     // Pictures that couldn't be fetched or read, left out until tried again.
     QSet<QUrl> m_imageFailed;
+    // What the open article's pictures take, decoded.
+    qsizetype m_articlePictureBytes = 0;
     QVariantMap m_placeholder;
     double m_readingScale = 1.0;
     int m_syncMinutes = 15;
@@ -646,6 +655,8 @@ private:
     int m_waitingShown = 0;
     // Opened without its text: marked read once the text comes.
     qint64 m_readWhenText = 0;
+    // Shown in full though the feed's version never came: F back says so.
+    QSet<qint64> m_feedMissing;
     void noteWaiting();
     // The desktop says the network is back: the account is checked and
     // what waited goes at once, without waiting for a sync.
@@ -655,9 +666,12 @@ private:
     bool m_listStale = false;
     bool m_nextAfterReload = false;
     qint64 m_storageBytes = -1;
+    qint64 m_pictureBytes = 0;
     int m_storageRequest = 0;
     // The rows before loadNewArticles, to tell what came.
     QSet<qint64> m_beforeReload;
+    // Space's wait for new articles ends with the reload it asked for.
+    void cancelNextAfterReload();
     void setListStale(bool stale);
     friend class PaperTests;
     QSet<qint64> m_folded;
@@ -692,7 +706,7 @@ private:
     QJsonObject m_startList;
     QTimer *m_startTimer = nullptr;
     void loadStart();
-    void saveStart();
+    bool saveStart();
     // A file of this account's alone, in the cache or in app state, or
     // empty before the account is known.
     QString accountFile(const QString &name, const QString &dir) const;
@@ -702,7 +716,7 @@ private:
     QSet<qint64> m_keptFull;
     QTimer *m_keptTimer = nullptr;
     void loadKept();
-    void saveKept();
+    bool saveKept();
     void keepArticle(qint64 id);
     // Fresh confirmed flags from the server, into the kept copies.
     void refreshKept(const QJsonArray &rows);
@@ -752,5 +766,5 @@ private:
     void showIcon(qint64 feedId, const QByteArray &bytes, bool sharp, bool keep = true);
     // Where a feed's icon is kept between runs, for this server.
     QString iconFile(qint64 feedId, bool sharp) const;
-    void loadTouchIcon(qint64 feedId, QList<QUrl> candidates, int session);
+    void loadTouchIcon(qint64 feedId, QList<QUrl> candidates, int session, QSet<QUrl> tried = {});
 };

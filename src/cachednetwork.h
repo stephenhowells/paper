@@ -13,7 +13,11 @@ class CachedNetwork : public QNetworkAccessManager {
 
 public:
     explicit CachedNetwork(QObject *parent = nullptr);
+    ~CachedNetwork() override;
     void setCacheDirectory(const QString &directory, qint64 maximumBytes);
+    // Empties every network's cache, each on its own thread, so none reads
+    // a file as it goes.
+    static void clearAll();
 
 protected:
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request,

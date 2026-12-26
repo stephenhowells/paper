@@ -67,6 +67,9 @@ public:
     // Long enough for a slow full-content fetch, short enough that a dead
     // connection is reported rather than left spinning.
     static constexpr int TransferTimeout = 30000;
+    // The most a fetch from a feed's site may bring: a large photo, with
+    // room to spare.
+    static constexpr qint64 FetchBytes = 32LL * 1024 * 1024;
 
     explicit Miniflux(QObject *parent = nullptr);
 

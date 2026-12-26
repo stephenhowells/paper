@@ -104,6 +104,7 @@ public:
     void setUnread(int row, bool unread);
     void setStarred(int row, bool starred);
     void setContent(int row, const QString &content);
+    void setTextMissing(int row, bool missing);
     void setFeedIcon(qint64 feedId, const QString &icon);
 
 signals:

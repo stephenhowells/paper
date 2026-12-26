@@ -12,6 +12,8 @@ namespace {
 
 // About a dozen articles' worth of pictures.
 constexpr int Kept = 32;
+// The tallest a picture is held, in pixels.
+constexpr int MaxHeight = 12000;
 // Drawn at twice their size, so they stay crisp on a high-density screen.
 constexpr int Density = 2;
 
@@ -117,8 +119,11 @@ QImage ArticleImages::decode(const QByteArray &data, int maxWidth) {
         // The size asked for is before the picture is turned upright.
         const bool turned = reader.transformation() & QImageIOHandler::TransformationRotate90;
         const QSize upright = turned ? stored.transposed() : stored;
-        if (upright.width() > maxWidth) {
-            const QSize target = upright.scaled(maxWidth, INT_MAX, Qt::KeepAspectRatio);
+        // As wide as the column at most, and no taller than a long page:
+        // a picture many screens tall is drawn smaller, not held whole.
+        if (upright.width() > maxWidth || upright.height() > MaxHeight) {
+            const QSize target = upright.scaled(std::min(upright.width(), maxWidth), std::min(upright.height(), MaxHeight),
+                                                Qt::KeepAspectRatio);
             reader.setScaledSize(turned ? target.transposed() : target);
         }
     }

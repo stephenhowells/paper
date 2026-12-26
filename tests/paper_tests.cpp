@@ -2,6 +2,7 @@
 #include <cmath>
 #include <atomic>
 #include <thread>
+#include <optional>
 #include <QBuffer>
 #include <QClipboard>
 #include <QDirIterator>
@@ -325,6 +326,16 @@ private slots:
         QCOMPARE(more.notes.value("0"), QString("Third."));
         QCOMPARE(more.notes.value("1").size(), 2000);
 
+        // A control character in a link's target, the picture marker among
+        // them, can't reach the text: rendering ends, with the words.
+        for (const QString &hostile : {QStringLiteral("<p>Hi <a href=\"#&#1;\">there"), QStringLiteral("<p>Hi <a href=\"#%01\">there"),
+                                      QStringLiteral("<p><a href=\"https://x.example/&#1;5&#1;\">x</a> <img src=\"https://x.example/a.png\"></p>")}) {
+            const auto marked = ArticleHtml::sanitize(hostile, QUrl("https://site.example/posts/1"));
+            QCOMPARE(marked.html.count(QChar(1)), marked.images.size() * 2);
+            const QString shown = ArticleHtml::render(marked, 600, [](int) { return ArticleHtml::Picture{}; });
+            QVERIFY2(shown.size() < 400, qPrintable(shown));
+        }
+
         // Written self-closing, as XHTML has them, they hold nothing: the
         // article goes on after them.
         const QString xhtml = ArticleHtml::sanitize(
@@ -597,6 +608,44 @@ private slots:
         QVERIFY(server.requests.filter("offset=50").isEmpty());
         QTRY_VERIFY(!backend->canLoadMore());
 
+    }
+
+    // Starred with read ones hidden: read, then unstarred, an article
+    // left the server's list once, and the next page starts one sooner.
+    void aDepartureCountsOnceWhateverTookIt() {
+        FakeMiniflux server;
+        server.seed();
+        for (int i = 0; i < 60; ++i)
+            server.entries.append(server.entry(1000 + i, server.feeds[0], QStringLiteral("Kept %1").arg(i),
+                                               QDateTime::currentDateTimeUtc().addDays(-30 - i), true, true));
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->setListOption(Source::Starred, 0, "hideRead", true);
+        backend->selectSource(backend->sources()->find(Source::Starred, 0));
+        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 50);
+        const qint64 id = backend->entries()->at(0).id;
+        const auto onServer = [&](const char *field) {
+            for (const QJsonObject &entry : std::as_const(server.entries))
+                if (entry.value("id").toInteger() == id)
+                    return field == QByteArray("starred") ? entry.value("starred").toBool()
+                                                          : entry.value("status").toString() == "unread";
+            return false;
+        };
+        backend->selectEntry(0);
+        QTRY_VERIFY(!onServer("unread"));
+        QTRY_COMPARE(backend->m_departed, 1);
+        backend->toggleStarAt(0);
+        QTRY_VERIFY(!onServer("starred") && backend->m_sending == 0);
+        QCOMPARE(backend->m_departed, 1);
+        // Starred again, it's still read: still out.
+        backend->toggleStarAt(0);
+        QTRY_VERIFY(onServer("starred") && backend->m_sending == 0);
+        QCOMPARE(backend->m_departed, 1);
+        // Unread again, and starred: back in the list.
+        backend->toggleReadAt(0);
+        QTRY_VERIFY(onServer("unread") && backend->m_sending == 0);
+        QCOMPARE(backend->m_departed, 0);
     }
 
     // Space at the end of what's loaded carries on into the next page,
@@ -1042,6 +1091,15 @@ private slots:
         QTRY_VERIFY(!backend->loading());
         QCOMPARE(backend->listTitle(), QString("Low Orbit"));
         QCOMPARE(backend->entries()->rowCount(), 4);
+
+        // Its words reach the server as typed, + and ; and % among them,
+        // read the way Miniflux reads a query.
+        server.entries.prepend(server.entry(950, server.feeds[0], "Notes on C++; 100% a+b",
+                                            QDateTime::currentDateTimeUtc(), true, false));
+        backend->search("c++; 100% a+b");
+        QTRY_VERIFY(!backend->loading());
+        QCOMPARE(backend->entries()->rowCount(), 1);
+        QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("search=c%2B%2B%3B 100%25 a%2Bb"));
     }
 
     void searchShowsThePassageThatMatched() {
@@ -1187,6 +1245,65 @@ private slots:
         QVERIFY(!backend->article().isEmpty());
     }
 
+    // A server too busy for a change gets it again after a while, not
+    // with every list that loads meanwhile.
+    void aBusyServerGetsTheChangeAgainLater() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->m_retryDelay = 600;
+        const qint64 id = backend->entries()->at(1).id;
+        const bool starred = backend->entries()->at(1).starred;
+        server.failWrites = true;
+        server.failStatus = 503;
+        backend->toggleStarAt(1);
+        QTRY_COMPARE(backend->pendingChanges(), 1);
+        const auto puts = [&] { return server.requests.filter("PUT /v1/entries").size(); };
+        const int tried = puts();
+        backend->reload();
+        QTRY_VERIFY(!backend->loading());
+        backend->reload();
+        QTRY_VERIFY(!backend->loading());
+        QCOMPARE(puts(), tried);
+        server.failWrites = false;
+        QTRY_COMPARE(server.find(id)->value("starred").toBool(), !starred);
+        QTRY_COMPARE(backend->pendingChanges(), 0);
+        QCOMPARE(puts(), tried + 1);
+    }
+
+    // A quit waiting on a change stops when that change can't be kept on
+    // disk, and the next Q says it will be lost before quitting.
+    void aQuitStopsForAChangeOnlyInMemory() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectEntry(0);
+        const qint64 open = backend->article().value("id").toLongLong();
+        QTRY_VERIFY(std::any_of(server.entries.cbegin(), server.entries.cend(), [open](const QJsonObject &entry) {
+            return entry.value("id").toInteger() == open && entry.value("status").toString() == "read";
+        }));
+        QTRY_COMPARE(backend->m_held, 0);
+        // A file where the state folder would be: nothing can be written.
+        QDir(dir.filePath("state")).removeRecursively();
+        write(dir.filePath("state"), "not a folder");
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        server.down = true;
+        backend->toggleStar();
+        backend->quitWhenIdle();
+        QVERIFY(backend->m_quitting);
+        QTRY_COMPARE(backend->pendingChanges(), 1);
+        QVERIFY(!backend->m_quitting);
+        notices.clear();
+        backend->quitWhenIdle();
+        QCOMPARE(notices.size(), 1);
+        QVERIFY(notices.at(0).at(0).toString().contains("will be lost"));
+        QVERIFY(!backend->m_quitting);
+    }
+
     // A headline kept for the start without its text, too long for that
     // cache, isn't read by opening it offline; it is once the text comes.
     void anArticleWithoutItsTextStaysUnread() {
@@ -1216,6 +1333,14 @@ private slots:
         QTest::qWait(200);
         QVERIFY(backend.entries()->at(backend.entries()->find(id)).unread);
         QCOMPARE(backend.pendingChanges(), 0);
+        // Another article, and back: still without its text, still unread.
+        backend.selectEntry(backend.entries()->find(id) == 0 ? 1 : 0);
+        const qint64 other = backend.article().value("id").toLongLong();
+        backend.selectEntry(backend.entries()->find(id));
+        QVERIFY(backend.article().value("textMissing").toBool());
+        QVERIFY(backend.entries()->at(backend.entries()->find(id)).unread);
+        QTRY_COMPARE(backend.pendingChanges(), 1); // the other one's read mark
+        QVERIFY(backend.entries()->find(other) >= 0);
         QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
         // Back online, the list brings the text, and now it's read.
         server.down = false;
@@ -1541,10 +1666,18 @@ private slots:
             QVERIFY(backend);
             QTRY_VERIFY(readJson(config).contains("user_id"));
             id = backend->entries()->at(1).id;
+            QTRY_VERIFY(QFile::exists(dir.filePath("cache/start.json")));
         }
         server.meStatus = 502;
+        server.requests.clear();
         Backend backend(config);
-        QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+        // Whose the key is unknown, the cached lists show and nothing live
+        // is asked for or shown.
+        QVERIFY(backend.entries()->rowCount() > 0);
+        QTRY_VERIFY(server.requests.contains("GET /v1/me"));
+        QTest::qWait(300);
+        QVERIFY(server.requests.filter("GET /v1/entries").isEmpty());
+        QVERIFY(server.requests.filter("GET /v1/feeds").isEmpty());
         backend.selectEntry(backend.entries()->find(id));
         QTRY_COMPARE(backend.pendingChanges(), 1);
         QSignalSpy notices(&backend, &Backend::notice);
@@ -1556,6 +1689,39 @@ private slots:
         QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
         QTRY_VERIFY(server.find(id)->value("starred").toBool());
         QTRY_COMPARE(backend.pendingChanges(), 0);
+        // Answered, the live lists load.
+        QTRY_VERIFY(!server.requests.filter("GET /v1/entries").isEmpty());
+    }
+
+    // An account that can't be reached can't be trusted on its return:
+    // the server's lists and the changes made meanwhile wait for /me, and
+    // a key that now names another account sends nothing of this one's.
+    void aReturnAfterAnOutageAsksWhoseTheKeyIs() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QTRY_VERIFY(readJson(dir.filePath("config.json")).contains("user_id"));
+        QTRY_VERIFY(!backend->loading());
+        const qint64 id = backend->entries()->at(1).id;
+        server.down = true;
+        backend->selectEntry(1);
+        QTRY_VERIFY(backend->offline());
+        QTRY_COMPARE(backend->pendingChanges(), 1);
+        // Back, but the key now names someone else, and /me is slow.
+        server.down = false;
+        server.userId = 99;
+        server.meDelayMs = 300;
+        server.requests.clear();
+        backend->networkReturned();
+        QTest::qWait(150);
+        QVERIFY(server.requests.filter("PUT /v1/entries").isEmpty());
+        QVERIFY(server.requests.filter("GET /v1/entries").isEmpty());
+        QTRY_VERIFY(server.requests.contains("GET /v1/me"));
+        QTest::qWait(500);
+        QVERIFY(server.requests.filter("PUT /v1/entries").isEmpty());
+        QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
     }
 
     // Bulk marks asked for behind a write go one after another, in the
@@ -1708,14 +1874,14 @@ private slots:
             // keeps them, on disk too.
             server.down = false;
             server.failWrites = true;
+            backend->m_retryDelay = 300;
             backend->reload();
             QTRY_VERIFY(server.requests.filter("PUT /v1/entries").size() > 0);
             QTRY_COMPARE(backend->pendingChanges(), 1);
             QCOMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 1);
             QVERIFY(!backend->entries()->at(backend->entries()->find(id)).unread);
-            // Refused outright, they go.
+            // Refused outright when tried again, they go.
             server.failStatus = 422;
-            backend->reload();
             QTRY_COMPARE(backend->pendingChanges(), 0);
             QTRY_COMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 0);
             QTRY_VERIFY(backend->entries()->at(backend->entries()->find(id)).unread);
@@ -1967,6 +2133,25 @@ private slots:
         QVERIFY(server.requests.contains("DELETE /v1/feeds/10"));
     }
 
+    // A file from a feed's site larger than any picture is dropped as it
+    // arrives; one of a usual size comes whole.
+    void anOversizedFileIsDroppedOnTheWay() {
+        FakeMiniflux server;
+        server.files.insert("/icons/huge.png", QByteArray(Miniflux::FetchBytes + 1024 * 1024, 'x'));
+        server.files.insert("/icons/small.png", QByteArray(4096, 'y'));
+        Miniflux client;
+        QObject context;
+        std::optional<Miniflux::Reply> huge, small;
+        client.fetch(QUrl(server.url() + "/icons/huge.png"), &context, [&](const Miniflux::Reply &reply) { huge = reply; });
+        client.fetch(QUrl(server.url() + "/icons/small.png"), &context, [&](const Miniflux::Reply &reply) { small = reply; });
+        QTRY_VERIFY_WITH_TIMEOUT(huge && small, 20000);
+        QVERIFY(!huge->ok());
+        QVERIFY(!huge->unreachable);
+        QVERIFY(huge->body.size() <= Miniflux::FetchBytes);
+        QVERIFY(small->ok());
+        QCOMPARE(small->body, QByteArray(4096, 'y'));
+    }
+
     // A feed's icon is its site's touch icon when it has one big enough,
     // sharp where Miniflux's favicon blurs, and Miniflux's otherwise.
     void feedIconsPreferTheSitesTouchIcon() {
@@ -1985,6 +2170,11 @@ private slots:
                                         "<link rel=\"apple-touch-icon\" href=\"/icons/touch.png\"></head></html>");
         server.files.insert("/icons/touch.png", png(180));
         server.files.insert("/icons/fav.png", png(16));
+        // Feed 30's site answers every path with its page, which names an
+        // icon that is that page again.
+        const QByteArray shell = "<html><head><link rel=\"apple-touch-icon\" href=\"/loop.png\"></head></html>";
+        server.files.insert("/site/30", shell);
+        server.files.insert("/loop.png", shell);
         QTemporaryDir dir;
         auto backend = connected(server, dir);
         QVERIFY(backend);
@@ -1997,6 +2187,9 @@ private slots:
         QTest::qWait(100);
         QVERIFY(icon(20).isEmpty());
         QVERIFY(!server.requests.contains("GET /icons/fav.png"));
+        QTRY_VERIFY(server.requests.contains("GET /loop.png"));
+        QTest::qWait(300);
+        QCOMPARE(server.requests.filter("GET /loop.png").size(), 1);
 
         QCOMPARE(ArticleHtml::touchIcon("<link rel=\"icon\" sizes=\"32x32\" href=\"a.png\">"
                                         "<link rel=\"icon\" sizes=\"192x192\" href=\"b.png\">"
@@ -3100,6 +3293,46 @@ private slots:
     // Fingers pulling the article list down past its top stretch it; let go
     // far enough, and Paper refreshes, the list held open on a turning ring
     // until it has. A short pull, or a fling into the top, does nothing.
+    // The menu's Offline row clears from the keyboard too, and once only
+    // the article open is left, there is nothing more to clear.
+    void windowClearsOfflineCopiesFromTheKeyboard() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend *backend = w.backend.get();
+        QTRY_VERIFY(backend->entries()->rowCount() == 9 && !backend->loading());
+        backend->selectEntry(0);
+        backend->selectEntry(1);
+        QTRY_COMPARE(backend->storage().value("articles").toInt(), 2);
+        auto *menu = w.window->findChild<QObject *>("optionsMenu");
+        QTest::keyClick(w.window, Qt::Key_O);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *row = item(w.window->contentItem(), "storageRow");
+        if (!row)
+            row = menu->findChild<QQuickItem *>("storageRow");
+        QVERIFY(row);
+        // Text Size on the way, stepped from the keyboard.
+        auto *sizeRow = menu->findChild<QQuickItem *>("textSizeRow");
+        QVERIFY(sizeRow);
+        for (int i = 0; i < 30 && !sizeRow->hasActiveFocus(); ++i)
+            QTest::keyClick(w.window, Qt::Key_Down);
+        QVERIFY(sizeRow->hasActiveFocus());
+        QTest::keyClick(w.window, Qt::Key_Right);
+        QTRY_COMPARE(backend->readingScale(), 1.1);
+        backend->setReadingScale(1.0);
+        for (int i = 0; i < 30 && !row->hasActiveFocus(); ++i)
+            QTest::keyClick(w.window, Qt::Key_Down);
+        QVERIFY(row->hasActiveFocus());
+        QVERIFY(backend->storage().value("clearable").toBool());
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTRY_COMPARE(backend->storage().value("articles").toInt(), 1);
+        QVERIFY(!backend->storage().value("clearable").toBool() || backend->m_pictureBytes > 0);
+        QVERIFY(menu->property("visible").toBool());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     // A right click on a headline opens its menu, which acts on that row
     // and leaves the article open as it was.
     void windowActsOnARowFromItsMenu() {
@@ -3141,6 +3374,11 @@ private slots:
                           rowItem(0)->mapToScene(QPointF(40, 20)).toPoint());
         QTRY_VERIFY(menu->property("opened").toBool());
         QCOMPARE(menu->findChild<QObject *>("rowStarItem")->property("hint").toString(), QString("S"));
+        // Rows coming in under it would move its row onto another article:
+        // it closes instead.
+        server.entries.prepend(server.entry(901, server.feeds[0], "Pushed in", QDateTime::currentDateTimeUtc(), true, false));
+        backend->reload();
+        QTRY_VERIFY(!menu->property("visible").toBool());
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
@@ -3173,7 +3411,7 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(backend->findChild<QTimer *>("syncTimer"), "timeout"));
         QTRY_VERIFY(backend->listStale());
         QCOMPARE(backend->entries()->find(900), -1);
-        QCOMPARE(spaceUntil("New articles"), QString("New articles · Space loads them"));
+        QCOMPARE(spaceUntil("Synced"), QString("Synced · Space shows what's new"));
         QTest::keyClick(w.window, Qt::Key_Space);
         QTRY_COMPARE(backend->article().value("id").toLongLong(), qint64(900));
         QVERIFY(!backend->listStale());

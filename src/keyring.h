@@ -11,8 +11,6 @@
 // belongs to. The calls are local D-Bus calls, quick and synchronous.
 class Keyring {
 public:
-    // A running Secret Service whose default collection is unlocked.
-    static bool available();
     // The secret, or a null string when there is none or no keyring.
     static QString read(const QString &account, const QString &key);
     // False when there's no keyring, or it wouldn't take the secret.

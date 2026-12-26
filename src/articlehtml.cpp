@@ -170,8 +170,15 @@ QString escapeText(const QString &text) {
     return out;
 }
 
+// Control characters go here too: render()'s marker must only ever be
+// the one the sanitizer writes for a picture.
 QString escapeAttribute(const QString &value) {
-    return value.toHtmlEscaped();
+    QString clean;
+    clean.reserve(value.size());
+    for (const QChar c : value)
+        if (c.unicode() >= 0x20)
+            clean += c;
+    return clean.toHtmlEscaped();
 }
 
 // The image a tag shows: src, or for lazy-loading markup data-src or the
@@ -523,6 +530,11 @@ QString ArticleHtml::render(const Sanitized &article, int maxWidth, const std::f
         }
         const qsizetype end = html.indexOf(Marker, start + 1);
         out += QStringView(html).mid(i, start - i);
+        // A marker without its pair isn't a picture: what follows is text.
+        if (end < 0) {
+            out += QStringView(html).mid(start + 1);
+            break;
+        }
         const int index = QStringView(html).mid(start + 1, end - start - 1).toInt();
         i = end + 1;
         if (index < 0 || index >= article.images.size())
@@ -613,6 +625,9 @@ QUrl ArticleHtml::touchIcon(const QString &html, const QUrl &base) {
         const QStringList rel = token.attribute("rel").toLower().split(' ', Qt::SkipEmptyParts);
         const bool touch = rel.contains("apple-touch-icon") || rel.contains("apple-touch-icon-precomposed");
         if (!touch && !rel.contains("icon"))
+            return;
+        // An empty address would be the page itself.
+        if (token.attribute("href").trimmed().isEmpty())
             return;
         // A touch icon without sizes is Apple's 180 px; with them, as given.
         const QStringList sizes = token.attribute("sizes").toLower().split(' ', Qt::SkipEmptyParts);

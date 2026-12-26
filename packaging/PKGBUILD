@@ -20,7 +20,7 @@ arch=('x86_64')
 license=('MIT' 'OFL-1.1')
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qt6-webengine' 'hicolor-icon-theme')
 makedepends=('cmake' 'git')
-checkdepends=('dbus')
+checkdepends=('dbus' 'noto-fonts' 'ttf-liberation')
 source=("paper::git+file://$_repo")
 sha256sums=('SKIP')
 

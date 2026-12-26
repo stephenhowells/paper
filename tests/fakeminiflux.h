@@ -321,7 +321,7 @@ private:
 
     QList<QJsonObject> filtered(const QUrlQuery &query, qint64 feed, qint64 category) const {
         QList<QJsonObject> found;
-        const QString search = query.queryItemValue("search");
+        const QString search = query.queryItemValue("search", QUrl::FullyDecoded);
         const qint64 after = query.queryItemValue(query.hasQueryItem("after") ? "after" : "published_after").toLongLong();
         if (query.hasQueryItem("feed_id"))
             feed = query.queryItemValue("feed_id").toLongLong();
@@ -364,7 +364,8 @@ private:
     void answer(const QString &method, const QUrl &url, const QByteArray &body, int *status, QByteArray *response,
                 QByteArray *type) {
         const QString path = url.path();
-        const QUrlQuery query(url);
+        // Read as Miniflux reads it, in Go: a bare + is a space.
+        const QUrlQuery query(url.query(QUrl::FullyEncoded).replace('+', QStringLiteral("%20")));
         const QJsonObject request = QJsonDocument::fromJson(body).object();
         static const QRegularExpression number("/([0-9]+)");
         const qint64 id = number.match(path).captured(1).toLongLong();

@@ -8,10 +8,6 @@
 
 #include "articlehtml.h"
 
-namespace {
-
-} // namespace
-
 Entry Entry::fromJson(const QJsonObject &object) {
     Entry entry;
     entry.id = object.value("id").toInteger();
@@ -25,6 +21,9 @@ Entry Entry::fromJson(const QJsonObject &object) {
     entry.url = object.value("url").toString();
     entry.author = object.value("author").toString();
     entry.content = object.value("content").toString();
+    // A row kept without its text (too long for a cache) says so by
+    // leaving the field out; Miniflux always sends it.
+    entry.textMissing = !object.contains("content");
     entry.published = QDateTime::fromString(object.value("published_at").toString(), Qt::ISODateWithMs);
     entry.readingTime = object.value("reading_time").toInt();
     entry.unread = object.value("status").toString() == "unread";
@@ -47,10 +46,12 @@ Entry Entry::fromJson(const QJsonObject &object) {
 
 QJsonObject Entry::toJson() const {
     QJsonObject object{{"id", id}, {"feed_id", feedId}, {"title", title}, {"url", url}, {"author", author},
-                       {"content", content}, {"published_at", published.toString(Qt::ISODateWithMs)},
+                       {"published_at", published.toString(Qt::ISODateWithMs)},
                        {"reading_time", readingTime}, {"status", unread ? "unread" : "read"}, {"starred", starred},
                        {"feed", QJsonObject{{"id", feedId}, {"title", feedTitle}, {"site_url", siteUrl},
                                             {"category", QJsonObject{{"id", categoryId}}}}}};
+    if (!textMissing)
+        object.insert("content", content);
     if (!commentsUrl.isEmpty())
         object.insert("comments_url", commentsUrl);
     // The picture the list showed, so it shows again.
@@ -145,11 +146,25 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
     QNetworkReply *reply = verb == "GET" ? network.get(request)
                          : verb == "DELETE" ? network.deleteResource(request)
                                             : network.sendCustomRequest(request, verb, body);
+    // A picture or a page from a feed's site has a bound: one larger is
+    // dropped as it arrives, never held whole.
+    if (!authenticated)
+        connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received, qint64 total) {
+            if (received > FetchBytes || total > FetchBytes) {
+                reply->setProperty("tooLarge", true);
+                reply->abort();
+            }
+        });
     // A reply whose context is gone still finishes, and is still freed.
     connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
     connect(reply, &QNetworkReply::finished, context, [reply, authenticated, done = std::move(done)] {
         Reply result;
         result.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->property("tooLarge").toBool()) {
+            result.error = tr("The file is too large.");
+            done(result);
+            return;
+        }
         result.body = reply->readAll();
         // Only the API answers in JSON; a picture or a page isn't parsed.
         if (authenticated)

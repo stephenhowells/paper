@@ -120,11 +120,6 @@ QList<QDBusObjectPath> items(const QString &account, const QString &key) {
 
 } // namespace
 
-bool Keyring::available() {
-    registerTypes();
-    return !collection().isEmpty();
-}
-
 QString Keyring::read(const QString &account, const QString &key) {
     registerTypes();
     if (collection().isEmpty())

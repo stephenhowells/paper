@@ -125,7 +125,9 @@ Item {
             if (scheme === "http" || scheme === "https" || request.url.toString() === "about:blank")
                 return
             request.reject()
-            if (scheme === "mailto")
+            // Only a mail link the reader clicked goes to the mail app.
+            if (scheme === "mailto" && request.isMainFrame
+                    && request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation)
                 Qt.openUrlExternally(request.url)
         }
         // A link clicked to open in a new window opens here instead; a
@@ -170,7 +172,10 @@ Item {
         target: view.profile
         function onDownloadRequested(download) {
             download.cancel()
-            page.downloadAsked(download.url)
+            // Only a file another browser can fetch: one on the web, with
+            // a host, not one the page made for itself (blob:, data:).
+            if (/^https?:\/\/[^\/?#]+/i.test(download.url.toString()))
+                page.downloadAsked(download.url)
         }
     }
 }

@@ -1,11 +1,35 @@
 #include "cachednetwork.h"
 
 #include <QDateTime>
+#include <QMutex>
+#include <QPointer>
 #include <QNetworkDiskCache>
 #include <QNetworkInformation>
 #include <QNetworkRequest>
 
-CachedNetwork::CachedNetwork(QObject *parent) : QNetworkAccessManager(parent) {}
+namespace {
+QMutex networksLock;
+QList<CachedNetwork *> networks;
+} // namespace
+
+CachedNetwork::CachedNetwork(QObject *parent) : QNetworkAccessManager(parent) {
+    const QMutexLocker locker(&networksLock);
+    networks.append(this);
+}
+
+CachedNetwork::~CachedNetwork() {
+    const QMutexLocker locker(&networksLock);
+    networks.removeOne(this);
+}
+
+void CachedNetwork::clearAll() {
+    const QMutexLocker locker(&networksLock);
+    for (CachedNetwork *network : std::as_const(networks))
+        QMetaObject::invokeMethod(network, [network = QPointer<CachedNetwork>(network)] {
+            if (network && network->cache())
+                network->cache()->clear();
+        });
+}
 
 void CachedNetwork::setCacheDirectory(const QString &directory, qint64 maximumBytes) {
     auto *cache = new QNetworkDiskCache(this);

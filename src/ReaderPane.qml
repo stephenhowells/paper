@@ -242,7 +242,8 @@ Item {
         } else {
             // A picture is a single tall line that can change height as it
             // loads: the place is the first line of words after it.
-            let pos = bodyText.positionAt(1, y + 1)
+            // The line's first word, from whichever side its text starts.
+            let pos = Math.min(bodyText.positionAt(1, y + 1), bodyText.positionAt(bodyText.width - 1, y + 1))
             while (pos < bodyText.length && /[\ufffc\s]/.test(bodyText.getText(pos, pos + 1)))
                 ++pos
             const line = bodyText.positionToRectangle(pos)
@@ -570,7 +571,10 @@ Item {
                       + "h3 { font-size: " + Math.round(pane.body * 1.15) + "px; }"
                       + "a { color: " + theme.legible(theme.accent, theme.background) + "; text-decoration: underline; }"
                       + "a.note { text-decoration: none; }"
-                      + "blockquote { margin-left: " + Math.round(pane.body * 1.2) + "px; margin-right: 0; font-style: italic; color: "
+                      // Both sides: rich text indents a right-to-left quote from
+                      // its right only by margin-right.
+                      + "blockquote { margin-left: " + Math.round(pane.body * 1.2) + "px; margin-right: " + Math.round(pane.body * 1.2)
+                      + "px; font-style: italic; color: "
                       + theme.quiet(0.7, theme.background) + "; }"
                       + "pre, code, kbd { font-family: monospace; font-size: " + Math.round(pane.body * 0.82) + "px; }"
                       // Code wraps inside the pane, on a rounded ground drawn

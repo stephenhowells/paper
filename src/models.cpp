@@ -170,6 +170,11 @@ void EntryModel::setFeedIcon(qint64 feedId, const QString &icon) {
     }
 }
 
+void EntryModel::setTextMissing(int row, bool missing) {
+    if (row >= 0 && row < m_entries.size())
+        m_entries[row].textMissing = missing;
+}
+
 void EntryModel::setContent(int row, const QString &content) {
     if (row < 0 || row >= m_entries.size())
         return;
