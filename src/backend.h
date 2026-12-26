@@ -406,8 +406,12 @@ private:
     void send(Field field, const QList<qint64> &ids);
     bool verified() const { return m_userId != 0 && m_userId == m_configUser; }
     // Asks the server whose the key is, when that isn't known yet.
-    void verify();
+    void verify(std::function<void()> then = {});
     bool m_verifying = false;
+    QList<std::function<void()>> m_afterVerify;
+    // A write the server failed for a while (5xx, 408, 429): tried again
+    // with the next answer that works.
+    bool m_retryWrites = false;
     // Refuses a bulk mark while single ones wait: it would run ahead of them.
     bool bulkBlocked(bool replay);
     // Holds quitting until a write or export in flight has finished.

@@ -71,6 +71,7 @@ public:
     void setServer(const QString &url, const QString &apiKey);
     QUrl server() const { return m_server; }
     bool hasServer() const { return m_server.isValid() && !m_apiKey.isEmpty(); }
+    QString apiKey() const { return m_apiKey; }
     static QUrl normalizeServer(const QString &url);
 
     void get(const QString &path, const QUrlQuery &query, QObject *context, Callback done);

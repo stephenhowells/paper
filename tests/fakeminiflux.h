@@ -54,6 +54,11 @@ public:
     bool down = false;
     // Refuses writes with a server error, to test that actions are undone.
     bool failWrites = false;
+    // The status those refusals carry: a 5xx is the server failing for a
+    // while, a 4xx a refusal.
+    int failStatus = 500;
+    // Answers /v1/me with this status instead, as a proxy in trouble.
+    int meStatus = 0;
     QHash<QString, QByteArray> files;
     // Sends every API call on to another server, as a moved or hijacked one.
     QString redirectTo;
@@ -362,8 +367,13 @@ private:
         const QJsonObject request = QJsonDocument::fromJson(body).object();
         static const QRegularExpression number("/([0-9]+)");
         const qint64 id = number.match(path).captured(1).toLongLong();
+        if (meStatus != 0 && path == "/v1/me") {
+            *status = meStatus;
+            *response = R"({"error_message":"bad gateway"})";
+            return;
+        }
         if (failWrites && method != "GET") {
-            *status = 500;
+            *status = failStatus;
             *response = R"({"error_message":"store: unable to update"})";
             return;
         }

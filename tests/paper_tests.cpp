@@ -651,7 +651,9 @@ private slots:
         auto backend = connected(server, dir);
         QVERIFY(backend);
         QSignalSpy notices(backend.get(), &Backend::notice);
+        // Refused: a server failing for a while keeps the change instead.
         server.failWrites = true;
+        server.failStatus = 422;
         backend->selectEntry(0);
         QVERIFY(!backend->entries()->at(0).unread);
         QTRY_VERIFY(backend->entries()->at(0).unread);
@@ -1350,11 +1352,16 @@ private slots:
             QTRY_COMPARE(backend->entries()->at(0).content, server.fullContent);
             QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
         }
-        // The lists come before the server says whose the key is.
+        // The server is slow to say whose the key is.
         server.userId = 8;
         server.meDelayMs = 400;
+        server.requests.clear();
         Backend backend(config);
         QCOMPARE(backend.article().value("id").toLongLong(), id);
+        // The lists wait for the account: the cached one shows meanwhile.
+        QTest::qWait(250);
+        QVERIFY(server.requests.contains("GET /v1/me"));
+        QVERIFY(server.requests.filter("GET /v1/entries").isEmpty());
         QTRY_COMPARE(readJson(config).value("user_id").toInteger(), qint64(8));
         QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
         QTest::qWait(300);
@@ -1364,6 +1371,59 @@ private slots:
         for (const Entry &entry : backend.entries()->entries())
             QVERIFY(entry.content != server.fullContent);
         QVERIFY(backend.recentArticles().isEmpty());
+    }
+
+    // An account check that failed is asked again with the next change,
+    // and what waited for it goes then.
+    void anAccountCheckIsAskedAgain() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        qint64 id = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_VERIFY(readJson(config).contains("user_id"));
+            id = backend->entries()->at(1).id;
+        }
+        server.meStatus = 502;
+        Backend backend(config);
+        QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+        backend.selectEntry(backend.entries()->find(id));
+        QTRY_COMPARE(backend.pendingChanges(), 1);
+        QSignalSpy notices(&backend, &Backend::notice);
+        backend.markAllRead(backend.listKey());
+        QTRY_VERIFY(!notices.isEmpty());
+        QVERIFY(notices.last()[0].toString().contains("checking your account"));
+        server.meStatus = 0;
+        backend.toggleStar();
+        QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
+        QTRY_VERIFY(server.find(id)->value("starred").toBool());
+        QTRY_COMPARE(backend.pendingChanges(), 0);
+    }
+
+    // Bulk marks asked for behind a write go one after another, in the
+    // order asked: the last one asked for is the one that stands.
+    void bulkMarksGoInTurn() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QTRY_VERIFY(readJson(dir.filePath("config.json")).contains("user_id"));
+        backend->selectEntry(0);
+        QTRY_COMPARE(server.find(backend->entries()->at(0).id)->value("status").toString(), QString("read"));
+        backend->markAllRead(backend->listKey());
+        QTRY_VERIFY(backend->undoable());
+        server.holdWritesMs = 300;
+        backend->toggleStar();
+        backend->undoMarkRead();
+        backend->markAllRead(backend->listKey());
+        QTest::qWait(2000);
+        QTRY_VERIFY(!backend->loading());
+        for (const QJsonObject &entry : server.entries)
+            QVERIFY2(entry.value("status").toString() == "read", qPrintable(entry.value("title").toString()));
     }
 
     // A mark made from the cache before the server has said whose the key
@@ -1464,8 +1524,17 @@ private slots:
             QVERIFY(notices.last()[1].toBool());
             QVERIFY(!backend->undoable());
 
+            // A server failing for a while (a proxy while Miniflux restarts)
+            // keeps them, on disk too.
             server.down = false;
             server.failWrites = true;
+            backend->reload();
+            QTRY_VERIFY(server.requests.filter("PUT /v1/entries").size() > 0);
+            QTRY_COMPARE(backend->pendingChanges(), 1);
+            QCOMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 1);
+            QVERIFY(!backend->entries()->at(backend->entries()->find(id)).unread);
+            // Refused outright, they go.
+            server.failStatus = 422;
             backend->reload();
             QTRY_COMPARE(backend->pendingChanges(), 0);
             QTRY_COMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 0);

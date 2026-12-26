@@ -406,17 +406,29 @@ void Backend::adoptUser(qint64 id) {
     QList<QPair<QString, QString>> retire;
     QJsonObject changes = first ? QJsonObject() : accountChanges(keys, retire);
     changes.insert("user_id", id);
-    if (!first)
+    // A key in the keyring is kept under its account's name, which the
+    // next start looks for: under the new one before the settings say so.
+    const QString apiAccount = m_client.server().toString() + '#' + QString::number(id);
+    bool staged = false;
+    if (keys.contains("api_key") && m_apiKeyAccount != apiAccount) {
+        staged = stageSecret("api_key", m_client.apiKey(), apiAccount, keys, changes);
+        retire.append({m_apiKeyAccount, QStringLiteral("api_key")});
+    }
+    if (!first || keys != m_keyringKeys)
         changes.insert("keyring", keyringList(keys));
     // Written first: on failure the settings still name what they had,
     // keys included, and this session still leaves the other account.
     const QString error = saveConfig(changes);
+    if (error.isEmpty()) {
+        m_keyringKeys = keys;
+        if (staged)
+            m_apiKeyAccount = apiAccount;
+        for (const auto &[account, key] : std::as_const(retire))
+            Keyring::remove(account, key);
+    } else if (staged) {
+        Keyring::remove(apiAccount, "api_key");
+    }
     if (!first) {
-        if (error.isEmpty()) {
-            m_keyringKeys = keys;
-            for (const auto &[account, key] : std::as_const(retire))
-                Keyring::remove(account, key);
-        }
         // Nothing of the other account's stays on screen, and the answers
         // that raced this one, read against its cache, are never heard.
         forgetAccount();
@@ -536,6 +548,8 @@ void Backend::resetSession() {
 
     m_userId = 0;
     m_verifying = false;
+    m_afterVerify.clear();
+    m_retryWrites = false;
     m_kind = Source::Unread;
     m_kindId = 0;
     m_sourceIndex = 0;
@@ -609,27 +623,49 @@ void Backend::resetSession() {
 void Backend::reload() {
     if (!m_configured)
         return;
-    verify();
     m_lastLoad = QDateTime::currentDateTimeUtc();
+    // Whose the key is comes first: the lists are read for that account,
+    // and meanwhile the cached ones show.
+    if (m_userId == 0) {
+        verify([this] {
+            loadSources();
+            loadEntries(true);
+        });
+        return;
+    }
     loadSources();
     loadEntries(true);
 }
 
 // Once per start, or again after it couldn't be asked: nothing is sent
 // for the account until the server says the key is still its.
-void Backend::verify() {
-    if (m_userId != 0 || m_verifying || !m_configured)
+void Backend::verify(std::function<void()> then) {
+    if (m_userId != 0 || !m_configured) {
+        if (then)
+            then();
+        return;
+    }
+    if (then)
+        m_afterVerify.append(std::move(then));
+    if (m_verifying)
         return;
     m_verifying = true;
     m_client.get("/me", {}, m_session, [this, session = m_sessionNumber](const Miniflux::Reply &reply) {
         if (session != m_sessionNumber)
             return;
         m_verifying = false;
+        const auto waiting = std::exchange(m_afterVerify, {});
         if (check(reply, tr("Couldn't reach the server"))) {
             adoptUser(reply.json.object().value("id").toInteger());
+            // Another account: its session has loaded its own lists.
+            if (session != m_sessionNumber)
+                return;
             // The key is this account's still: what waited can go.
             replayPending();
         }
+        // Answered or not, what waited for the answer goes on.
+        for (const auto &next : waiting)
+            next();
     });
 }
 
@@ -648,8 +684,11 @@ bool Backend::check(const Miniflux::Reply &reply, const QString &action) {
             }, Qt::QueuedConnection);
         }
     }
-    if (reply.ok())
+    if (reply.ok()) {
+        if (std::exchange(m_retryWrites, false))
+            QMetaObject::invokeMethod(this, &Backend::replayPending, Qt::QueuedConnection);
         return true;
+    }
     // A failure while quitting keeps the window, so it can be read.
     m_quitting = false;
     if (!action.isEmpty())
@@ -1270,9 +1309,16 @@ void Backend::writesSettled() {
         loadSources();
     if (std::exchange(m_moreWanted, false))
         loadEntries(false);
-    const auto waiting = std::exchange(m_afterWrites, {});
-    for (const auto &then : waiting)
-        then();
+    // One at a time: a bulk mark, or a write, started by one keeps the
+    // rest waiting for it, in the order they were asked for.
+    auto waiting = std::exchange(m_afterWrites, {});
+    while (!waiting.isEmpty()) {
+        waiting.takeFirst()();
+        if (m_sending > 0 || m_bulk) {
+            m_afterWrites = waiting + m_afterWrites;
+            return;
+        }
+    }
 }
 
 void Backend::send(Field field, const QList<qint64> &ids) {
@@ -1301,6 +1347,7 @@ void Backend::send(Field field, const QList<qint64> &ids) {
             it->waiting = true;
             it->uncertain = true;
             stale = true;
+            verify();
             continue;
         }
         batches[it->wanted].append(id);
@@ -1335,21 +1382,30 @@ void Backend::send(Field field, const QList<qint64> &ids) {
                     writesSettled();
                     return;
                 }
-                // The server can't be reached: the changes wait on disk, as
-                // made, and go once it can. Nothing is put back.
-                if (reply.unreachable) {
+                // The server can't be reached, or failed for a while (a proxy
+                // while Miniflux restarts): the changes wait on disk, as made,
+                // and go once it answers. Nothing is put back.
+                const bool failing = !reply.unreachable
+                                  && (reply.status >= 500 || reply.status == 408 || reply.status == 429);
+                if (reply.unreachable || failing) {
                     for (qint64 id : std::as_const(live)) {
                         Write &write = m_writes[field][id];
                         write.waiting = true;
                         write.uncertain = true;
                         write.replay = false;
                     }
-                    if (!m_offline) {
-                        m_offline = true;
-                        emit offlineChanged();
+                    if (failing) {
+                        m_retryWrites = true;
+                        if (storePending())
+                            emit notice(tr("The server couldn't take your changes just now. Paper will send them again."), true);
+                    } else {
+                        if (!m_offline) {
+                            m_offline = true;
+                            emit offlineChanged();
+                        }
+                        if (storePending() && !std::exchange(m_pendingNoticed, true))
+                            emit notice(tr("You're offline. Paper will send your changes when it's back."), false);
                     }
-                    if (storePending() && !std::exchange(m_pendingNoticed, true))
-                        emit notice(tr("You're offline. Paper will send your changes when it's back."), false);
                     writesSettled();
                     return;
                 }
@@ -1550,8 +1606,10 @@ bool Backend::bulkBlocked(bool replay) {
         replayPending();
     if (pendingChanges() == 0 && verified())
         return false;
-    emit notice(m_offline || !verified() ? tr("Paper is offline, so nothing was marked. Try again once it's back.")
-                                         : tr("Paper is still sending earlier changes. Try again in a moment."),
+    verify();
+    emit notice(m_offline ? tr("Paper is offline, so nothing was marked. Try again once it's back.")
+                : !verified() ? tr("Paper is still checking your account, so nothing was marked. Try again in a moment.")
+                              : tr("Paper is still sending earlier changes. Try again in a moment."),
                 true);
     return true;
 }
@@ -3542,6 +3600,8 @@ bool Backend::storePending() {
                                         {"user", m_configUser}, {"writes", writes}}));
     }
     m_pendingOnDisk = !writes.isEmpty();
+    if (kept)
+        m_quitWarned = false;
     if (kept != !m_pendingUnsaved) {
         m_pendingUnsaved = !kept;
         if (!kept)
