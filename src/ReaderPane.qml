@@ -490,6 +490,19 @@ Item {
 
             Item { width: 1; height: Math.round(pane.ui * 2) }
 
+            // Kept without its text, and the server not there to send it:
+            // said once, quietly, and the article stays unread.
+            Label {
+                objectName: "textMissing"
+                width: parent.width
+                visible: pane.article.textMissing === true
+                bottomPadding: pane.ui
+                wrapMode: Text.Wrap
+                text: qsTr("Text unavailable offline. It stays unread until it arrives.")
+                font.italic: true
+                color: pane.muted
+            }
+
             Label {
                 width: parent.width
                 visible: backend.fetchingContent

@@ -27,6 +27,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QThreadPool>
+#include <QNetworkInformation>
 #include <QTimer>
 
 namespace {
@@ -235,6 +236,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         m_raindropCollection = collection.value("id").toInteger(-1);
         m_raindropCollectionTitle = collection.value("title").toString();
         m_readingScale = std::clamp(config.value("reading_scale").toDouble(1.0), 0.8, 1.6);
+        m_panes = std::clamp(config.value("panes").toInt(3), 1, 3);
         if (const int minutes = config.value("sync_minutes").toInt(15); syncChoice(minutes))
             m_syncMinutes = minutes;
         for (const QJsonValue &id : config.value("folded_categories").toArray())
@@ -262,6 +264,11 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     m_syncTimer = new QTimer(this);
     m_syncTimer->setSingleShot(true);
     m_syncTimer->setObjectName("syncTimer");
+    if (const auto *network = QNetworkInformation::instance())
+        connect(network, &QNetworkInformation::reachabilityChanged, this, [this](QNetworkInformation::Reachability reach) {
+            if (reach == QNetworkInformation::Reachability::Online)
+                networkReturned();
+        });
     connect(m_syncTimer, &QTimer::timeout, this, [this] {
         if (!m_configured || m_syncMinutes == 0)
             return;
@@ -283,6 +290,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     if (m_configured) {
         loadKept();
         loadPending();
+        noteWaiting();
         loadStart();
         QTimer::singleShot(0, this, &Backend::reload);
     }
@@ -593,6 +601,7 @@ void Backend::resetSession() {
     m_keepOpen = false;
     m_writes[Read].clear();
     m_writes[Star].clear();
+    noteWaiting();
     m_sending = 0;
     m_moreWanted = false;
     m_advanceWanted = false;
@@ -610,7 +619,8 @@ void Backend::resetSession() {
     m_startList = {};
     m_lastLoad = {};
     m_syncTimer->stop();
-    m_listStale = false;
+    setListStale(false);
+    m_nextAfterReload = false;
     m_sourcesWanted = false;
     m_imageRequests.clear();
     // The old session's fetches will never answer.
@@ -996,7 +1006,7 @@ void Backend::loadEntries(bool reset) {
     }
     const View view = reset && m_viewPending ? m_pending : shownView();
     if (reset)
-        m_listStale = false;
+        setListStale(false);
     const int generation = reset ? ++m_listGeneration : m_listGeneration;
     const int epoch = m_writeEpoch;
     const int departed = m_departed;
@@ -1107,6 +1117,29 @@ void Backend::loadEntries(bool reset) {
             // Its text changed on the server, as a feed set to full text does.
             else if (m_entries.at(m_entryIndex).content != shown)
                 showArticle();
+            // Asked for by Space at the end: on to what came.
+            if (std::exchange(m_nextAfterReload, false))
+                QMetaObject::invokeMethod(this, [this] {
+                    // The first that came, wherever the list puts it; else
+                    // the next unread after this one.
+                    for (int row = 0; row < m_entries.rowCount(); ++row) {
+                        const Entry &entry = m_entries.at(row);
+                        if (entry.unread && !m_beforeReload.contains(entry.id)) {
+                            m_beforeReload.clear();
+                            selectEntry(row);
+                            return;
+                        }
+                    }
+                    m_beforeReload.clear();
+                    if (!nextUnread())
+                        emit notice(tr("No more unread articles here."), false);
+                }, Qt::QueuedConnection);
+            // The text the reader opened without has come: now it's read.
+            if (m_entryIndex >= 0 && m_readWhenText == m_entryId && !m_entries.at(m_entryIndex).textMissing) {
+                m_readWhenText = 0;
+                if (m_entries.at(m_entryIndex).unread)
+                    change(m_entryIndex, Read, false);
+            }
             emit listChanged();
             emit articleChanged();
         } else if (page.isEmpty()) {
@@ -1170,11 +1203,15 @@ void Backend::search(const QString &text) {
     showList(base.kind, base.id, base.index, query);
 }
 
-void Backend::clearSearch() {
+void Backend::clearSearch(qint64 returnTo) {
     const View base = m_viewPending ? m_pending : shownView();
     if (base.search.isEmpty())
         return;
+    if (returnTo != 0 && !(m_entryIndex >= 0 && m_entryId == returnTo))
+        openRecent(returnTo);
+    const bool keep = returnTo != 0 && m_entryIndex >= 0 && m_entryId == returnTo;
     showList(base.kind, base.id, base.index, {});
+    m_keepOpen = keep;
 }
 
 void Backend::loadMore() {
@@ -1200,14 +1237,31 @@ void Backend::openRow(int row, bool markRead) {
     m_advanceWanted = false;
     m_entryIndex = row;
     m_entryId = m_entries.at(row).id;
+    m_readWhenText = 0;
+    // A headline kept without its text takes the article's own copy, when
+    // it was kept too.
+    if (m_entries.at(row).textMissing) {
+        for (const QJsonObject &article : std::as_const(m_kept)) {
+            const QJsonObject entry = article.value("entry").toObject();
+            if (entry.value("id").toInteger() == m_entryId && entry.contains("content")) {
+                m_entries.setContent(row, entry.value("content").toString());
+                break;
+            }
+        }
+    }
     showArticle();
     emit articleChanged();
     prefetchImages();
     keepArticle(m_entryId);
     m_startTimer->start();
-    // Opening an article reads it; retracing leaves it as it was.
-    if (markRead && m_entries.at(row).unread)
-        change(row, Read, false);
+    // Opening an article reads it; retracing leaves it as it was. One whose
+    // text hasn't come isn't read yet: it is once the text arrives.
+    if (markRead && m_entries.at(row).unread) {
+        if (m_entries.at(row).textMissing)
+            m_readWhenText = m_entryId;
+        else
+            change(row, Read, false);
+    }
     // The next page arrives before the reader reaches the end of this one.
     if (row >= m_entries.rowCount() - 5)
         loadMore();
@@ -1248,12 +1302,14 @@ QVariantMap Backend::article() const {
             {"feedIcon", entry.feedIcon},
             {"author", entry.author},   {"published", entry.published}, {"url", entry.url},
             {"unread", entry.unread},   {"starred", entry.starred}, {"readingTime", entry.readingTime},
-            {"feedId", entry.feedId},   {"comments", discussion(entry)}};
+            {"feedId", entry.feedId},   {"comments", discussion(entry)},
+            {"textMissing", entry.textMissing}};
 }
 
 void Backend::clearArticle() {
     m_entryIndex = -1;
     m_entryId = 0;
+    m_readWhenText = 0;
     m_sanitized = {};
     if (!m_articleHtml.isEmpty()) {
         m_articleHtml.clear();
@@ -1330,6 +1386,7 @@ void Backend::whenWritesSettle(std::function<void()> then) {
 }
 
 void Backend::writesSettled() {
+    noteWaiting();
     if (m_sending > 0 || m_bulk)
         return;
     // Changes made offline have reached the server: its counts now have them.
@@ -1535,11 +1592,15 @@ void Backend::markOlderRead() {
     markFilteredRead(filter, listKey());
 }
 
-// A feed or category marked from its menu, whatever list is shown.
+// A source marked from its menu, whatever list is shown: everything in
+// it, whichever way it lists them.
 void Backend::markSourceRead(int kind, qint64 id) {
-    if (kind != Source::Feed && kind != Source::Category)
+    if (kind < Source::Unread || kind > Source::Feed)
         return;
-    markFilteredRead(QUrlQuery{{kind == Source::Feed ? "feed_id" : "category_id", QString::number(id)}}, {});
+    QUrlQuery filter = entryQuery({Source::Kind(kind), id, -1, {}});
+    filter.removeAllQueryItems("order");
+    filter.removeAllQueryItems("direction");
+    markFilteredRead(filter, {});
 }
 
 bool Backend::unreadOnly(const View &view) const {
@@ -3095,6 +3156,16 @@ void Backend::markLoaded() {
         m_syncTimer->stop();
 }
 
+void Backend::setPanes(int panes) {
+    panes = std::clamp(panes, 1, 3);
+    if (panes == m_panes)
+        return;
+    m_panes = panes;
+    emit panesChanged();
+    if (const QString error = saveConfig({{"panes", panes == 3 ? QJsonValue() : QJsonValue(panes)}}); !error.isEmpty())
+        emit notice(error, true);
+}
+
 void Backend::setSyncMinutes(int minutes) {
     if (!syncChoice(minutes) || minutes == m_syncMinutes)
         return;
@@ -3125,12 +3196,27 @@ void Backend::syncNow() {
     // An article open keeps its list as it is, under the reader's eyes;
     // so does a list scrolled down or loading more, until it's back at
     // the top.
-    if (m_entryIndex >= 0)
-        return;
-    if (m_listResting && !m_loading)
+    if (m_entryIndex < 0 && m_listResting && !m_loading)
         loadEntries(true);
     else
-        m_listStale = true;
+        setListStale(true);
+}
+
+void Backend::setListStale(bool stale) {
+    if (stale == m_listStale)
+        return;
+    m_listStale = stale;
+    emit listStaleChanged();
+}
+
+void Backend::loadNewArticles() {
+    if (!m_configured || m_viewPending)
+        return;
+    m_nextAfterReload = true;
+    m_beforeReload.clear();
+    for (const Entry &entry : m_entries.entries())
+        m_beforeReload.insert(entry.id);
+    loadEntries(true);
 }
 
 void Backend::setListResting(bool resting) {
@@ -3413,6 +3499,7 @@ void Backend::loadStart() {
         QList<Entry> entries;
         for (const QJsonValue &value : list.value("entries").toArray()) {
             Entry entry = Entry::fromJson(value.toObject());
+            entry.textMissing = !value.toObject().contains("content");
             entry.feedIcon = m_icons.value(entry.feedId);
             // Changes still waiting for the server, and the version chosen.
             if (auto it = m_writes[Read].constFind(entry.id); it != m_writes[Read].cend())
@@ -3649,6 +3736,7 @@ void Backend::refreshKept(const QJsonArray &rows) {
 // toggle, so sending it twice does no harm and a star given elsewhere to
 // another field stays.
 bool Backend::storePending() {
+    noteWaiting();
     const QString path = accountFile("pending", m_stateDir);
     if (path.isEmpty())
         return false;
@@ -3741,6 +3829,23 @@ void Backend::replayPending() {
         }
         send(field, ids);
     }
+}
+
+void Backend::noteWaiting() {
+    if (const int count = pendingChanges(); count != m_waitingShown) {
+        m_waitingShown = count;
+        emit waitingChanged();
+    }
+}
+
+void Backend::networkReturned() {
+    if (!m_configured || (!m_offline && pendingChanges() == 0))
+        return;
+    verify();
+    replayPending();
+    // Offline with nothing to send, a look at the counts finds the server.
+    if (m_offline)
+        loadSources();
 }
 
 int Backend::pendingChanges() const {

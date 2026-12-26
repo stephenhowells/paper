@@ -379,8 +379,13 @@ Rectangle {
             horizontalAlignment: Text.AlignLeft
             elide: Text.ElideRight
             font.pixelSize: Math.round(pane.ui * 0.82)
+            objectName: "statusLine"
             color: backend.offline ? theme.colors.red : pane.muted
-            text: backend.offline ? qsTr("Offline") : backend.refreshing ? qsTr("Refreshing…") : ""
+            // Changes not yet on the server are counted, offline or while
+            // it fails, so none is a surprise.
+            text: backend.offline ? (backend.waiting > 0 ? qsTr("Offline · %Ln waiting", "", backend.waiting) : qsTr("Offline"))
+                : backend.refreshing ? qsTr("Refreshing…")
+                : backend.waiting > 0 ? qsTr("%Ln changes waiting", "", backend.waiting) : ""
         }
 
         ToolButton {

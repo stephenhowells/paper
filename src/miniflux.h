@@ -35,6 +35,9 @@ struct Entry {
     int readingTime = 0;
     bool unread = false;
     bool starred = false;
+    // Kept for the next start without its text, too long for that cache:
+    // a headline to show, not an article to read, until the server sends it.
+    bool textMissing = false;
 
     static Entry fromJson(const QJsonObject &object);
     // Back to Miniflux's shape, with what fromJson reads, for keeping.

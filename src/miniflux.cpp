@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "miniflux.h"
 
 #include <QJsonArray>
@@ -125,7 +126,8 @@ void Miniflux::send(const QByteArray &verb, const QUrl &url, const QByteArray &b
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          authenticated ? QNetworkRequest::SameOriginRedirectPolicy
                                        : QNetworkRequest::NoLessSafeRedirectPolicy);
-    request.setHeader(QNetworkRequest::UserAgentHeader, "Paper/0.1 (+Miniflux client)");
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("Paper/%1 (+https://paper.stephen.im)").arg(QCoreApplication::applicationVersion()));
     if (authenticated) {
         if (!hasServer()) {
             Reply reply;

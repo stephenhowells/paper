@@ -36,10 +36,13 @@ Item {
         field.selectAll()
     }
 
+    // The article read before the search, to open again when it's let go.
+    property var returnArticle: 0
+
     function closeSearch() {
         pane.searching = false
         field.text = ""
-        backend.clearSearch()
+        backend.clearSearch(pane.returnArticle)
         pane.searchFinished(true)
     }
 
@@ -112,9 +115,11 @@ Item {
             visible: pane.searching
             label: qsTr("Search all articles")
             onAccepted: {
+                if (field.text.trim() === "") {
+                    pane.closeSearch()
+                    return
+                }
                 backend.search(field.text)
-                if (field.text.trim() === "")
-                    pane.searching = false
                 pane.searchFinished(false)
             }
             Keys.onEscapePressed: pane.closeSearch()

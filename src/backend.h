@@ -30,6 +30,11 @@ class Backend : public QObject {
     Q_PROPERTY(bool connecting READ connecting NOTIFY connectingChanged)
     Q_PROPERTY(QString setupError READ setupError NOTIFY setupErrorChanged)
     Q_PROPERTY(bool offline READ offline NOTIFY offlineChanged)
+    // Marks and stars waiting to reach the server, offline or while it fails.
+    Q_PROPERTY(int waiting READ waiting NOTIFY waitingChanged)
+    // A sync found the counts moved while the list was held still, under an
+    // article or scrolled down: newer articles wait for loadNewArticles.
+    Q_PROPERTY(bool listStale READ listStale NOTIFY listStaleChanged)
     // The places an article can be saved to (Integrations): each as {id,
     // name, connected, isDefault}; Raindrop also with its collection.
     Q_PROPERTY(QVariantList services READ services NOTIFY servicesChanged)
@@ -78,6 +83,8 @@ class Backend : public QObject {
     Q_PROPERTY(double readingScale READ readingScale WRITE setReadingScale NOTIFY readingScaleChanged)
     // How often, in minutes, the lists come up to date from Miniflux while
     // Paper is open: 5, 15, 30 or 60, or 0 for only when it opens.
+    // How many panes 1, 2 and 3 last chose, kept across restarts.
+    Q_PROPERTY(int panes READ panes WRITE setPanes NOTIFY panesChanged)
     Q_PROPERTY(int syncMinutes READ syncMinutes WRITE setSyncMinutes NOTIFY syncMinutesChanged)
     // The article list sits still at its top, so a sync may replace it;
     // the window says so.
@@ -131,6 +138,8 @@ public:
     void setImageWidth(int width);
     double readingScale() const { return m_readingScale; }
     void setReadingScale(double scale);
+    int panes() const { return m_panes; }
+    void setPanes(int panes);
     int syncMinutes() const { return m_syncMinutes; }
     void setSyncMinutes(int minutes);
     bool listResting() const { return m_listResting; }
@@ -147,7 +156,9 @@ public:
     Q_INVOKABLE void reload();
     Q_INVOKABLE void selectSource(int row);
     Q_INVOKABLE void search(const QString &text);
-    Q_INVOKABLE void clearSearch();
+    // Back to the list searched from; with an article, that article open
+    // again, at its line, even if it has left the list meanwhile.
+    Q_INVOKABLE void clearSearch(qint64 returnTo = 0);
     Q_INVOKABLE void loadMore();
     Q_INVOKABLE void selectEntry(int row);
     Q_INVOKABLE bool nextUnread();
@@ -233,6 +244,10 @@ public:
     Q_INVOKABLE QString clipboardAddress() const;
     // Read and star changes waiting for the server to be reachable.
     Q_INVOKABLE int pendingChanges() const;
+    int waiting() const { return m_waitingShown; }
+    bool listStale() const { return m_listStale; }
+    // The list again, keeping the article open, then on to the next unread.
+    Q_INVOKABLE void loadNewArticles();
     // The open article's pictures that have arrived: {source, caption,
     // width, height}, source drawn at full size.
     Q_INVOKABLE QVariantList figures() const;
@@ -337,6 +352,9 @@ signals:
     void placeholderChanged();
     void readingScaleChanged();
     void syncMinutesChanged();
+    void panesChanged();
+    void waitingChanged();
+    void listStaleChanged();
     void listRestingChanged();
     void foldedChanged();
     void undoableChanged();
@@ -596,14 +614,26 @@ private:
     QVariantMap m_placeholder;
     double m_readingScale = 1.0;
     int m_syncMinutes = 15;
+    int m_panes = 3;
     // Fires syncMinutes after the lists last loaded.
     QTimer *m_syncTimer = nullptr;
     void markLoaded();
     void syncNow();
     bool m_listResting = true;
+    int m_waitingShown = 0;
+    // Opened without its text: marked read once the text comes.
+    qint64 m_readWhenText = 0;
+    void noteWaiting();
+    // The desktop says the network is back: the account is checked and
+    // what waited goes at once, without waiting for a sync.
+    void networkReturned();
     // A sync came while the list was scrolled or loading: its articles
     // load again once it's back at the top.
     bool m_listStale = false;
+    bool m_nextAfterReload = false;
+    // The rows before loadNewArticles, to tell what came.
+    QSet<qint64> m_beforeReload;
+    void setListStale(bool stale);
     friend class PaperTests;
     QSet<qint64> m_folded;
     // Each source's listing options, by optionsKey.

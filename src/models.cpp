@@ -174,4 +174,5 @@ void EntryModel::setContent(int row, const QString &content) {
     if (row < 0 || row >= m_entries.size())
         return;
     m_entries[row].content = content;
+    m_entries[row].textMissing = false;
 }

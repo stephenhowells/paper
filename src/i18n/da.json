@@ -18,6 +18,10 @@
     "one": "%Ln artikel markeret som læst.",
     "other": "%Ln artikler markeret som læst."
   },
+  "%Ln changes waiting": {
+    "one": "%Ln ændring venter",
+    "other": "%Ln ændringer venter"
+  },
   "%Ln h": {
     "one": "%Ln t",
     "other": "%Ln t"
@@ -116,6 +120,7 @@
   "Download this file?": "Hent denne fil?",
   "Edit Feed": "Rediger feed",
   "Edit Feed…": "Rediger feed…",
+  "End of downloaded articles.": "Slut på de hentede artikler.",
   "Esc clears the search": "Esc rydder søgningen",
   "Every %Ln Minutes": {
     "one": "Hvert minut",
@@ -175,6 +180,7 @@
   "Move to": "Flyt til",
   "Name": "Navn",
   "Name the category.": "Giv kategorien et navn.",
+  "New articles · Space loads them": "Nye artikler · Mellemrum henter dem",
   "New Category": "Ny kategori",
   "New category name": "Navn på ny kategori",
   "New Category…": "Ny kategori…",
@@ -193,6 +199,10 @@
   "Nothing matches.": "Intet passer.",
   "now": "nu",
   "Offline": "Offline",
+  "Offline · %Ln waiting": {
+    "one": "Offline · %Ln venter",
+    "other": "Offline · %Ln venter"
+  },
   "Oldest First": "Ældste først",
   "Only %1 of %2 articles were changed.": "Kun %1 af %2 artikler blev ændret.",
   "Only at Startup": "Kun ved start",
@@ -270,6 +280,7 @@
   "Sync": "Synkronisering",
   "Test token": "Testtoken",
   "Text Size": "Tekststørrelse",
+  "Text unavailable offline. It stays unread until it arrives.": "Teksten er ikke tilgængelig offline. Den forbliver ulæst, til den kommer.",
   "That address answers, but not like a Miniflux server.": "Adressen svarer, men ikke som en Miniflux-server.",
   "That doesn't look like a server address.": "Det ligner ikke en serveradresse.",
   "That feed is no longer listed.": "Det feed er ikke længere på listen.",

@@ -22,6 +22,14 @@
     "many": "عُلّم %Ln مقالًا كمقروء.",
     "other": "عُلّم %Ln مقال كمقروء."
   },
+  "%Ln changes waiting": {
+    "zero": "لا تغييرات تنتظر",
+    "one": "تغيير واحد ينتظر",
+    "two": "تغييران ينتظران",
+    "few": "%Ln تغييرات تنتظر",
+    "many": "%Ln تغييرًا ينتظر",
+    "other": "%Ln تغيير ينتظر"
+  },
   "%Ln h": {
     "zero": "%Ln س",
     "one": "%Ln س",
@@ -136,6 +144,7 @@
   "Download this file?": "تنزيل هذا الملف؟",
   "Edit Feed": "تحرير الموجز",
   "Edit Feed…": "تحرير الموجز…",
+  "End of downloaded articles.": "انتهت المقالات المحمّلة.",
   "Esc clears the search": "Esc يمسح البحث",
   "Every %Ln Minutes": {
     "zero": "كل %Ln دقيقة",
@@ -199,6 +208,7 @@
   "Move to": "نقل إلى",
   "Name": "الاسم",
   "Name the category.": "سمِّ الفئة.",
+  "New articles · Space loads them": "مقالات جديدة · مفتاح المسافة يحمّلها",
   "New Category": "فئة جديدة",
   "New category name": "اسم الفئة الجديدة",
   "New Category…": "فئة جديدة…",
@@ -217,6 +227,14 @@
   "Nothing matches.": "لا شيء يطابق.",
   "now": "الآن",
   "Offline": "غير متصل",
+  "Offline · %Ln waiting": {
+    "zero": "غير متصل · لا شيء ينتظر",
+    "one": "غير متصل · تغيير واحد ينتظر",
+    "two": "غير متصل · تغييران ينتظران",
+    "few": "غير متصل · %Ln تغييرات تنتظر",
+    "many": "غير متصل · %Ln تغييرًا ينتظر",
+    "other": "غير متصل · %Ln تغيير ينتظر"
+  },
   "Oldest First": "الأقدم أولًا",
   "Only %1 of %2 articles were changed.": "تغيّر %1 فقط من %2 مقالًا.",
   "Only at Startup": "عند بدء التشغيل فقط",
@@ -294,6 +312,7 @@
   "Sync": "المزامنة",
   "Test token": "رمز الاختبار",
   "Text Size": "حجم النص",
+  "Text unavailable offline. It stays unread until it arrives.": "النص غير متاح دون اتصال. ستبقى المقالة غير مقروءة حتى يصل.",
   "That address answers, but not like a Miniflux server.": "هذا العنوان يجيب، لكن ليس كخادم Miniflux.",
   "That doesn't look like a server address.": "لا يبدو هذا عنوان خادم.",
   "That feed is no longer listed.": "لم تعد هذه الخلاصة مدرجة.",

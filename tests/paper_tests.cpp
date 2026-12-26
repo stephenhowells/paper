@@ -1154,6 +1154,43 @@ private slots:
         QVERIFY(!again.opensLinks(20));
     }
 
+    // A headline kept for the start without its text, too long for that
+    // cache, isn't read by opening it offline; it is once the text comes.
+    void anArticleWithoutItsTextStaysUnread() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        qint64 id = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() > 1);
+            id = backend->entries()->at(1).id;
+            server.find(id)->insert("content", "<p>" + QString(1100 * 1024, 'x') + "</p>");
+            backend->refresh();
+            QTRY_VERIFY(!backend->refreshing() && !backend->loading());
+            QTRY_VERIFY(QFile(dir.filePath("cache/start.json")).size() > 0);
+            QTest::qWait(2500);
+        }
+        server.down = true;
+        Backend backend(dir.path() + "/config.json");
+        const int row = backend.entries()->find(id);
+        QVERIFY(row >= 0);
+        QVERIFY(backend.entries()->at(row).textMissing);
+        QTRY_VERIFY(backend.offline());
+        backend.selectEntry(backend.entries()->find(id));
+        QVERIFY(backend.article().value("textMissing").toBool());
+        QTest::qWait(200);
+        QVERIFY(backend.entries()->at(backend.entries()->find(id)).unread);
+        QCOMPARE(backend.pendingChanges(), 0);
+        QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
+        // Back online, the list brings the text, and now it's read.
+        server.down = false;
+        backend.refresh();
+        QTRY_VERIFY(!backend.article().value("textMissing").toBool());
+        QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
+    }
+
     void startsFromWhatWasShownLast() {
         FakeMiniflux server, other;
         server.seed();
@@ -1582,6 +1619,31 @@ private slots:
         QTRY_COMPARE(server.find(id)->value("status").toString(), QString("unread"));
         QTRY_COMPARE(backend->pendingChanges(), 0);
         QTRY_COMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 0);
+    }
+
+    // The network back, what waited goes at once, without a sync or R,
+    // and the count of waiting changes says so as it goes.
+    void waitingChangesGoWhenTheNetworkReturns() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QTRY_VERIFY(readJson(dir.filePath("config.json")).contains("user_id"));
+        QSignalSpy waiting(backend.get(), &Backend::waitingChanged);
+        const qint64 id = backend->entries()->at(1).id;
+        server.down = true;
+        backend->selectEntry(1);
+        QTRY_COMPARE(backend->waiting(), 1);
+        QTRY_VERIFY(backend->offline());
+        QVERIFY(waiting.size() >= 1);
+        server.down = false;
+        server.requests.clear();
+        backend->networkReturned();
+        QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
+        QTRY_COMPARE(backend->waiting(), 0);
+        QTRY_VERIFY(!backend->offline());
+        QVERIFY(server.requests.filter("/refresh").isEmpty());
     }
 
     // Mark All never runs ahead of marks still waiting; a waiting mark the
@@ -2634,6 +2696,8 @@ private slots:
         QTRY_VERIFY(sources->isVisible() && entries->isVisible());
 
         // While the search field has the keyboard, letters are text.
+        const qint64 before = backend.article().value("id").toLongLong();
+        QVERIFY(before != 0);
         QTest::keyClick(window, '/');
         auto *field = item(window->contentItem(), "searchField");
         QTRY_VERIFY(field->hasActiveFocus());
@@ -2647,9 +2711,18 @@ private slots:
         QTRY_VERIFY(!backend.loading());
         QCOMPARE(backend.entries()->rowCount(), 4);
         QVERIFY(!field->hasActiveFocus());
+        // A result read, letting the search go opens the article read
+        // before it again, though it has left Unread meanwhile.
+        for (int i = 0; i < 4 && backend.article().value("id").toLongLong() == before; ++i) {
+            QTest::keyClick(window, Qt::Key_J);
+            QTest::qWait(50);
+        }
+        QTRY_VERIFY(backend.article().value("id").toLongLong() != before);
         QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(backend.searchText(), QString());
-        QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+        QTRY_VERIFY(!backend.loading() && !backend.listPending() && backend.entries()->rowCount() > 0);
+        QCOMPARE(backend.article().value("id").toLongLong(), before);
+        QVERIFY(backend.entryIndex() >= 0);
 
         // Mark all read acts at once and offers to take it back, which Z does.
         auto *toast = window->findChild<QObject *>("toast");
@@ -2951,6 +3024,49 @@ private slots:
     // Fingers pulling the article list down past its top stretch it; let go
     // far enough, and Paper refreshes, the list held open on a turning ring
     // until it has. A short pull, or a fling into the top, does nothing.
+    // Space past the last unread says which end it is: newer articles a
+    // sync held back, which the next Space loads and opens; or the end.
+    void windowSaysWhichEndSpaceReached() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend *backend = w.backend.get();
+        QTRY_VERIFY(backend->entries()->rowCount() == 9 && !backend->loading());
+        auto *toastText = item(w.window->contentItem(), "toastText");
+        const auto spaceUntil = [&](const QString &words) {
+            for (int i = 0; i < 30 && !toastText->property("text").toString().startsWith(words); ++i) {
+                QTest::keyClick(w.window, Qt::Key_Space);
+                QTest::qWait(30);
+            }
+            return toastText->property("text").toString();
+        };
+        backend->selectEntry(backend->entries()->rowCount() - 1);
+        QTRY_VERIFY(!backend->loading());
+        QCOMPARE(spaceUntil("No more"), QString("No more unread articles here."));
+
+        // A sync while the article is open: the counts move, the list waits.
+        server.entries.prepend(server.entry(900, server.feeds[0], "Fresh off the press",
+                                            QDateTime::currentDateTimeUtc(), true, false));
+        backend->m_lastLoad = QDateTime::currentDateTimeUtc().addSecs(-16 * 60);
+        QVERIFY(QMetaObject::invokeMethod(backend->findChild<QTimer *>("syncTimer"), "timeout"));
+        QTRY_VERIFY(backend->listStale());
+        QCOMPARE(backend->entries()->find(900), -1);
+        QCOMPARE(spaceUntil("New articles"), QString("New articles · Space loads them"));
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QTRY_COMPARE(backend->article().value("id").toLongLong(), qint64(900));
+        QVERIFY(!backend->listStale());
+
+        // Offline, the end is the end of what was downloaded.
+        backend->selectEntry(backend->entries()->rowCount() - 1);
+        server.down = true;
+        backend->refresh();
+        QTRY_VERIFY(backend->offline());
+        QCOMPARE(spaceUntil("End of"), QString("End of downloaded articles."));
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     void windowPullsToRefresh() {
         FakeMiniflux server;
         server.seed();

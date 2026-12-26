@@ -18,6 +18,10 @@
     "one": "%Ln article marked as read.",
     "other": "%Ln articles marked as read."
   },
+  "%Ln changes waiting": {
+    "one": "%Ln change waiting",
+    "other": "%Ln changes waiting"
+  },
   "%Ln h": {
     "one": "%Ln h",
     "other": "%Ln h"
@@ -116,6 +120,7 @@
   "Download this file?": "Download this file?",
   "Edit Feed": "Edit Feed",
   "Edit Feed…": "Edit Feed…",
+  "End of downloaded articles.": "End of downloaded articles.",
   "Esc clears the search": "Esc clears the search",
   "Every %Ln Minutes": {
     "one": "Every Minute",
@@ -175,6 +180,7 @@
   "Move to": "Move to",
   "Name": "Name",
   "Name the category.": "Name the category.",
+  "New articles · Space loads them": "New articles · Space loads them",
   "New Category": "New Category",
   "New category name": "New category name",
   "New Category…": "New Category…",
@@ -193,6 +199,10 @@
   "Nothing matches.": "Nothing matches.",
   "now": "now",
   "Offline": "Offline",
+  "Offline · %Ln waiting": {
+    "one": "Offline · %Ln waiting",
+    "other": "Offline · %Ln waiting"
+  },
   "Oldest First": "Oldest First",
   "Only %1 of %2 articles were changed.": "Only %1 of %2 articles were changed.",
   "Only at Startup": "Only at Startup",
@@ -270,6 +280,7 @@
   "Sync": "Sync",
   "Test token": "Test token",
   "Text Size": "Text Size",
+  "Text unavailable offline. It stays unread until it arrives.": "Text unavailable offline. It stays unread until it arrives.",
   "That address answers, but not like a Miniflux server.": "That address answers, but not like a Miniflux server.",
   "That doesn't look like a server address.": "That doesn't look like a server address.",
   "That feed is no longer listed.": "That feed is no longer listed.",

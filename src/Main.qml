@@ -32,7 +32,7 @@ ApplicationWindow {
 
     // How many panes show: 3 is sources, articles and the reader; 2 drops the
     // sources; 1 is the reading column alone.
-    property int panes: 3
+    property int panes: backend.panes
     // The panes that fit beside each other: the lists keep their widths and
     // the reader its measure. A narrower window shows fewer, and follows the
     // keyboard from one to the next.
@@ -77,6 +77,35 @@ ApplicationWindow {
         backend.refreshQuietly()
     }
     onPanesChanged: win.focusPane = Math.max(win.focusPane, 3 - win.panes)
+
+    // Space past the last unread says which end it is: newer articles a
+    // sync found, which the next Space loads; the end of what was
+    // downloaded, offline; or the end of the list.
+    property bool loadOnSpace: false
+    function reachedTheEnd() {
+        if (win.loadOnSpace && backend.listStale) {
+            win.loadOnSpace = false
+            toast.shown = false
+            backend.loadNewArticles()
+        } else if (backend.listStale && !backend.offline) {
+            win.loadOnSpace = true
+            toast.show(qsTr("New articles · Space loads them"), false)
+        } else {
+            toast.show(backend.offline ? qsTr("End of downloaded articles.") : qsTr("No more unread articles here."), false)
+        }
+    }
+    Connections {
+        target: backend
+        function onListStaleChanged() { if (!backend.listStale) win.loadOnSpace = false }
+    }
+
+    // 1, 2 and 3, or a swipe with room for more than one pane: a choice
+    // kept for next time. Panes opened along the way, by a search or one
+    // pane at a time, aren't.
+    function choosePanes(count) {
+        win.panes = count
+        backend.panes = count
+    }
 
     function paneShown(pane) {
         return pane >= win.firstPane && pane < win.firstPane + win.shown
@@ -510,13 +539,13 @@ ApplicationWindow {
         onActivated: {
             if (win.paneShown(2)) {
                 if (!reader.pageDown() && !backend.nextUnread())
-                    toast.show(qsTr("No more unread articles here."), false)
+                    win.reachedTheEnd()
                 return
             }
             // A narrow window shows the reader for what Space reads, once
             // there is something in it.
             if (!reader.hasArticle && !backend.nextUnread()) {
-                toast.show(qsTr("No more unread articles here."), false)
+                win.reachedTheEnd()
                 return
             }
             if (backend.entryIndex >= 0)
@@ -588,8 +617,9 @@ ApplicationWindow {
         sequence: "/"
         enabled: !win.typing
         onActivated: {
-            if (!entries.searching)
-                win.beforeSearch = { pane: win.focusPane, panes: win.panes, article: backend.article.id }
+            // A search already shown keeps the place it was begun from.
+            if (!entries.searching && backend.searchText === "")
+                win.beforeSearch = { pane: win.focusPane, panes: win.panes, article: backend.article.id ?? 0 }
             win.panes = Math.max(win.panes, 2)
             win.focusPane = 1
             entries.openSearch()
@@ -656,7 +686,7 @@ ApplicationWindow {
                 win.moveFocus(closing ? 1 : -1)
             } else {
                 const open = 3 - win.firstPane
-                win.panes = closing ? Math.max(1, open - 1) : Math.min(3, open + 1)
+                win.choosePanes(closing ? Math.max(1, open - 1) : Math.min(3, open + 1))
                 if (!closing && win.firstPane > 3 - win.panes)
                     win.focusPane = 3 - win.panes
             }
@@ -671,9 +701,9 @@ ApplicationWindow {
             done = false
         }
     }
-    Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.panes = 1 }
-    Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.panes = 2 }
-    Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.panes = 3 }
+    Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.choosePanes(1) }
+    Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.choosePanes(2) }
+    Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.choosePanes(3) }
 
     Connections {
         target: backend
@@ -765,11 +795,15 @@ ApplicationWindow {
                     reader.openLinkedNow()
                 }
                 onSubscribeAsked: subscribeDialog.open()
-                // Let go, the search gives back the article being read, as it
-                // was; done, its results take the keyboard.
+                // Let go, before or after its results were read, the search
+                // gives back the article being read, at its line; done, its
+                // results take the keyboard.
+                returnArticle: win.beforeSearch?.article ?? 0
                 onSearchFinished: (cancelled) => {
                     const back = win.beforeSearch
-                    win.beforeSearch = null
+                    // Submitted, the place stays for when the search is let go.
+                    if (cancelled)
+                        win.beforeSearch = null
                     if (cancelled && back && back.pane === 2 && backend.article.id === back.article) {
                         win.panes = back.panes
                         win.focusPane = 2
@@ -1124,7 +1158,7 @@ ApplicationWindow {
         }
         PaperMenuItem {
             text: qsTr("Mark All as Read")
-            hint: backend.listIsFeed && backend.sources.rowAt(backend.sourceIndex).id === feedMenu.feedId ? "A" : ""
+            hint: backend.listIsFeed && backend.sources.rowAt(backend.sourceIndex).sourceId === feedMenu.feedId ? "A" : ""
             onTriggered: win.markSourceRead(4, feedMenu.feedId)
         }
         PaperMenuItem {
@@ -1204,7 +1238,7 @@ ApplicationWindow {
         }
         PaperMenuItem {
             text: qsTr("Mark All as Read")
-            hint: backend.sources.rowAt(backend.sourceIndex).kind === 3 && backend.sources.rowAt(backend.sourceIndex).id === categoryMenu.categoryId ? "A" : ""
+            hint: backend.sources.rowAt(backend.sourceIndex).kind === 3 && backend.sources.rowAt(backend.sourceIndex).sourceId === categoryMenu.categoryId ? "A" : ""
             enabled: !categoryMenu.empty
             onTriggered: win.markSourceRead(3, categoryMenu.categoryId)
         }
@@ -1239,6 +1273,12 @@ ApplicationWindow {
             listMenu.kind = kind
             listMenu.options = backend.listOptions(kind, 0)
             win.popupAt(listMenu, at)
+        }
+        PaperMenuItem {
+            objectName: "listMarkAll"
+            text: qsTr("Mark All as Read")
+            hint: backend.sources.rowAt(backend.sourceIndex).kind === listMenu.kind ? "A" : ""
+            onTriggered: win.markSourceRead(listMenu.kind, 0)
         }
         // Unread hides them already.
         PaperMenuItem {
