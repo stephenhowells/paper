@@ -6,7 +6,7 @@
 # (../PKGBUILD builds your own checkout instead, for bin/update.)
 
 pkgname=paper-reader
-pkgver=0.5.2
+pkgver=0.5.3
 pkgrel=1
 pkgdesc='A calm, keyboard-first reader for Miniflux on Wayland, tuned for Omarchy'
 arch=('x86_64')
