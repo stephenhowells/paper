@@ -859,6 +859,95 @@ ApplicationWindow {
         }
     }
 
+    // The article's text size, in a menu row that stays open: − and + step
+    // it, and the size between them goes back to the usual one. Left and
+    // Right do the same from the keyboard, as Ctrl − and + do anywhere.
+    component TextSizeRow: Item {
+        id: sizeRow
+        objectName: "textSizeRow"
+        implicitHeight: Math.round(win.ui * 2.4)
+        implicitWidth: sizeLabel.implicitWidth + steps.implicitWidth + Math.round(win.ui * 3.4)
+        Accessible.role: Accessible.Slider
+        Accessible.name: qsTr("Text Size")
+        Accessible.description: sizeValue.text
+        LayoutMirroring.enabled: win.rightToLeft
+        LayoutMirroring.childrenInherit: true
+        Keys.onPressed: (event) => {
+            const forward = win.rightToLeft ? Qt.Key_Left : Qt.Key_Right
+            const back = win.rightToLeft ? Qt.Key_Right : Qt.Key_Left
+            if (event.key === forward || event.key === Qt.Key_Plus || event.key === Qt.Key_Equal)
+                backend.readingScale += 0.1
+            else if (event.key === back || event.key === Qt.Key_Minus)
+                backend.readingScale -= 0.1
+            else if (event.key === Qt.Key_0)
+                backend.readingScale = 1
+            else
+                return
+            event.accepted = true
+        }
+        RowHighlight {
+            anchors.fill: parent
+            anchors.leftMargin: 5
+            anchors.rightMargin: 5
+            on: sizeRow.activeFocus
+        }
+        Label {
+            id: sizeLabel
+            anchors.left: parent.left
+            // Where the other rows' labels start.
+            anchors.leftMargin: Math.round(win.ui * 1.1) + (win.rightToLeft ? 0 : 1)
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Text Size")
+        }
+        Row {
+            id: steps
+            anchors.right: parent.right
+            anchors.rightMargin: Math.round(win.ui * 0.7)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Math.round(win.ui * 0.15)
+            SizeStep { glyph: "minus"; step: -0.1; objectName: "textSmaller"; Accessible.name: qsTr("Smaller") }
+            Label {
+                id: sizeValue
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.round(win.ui * 3)
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("%1%").arg(Math.round(backend.readingScale * 100).toLocaleString(Qt.locale(), "f", 0))
+                font.pixelSize: Math.round(win.ui * 0.86)
+                font.features: { "tnum": 1 }
+                color: theme.quiet(0.55, theme.background, 4.5)
+                TapHandler { onTapped: backend.readingScale = 1 }
+            }
+            SizeStep { glyph: "plus"; step: 0.1; objectName: "textLarger"; Accessible.name: qsTr("Larger") }
+        }
+    }
+
+    component SizeStep: Item {
+        id: sizeStep
+        property string glyph
+        property real step
+        readonly property bool possible: step < 0 ? backend.readingScale > 0.85 : backend.readingScale < 1.55
+        width: Math.round(win.ui * 1.9)
+        height: width
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: backend.readingScale += sizeStep.step
+        Rectangle {
+            anchors.fill: parent
+            radius: theme.corner
+            readonly property color lit: theme.colors.selection
+            color: Qt.rgba(lit.r, lit.g, lit.b, sizeStep.possible && stepHover.hovered ? 1 : 0)
+            Behavior on color { ColorAnimation { duration: 70 } }
+        }
+        LineIcon {
+            anchors.centerIn: parent
+            width: Math.round(win.ui * 1.05)
+            height: width
+            name: sizeStep.glyph
+            color: sizeStep.possible ? theme.foreground : theme.quiet(0.3, theme.background, 1.5)
+        }
+        HoverHandler { id: stepHover; cursorShape: sizeStep.possible ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        TapHandler { onTapped: backend.readingScale += sizeStep.step }
+    }
+
     // A menu on an opaque surface of its own: Material draws the menu's
     // inside an elevation effect, which the software renderer leaves out.
     component PaperMenu: Menu {
@@ -899,6 +988,7 @@ ApplicationWindow {
             hint: "D"
             onTriggered: theme.toggleAppearance()
         }
+        TextSizeRow {}
         PaperMenuItem {
             objectName: "copyMarkdownItem"
             text: qsTr("Copy as Markdown")

@@ -23,6 +23,8 @@ Item {
         // A feed Miniflux can't fetch: a ring with a stroke and a point.
         "alert": "M19 12 A7 7 0 1 1 5 12 A7 7 0 1 1 19 12 Z M12 8.2 L12 12.6 M12 15.6 L12 15.8",
         "check": "M6 12.5 L10 16.5 L18 8",
+        "minus": "M6.5 12 L17.5 12",
+        "plus": "M6.5 12 L17.5 12 M12 6.5 L12 17.5",
         "circle": "M19 12 A7 7 0 1 1 5 12 A7 7 0 1 1 19 12 Z",
         "open": "M14 4 L20 4 L20 10 M20 4 L11 13 M18 14 L18 19 L5 19 L5 6 L10 6",
         "document": "M6 3 L15 3 L19 7 L19 21 L6 21 Z M9.5 11 L15.5 11 M9.5 14.5 L15.5 14.5 M9.5 18 L13 18",

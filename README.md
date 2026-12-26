@@ -128,7 +128,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `G` then `L` | Open a link in the article by typing part of it (`Shift+Enter` opens it in your browser) |
 | `I` | Show a picture full size: `+` and `-` zoom, the arrows pan, `J` and `K` step through the pictures, `Esc` puts it back. A click on a picture does the same |
 | `Ctrl+F` | Find words in the article, or in the page shown: `Enter` and `Shift+Enter` step through the matches, `Esc` goes back to where you were, `Ctrl+Enter` stays at the match |
-| `Ctrl` `+`, `-`, `0` | Larger, smaller or the usual reading size, kept between sessions |
+| `Ctrl` `+`, `-`, `0` | Larger, smaller or the usual reading size, kept between sessions. **Text Size** in the menu does the same |
 | `W` | Save to Readwise Reader or Raindrop (once connected) |
 | `Shift+W` | Save this article somewhere else, or to another Raindrop collection, or copy it as Markdown |
 | `F` | Fetch the full article through Miniflux |

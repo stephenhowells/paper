@@ -2682,6 +2682,19 @@ private slots:
         QTRY_COMPARE(topWords(), reading);
         QTest::keyClick(w.window, Qt::Key_0, Qt::ControlModifier);
         QTRY_COMPARE(w.backend->readingScale(), 1.0);
+        // The menu's Text Size row steps it and stays open.
+        auto *menu = w.window->findChild<QObject *>("optionsMenu");
+        QTest::keyClick(w.window, Qt::Key_O);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        auto *larger = w.window->findChild<QQuickItem *>("textLarger");
+        QVERIFY(larger);
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, larger->mapToScene(QPointF(larger->width() / 2, larger->height() / 2)).toPoint());
+        QTRY_COMPARE(w.backend->readingScale(), 1.1);
+        QVERIFY(menu->property("visible").toBool());
+        QTRY_COMPARE(topWords(), reading);
+        QTest::keyClick(w.window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        w.backend->setReadingScale(1.0);
 
         // I shows a figure; J steps to the next, Esc puts it back.
         auto *figure = item(w.window->contentItem(), "figureView");
