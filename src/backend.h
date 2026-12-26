@@ -207,6 +207,22 @@ public:
     Q_INVOKABLE void setPlace(qint64 entryId, const QVariantMap &place);
     // The open article's links: {text, url, host}.
     Q_INVOKABLE QVariantList articleLinks() const;
+    // Back (-1) or forward (1) through the articles opened this session,
+    // leaving each one's read mark as it is; false at either end.
+    Q_INVOKABLE bool retrace(int step);
+    // The articles opened lately, newest first, kept offline: {id, title,
+    // feed, feedIcon}.
+    Q_INVOKABLE QVariantList recentArticles() const;
+    // One of them opened again, in the list shown.
+    Q_INVOKABLE void openRecent(qint64 id);
+    // The open article's feed listed, with the article still open (G F).
+    Q_INVOKABLE void showArticleFeed();
+    // The article as a Markdown link, after the selection as a quote.
+    Q_INVOKABLE void copyMarkdown(const QString &selection);
+    // A web address on the clipboard, alone, or empty.
+    Q_INVOKABLE QString clipboardAddress() const;
+    // Read and star changes waiting for the server to be reachable.
+    Q_INVOKABLE int pendingChanges() const;
     // The open article's pictures that have arrived: {source, caption,
     // width, height}, source drawn at full size.
     Q_INVOKABLE QVariantList figures() const;
@@ -374,8 +390,13 @@ private:
         bool confirmed = false;
         bool wanted = false;
         bool sending = false;
+        // Couldn't reach the server: kept on disk, sent once it answers.
+        bool waiting = false;
+        // Sent again after waiting; its answer means the counts are stale.
+        bool replay = false;
     };
     void change(int row, Field field, bool value);
+    void openRow(int row, bool markRead);
     void send(Field field, qint64 id);
     // Holds quitting until a write or export in flight has finished.
     std::shared_ptr<void> hold();
@@ -573,6 +594,29 @@ private:
     QTimer *m_startTimer = nullptr;
     void loadStart();
     void saveStart();
+    // A cache file of this account's alone, or empty before it is known.
+    QString accountFile(const QString &name) const;
+    // Articles opened, newest first, with their full text when fetched:
+    // what stays readable offline and what Recently opened lists.
+    QList<QJsonObject> m_kept;
+    QSet<qint64> m_keptFull;
+    QTimer *m_keptTimer = nullptr;
+    void loadKept();
+    void saveKept();
+    void keepArticle(qint64 id);
+    // Writes the server couldn't be reached for, until it can.
+    bool m_pendingOnDisk = false;
+    bool m_pendingNoticed = false;
+    bool m_synced = false;
+    void loadPending();
+    void storePending();
+    void replayPending();
+    // The articles opened this session, and where retracing is in them.
+    QList<qint64> m_history;
+    int m_historyAt = -1;
+    bool showKept(qint64 id);
+    // The next list keeps the article open (G F).
+    bool m_keepOpen = false;
     void cacheFlags(const QSet<qint64> &ids, Field field, bool value);
     // A file in the cache, readable by the user only.
     bool writePrivate(const QString &path, const QByteArray &data) const;

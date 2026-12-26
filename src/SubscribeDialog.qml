@@ -129,6 +129,13 @@ Dialog {
         dialog.pendingAddress = link
         dialog.open()
     }
+    // Opens with an address filled in and chosen, for Enter to look up or
+    // typing to replace (one copied before pressing N).
+    property string suggested
+    function suggest(link) {
+        dialog.suggested = link
+        dialog.open()
+    }
     // A link that came in while feeds were being added.
     function takePending() {
         if (dialog.pendingAddress === "")
@@ -140,8 +147,10 @@ Dialog {
 
     // Cleared before the dialog shows, so it never opens on the last add.
     onAboutToShow: {
-        address.text = dialog.pendingAddress
+        address.text = dialog.pendingAddress !== "" ? dialog.pendingAddress : dialog.suggested
+        dialog.searchOnOpen = dialog.pendingAddress !== ""
         dialog.pendingAddress = ""
+        dialog.suggested = ""
         dialog.error = ""
         dialog.busy = false
         dialog.subscribing = false
@@ -151,10 +160,13 @@ Dialog {
         dialog.categoryRequest = -1
         newName.text = ""
     }
+    property bool searchOnOpen: false
     onOpened: {
         address.forceActiveFocus()
-        if (address.text !== "")
+        if (dialog.searchOnOpen)
             dialog.find()
+        else
+            address.selectAll()
     }
     // A search still on its way is for a dialog that has gone.
     onClosed: {

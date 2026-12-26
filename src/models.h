@@ -99,6 +99,8 @@ public:
     int find(qint64 id) const;
     void reset(const QList<Entry> &entries);
     void append(const QList<Entry> &entries);
+    // One row at a place, if it isn't listed already.
+    void insert(int row, const Entry &entry);
     void setUnread(int row, bool unread);
     void setStarred(int row, bool starred);
     void setContent(int row, const QString &content);

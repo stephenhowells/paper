@@ -10,16 +10,30 @@ permissions:
 
 jobs:
   test:
-    name: Build and test
+    name: Build and test (${{ matrix.arch }})
     runs-on: ubuntu-latest
-    # The app ships as an Arch package built against Arch's Qt, so it's tested there.
+    # The app ships as an Arch package built against Arch's Qt, so it's tested there:
+    # on Arch as it is today, which moves Qt under Paper without warning, and on
+    # Arch as it was when the last release was built, from the Arch Linux Archive,
+    # so a failure says whether Paper or Arch changed.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [rolling, pinned]
     container: archlinux:latest
+    env:
+      ARCH_SNAPSHOT: 2026/12/25
     defaults:
       run:
         shell: bash
     steps:
+      - name: Use the archived packages
+        if: matrix.arch == 'pinned'
+        run: echo "Server = https://archive.archlinux.org/repos/$ARCH_SNAPSHOT/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist
+
       - name: Install git for the checkout
-        run: pacman -Syu --noconfirm --needed git
+        # Twice -y and -u: the archived packages may be older than the image's.
+        run: pacman -Syyuu --noconfirm --needed git
 
       - uses: actions/checkout@v4
 

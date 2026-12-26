@@ -58,6 +58,8 @@ Item {
     FontLoader { source: "qrc:/fonts/Literata-Italic.ttf" }
     readonly property var article: backend.article
     readonly property bool hasArticle: backend.entryIndex >= 0
+    // What is selected in the article, for Copy as Markdown.
+    readonly property string selectedText: bodyText.selectedText
     // Room at the column's leading side for the action rail.
     readonly property int railSpace: Math.round(ui * 4.4)
     // The narrowest the reader may be beside other panes: about 55
@@ -424,16 +426,27 @@ Item {
                     source: pane.article.feedIcon ?? ""
                     title: pane.article.feed ?? ""
                 }
+                // A click lists the feed, with the article kept open (G F).
                 Label {
-                    Layout.fillWidth: true
+                    id: feedName
+                    objectName: "articleFeed"
+                    // As wide as the name, so only the name takes the click.
+                    Layout.maximumWidth: Math.max(0, parent.width - Math.round(pane.ui * 1.85))
                     horizontalAlignment: Text.AlignLeft
                     textFormat: Text.PlainText
                     text: pane.article.feed ?? ""
                     elide: Text.ElideRight
                     font.pixelSize: Math.round(pane.ui * 0.92)
                     font.weight: Font.DemiBold
-                    color: pane.muted
+                    color: feedHover.hovered ? pane.fg : pane.muted
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                    HoverHandler {
+                        id: feedHover
+                        cursorShape: Qt.PointingHandCursor
+                    }
+                    TapHandler { onTapped: backend.showArticleFeed() }
                 }
+                Item { Layout.fillWidth: true }
             }
             Item { width: 1; height: Math.round(pane.ui * 0.7) }
 

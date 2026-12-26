@@ -824,7 +824,10 @@ private slots:
         backend->selectEntry(2);
         QTRY_VERIFY(backend->offline());
         QTRY_VERIFY(!notices.isEmpty());
-        QVERIFY2(notices[0][0].toString().startsWith("Couldn't mark as read: "), qPrintable(notices[0][0].toString()));
+        // The mark waits rather than being undone.
+        QVERIFY2(notices[0][0].toString().startsWith("You're offline."), qPrintable(notices[0][0].toString()));
+        const qint64 marked = backend->entries()->at(2).id;
+        QVERIFY(!backend->entries()->at(2).unread);
         // Everything loaded is still there to read.
         QCOMPARE(backend->entries()->rowCount(), 9);
         backend->selectEntry(1);
@@ -846,6 +849,9 @@ private slots:
         backend->refresh();
         QTRY_VERIFY(!backend->refreshing());
         QTRY_VERIFY(!backend->offline());
+        // Back: the mark made offline reaches the server.
+        QTRY_COMPARE(server.find(marked)->value("status").toString(), QString("read"));
+        QTRY_COMPARE(backend->pendingChanges(), 0);
     }
 
     void markAllReadMarksWhatWasListed() {
@@ -1260,6 +1266,189 @@ private slots:
         QCOMPARE(backend.article().value("id").toLongLong(), id);
         QCOMPARE(backend.entries()->at(backend.entryIndex()).id, id);
         QVERIFY(server.find(id)->value("status").toString() == "read");
+    }
+
+    // A mark made offline waits on disk, as made, across a restart, and
+    // goes only to the account it was made in. Only the field changed goes:
+    // a star given elsewhere meanwhile stays.
+    void offlineChangesWaitForTheirAccount() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        qint64 id = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_VERIFY(readJson(config).contains("user_id"));
+            QVERIFY(backend->entries()->at(1).unread);
+            id = backend->entries()->at(1).id;
+            server.down = true;
+            QSignalSpy notices(backend.get(), &Backend::notice);
+            backend->selectEntry(1);
+            QTRY_COMPARE(backend->pendingChanges(), 1);
+            // Not put back, and said once, quietly.
+            QVERIFY(!backend->entries()->at(1).unread);
+            QCOMPARE(notices.size(), 1);
+            QVERIFY(!notices[0][1].toBool());
+            QVERIFY(QDir(dir.filePath("cache")).entryList({"pending-*.json"}).size() == 1);
+        }
+        QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
+
+        // Offline again: the article open, read, and the change still waiting.
+        {
+            Backend backend(config);
+            QCOMPARE(backend.article().value("id").toLongLong(), id);
+            QVERIFY(!backend.entries()->at(backend.entryIndex()).unread);
+            QCOMPARE(backend.pendingChanges(), 1);
+            QTRY_VERIFY(backend.offline());
+        }
+
+        // Another account with the same article ids: nothing goes to it,
+        // and the first account's change stays for it.
+        server.down = false;
+        server.userId = 8;
+        {
+            Backend backend(config);
+            QTRY_COMPARE(readJson(config).value("user_id").toInteger(), qint64(8));
+            QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+            QTest::qWait(300);
+            QCOMPARE(backend.pendingChanges(), 0);
+            QVERIFY(backend.entries()->at(backend.entries()->find(id)).unread);
+        }
+        QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
+        QCOMPARE(QDir(dir.filePath("cache")).entryList({"pending-*.json"}).size(), 1);
+
+        // Back to the first account, starred meanwhile on a phone.
+        server.userId = 7;
+        server.find(id)->insert("starred", true);
+        {
+            Backend backend(config);
+            QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
+            QVERIFY(server.find(id)->value("starred").toBool());
+            QTRY_COMPARE(backend.pendingChanges(), 0);
+            QTRY_COMPARE(QDir(dir.filePath("cache")).entryList({"pending-*.json"}).size(), 0);
+        }
+    }
+
+    // Articles opened stay readable offline as they were shown, full text
+    // included; Alt+Left retraces them without marking them read, and
+    // Recently opened finds them.
+    void openedArticlesStayAndRetrace() {
+        FakeMiniflux server;
+        server.seed();
+        server.entries[2].insert("comments_url", "https://news.example/item?id=3");
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        qint64 first = 0, second = 0, third = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_VERIFY(readJson(config).contains("user_id"));
+            backend->selectEntry(0);
+            first = backend->entries()->at(0).id;
+            backend->fetchFullContent();
+            QTRY_COMPARE(backend->entries()->at(0).content, server.fullContent);
+            backend->selectEntry(2);
+            second = backend->entries()->at(2).id;
+            // Marked unread again on purpose.
+            QTRY_COMPARE(server.find(second)->value("status").toString(), QString("read"));
+            backend->toggleRead();
+            QTRY_COMPARE(server.find(second)->value("status").toString(), QString("unread"));
+            backend->selectEntry(3);
+            third = backend->entries()->at(3).id;
+
+            QVERIFY(backend->retrace(-1));
+            QCOMPARE(backend->article().value("id").toLongLong(), second);
+            QVERIFY(backend->retrace(-1));
+            QCOMPARE(backend->article().value("id").toLongLong(), first);
+            QVERIFY(!backend->retrace(-1));
+            QVERIFY(backend->retrace(1));
+            QCOMPARE(backend->article().value("id").toLongLong(), second);
+            QTest::qWait(200);
+            QCOMPARE(server.find(second)->value("status").toString(), QString("unread"));
+            QVERIFY(backend->article().value("unread").toBool());
+
+            // Its discussion, when it has its own page.
+            const qint64 discussed = server.entries[2].value("id").toInteger();
+            backend->openRecent(discussed);
+            if (backend->article().value("id").toLongLong() != discussed)
+                backend->selectEntry(backend->entries()->find(discussed));
+            QCOMPARE(backend->article().value("comments").toString(), QString("https://news.example/item?id=3"));
+
+            // Copied as Markdown: the passage, then the linked title.
+            backend->selectEntry(backend->entries()->find(third));
+            const QVariantMap article = backend->article();
+            backend->copyMarkdown(QString("A first line") + QChar(0x2029) + "and a second");
+            QCOMPARE(QGuiApplication::clipboard()->text(),
+                     QString("> A first line\n> and a second\n\n") + QChar(0x2014) + " [" + article.value("title").toString()
+                         + "](" + article.value("url").toString() + "), " + article.value("feed").toString());
+            backend->copyMarkdown({});
+            QCOMPARE(QGuiApplication::clipboard()->text(),
+                     "[" + article.value("title").toString() + "](" + article.value("url").toString() + ")");
+
+            // G F: its feed listed, the article still open.
+            backend->showArticleFeed();
+            QTRY_COMPARE(backend->listTitle(), article.value("feed").toString());
+            QTRY_VERIFY(!backend->loading());
+            QCOMPARE(backend->article().value("id").toLongLong(), third);
+
+            // From another list, a recent article opens in it.
+            backend->selectSource(1); // Starred
+            QTRY_VERIFY(!backend->loading() && backend->listTitle() == "Starred");
+            backend->openRecent(first);
+            QCOMPARE(backend->article().value("id").toLongLong(), first);
+        }
+
+        // Offline: the article last open, Recently opened, and the full text.
+        server.down = true;
+        Backend backend(config);
+        QCOMPARE(backend.article().value("id").toLongLong(), first);
+        QCOMPARE(backend.entries()->at(backend.entryIndex()).content, server.fullContent);
+        QList<qint64> recent;
+        for (const QVariant &row : backend.recentArticles())
+            recent.append(row.toMap().value("id").toLongLong());
+        QCOMPARE(recent.first(), first);
+        QVERIFY(recent.contains(second) && recent.contains(third));
+        backend.openRecent(third);
+        QCOMPARE(backend.article().value("id").toLongLong(), third);
+    }
+
+    // A config written by every Paper so far still opens the same way.
+    void configsFromEveryVersionLoad() {
+        FakeMiniflux server;
+        server.seed();
+        const QJsonObject base{{"server", server.url()}, {"api_key", server.apiKey}};
+        auto with = [&base](const QJsonObject &more) {
+            QJsonObject config = base;
+            for (auto it = more.begin(); it != more.end(); ++it)
+                config.insert(it.key(), it.value());
+            return config;
+        };
+        const QJsonObject v02{{"user_id", 7}, {"folded_categories", QJsonArray{2}}, {"reading_scale", 1.2},
+                              {"list_options", QJsonObject{{"4:10", QJsonObject{{"oldestFirst", true}}}}}};
+        QJsonObject v03 = with(v02);
+        v03.insert("open_links", QJsonArray{10});
+        v03.insert("readwise_token", "rw-token");
+        QJsonObject v04 = v03;
+        v04.insert("keyring", QJsonArray{});
+        v04.insert("raindrop_token", "rd-token");
+        v04.insert("save_target", "raindrop");
+        v04.insert("raindrop_collection", QJsonObject{{"id", 11}, {"title", "Notes"}});
+        v04.insert("shortcuts", QJsonObject{{"save", "B"}});
+        const QList<QJsonObject> configs{base, with(v02), v03, v04};
+        for (int version = 0; version < configs.size(); ++version) {
+            QTemporaryDir dir;
+            write(dir.filePath("config.json"), QJsonDocument(configs[version]).toJson());
+            Backend backend(dir.filePath("config.json"));
+            QVERIFY2(backend.configured(), qPrintable(QString("0.%1").arg(version + 1)));
+            QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+            QCOMPARE(backend.readingScale(), version >= 1 ? 1.2 : 1.0);
+            QCOMPARE(backend.opensLinks(10), version >= 2);
+            QCOMPARE(backend.canSave(), version >= 2);
+            QCOMPARE(backend.saveTarget(), version == 3 ? QString("raindrop") : version == 2 ? QString("reader") : QString());
+            QCOMPARE(backend.saveShortcut(), version == 3 ? QString("B") : QString("W"));
+        }
     }
 
     void discoveryListsAWebsitesFeeds() {
@@ -3083,7 +3272,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_W, Qt::ShiftModifier);
         QTRY_VERIFY(picker->property("opened").toBool());
         // The list open takes the collections in as they arrive.
-        QTRY_COMPARE(picker->property("items").toList().size(), 5);
+        QTRY_COMPARE(picker->property("items").toList().size(), 6); // and Copy as Markdown
         typeText(window, "notes");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(server.raindrops.size(), 1);
@@ -3231,6 +3420,59 @@ private slots:
         QVERIFY(w.window);
         QCOMPARE(w.backend->saveShortcut(), QString("B"));
         QCOMPARE(w.backend->pickShortcut(), QString("Ctrl+B"));
+    }
+
+    // N takes an address copied before it, chosen so Enter looks it up;
+    // Shift+W copies as Markdown with no service; G G lists what was read.
+    void windowSubscribesAndCopiesWithoutTheMouse() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
+        QQuickWindow *window = w.window;
+
+        QGuiApplication::clipboard()->setText("https://blog.example/");
+        auto *dialog = window->findChild<QObject *>("subscribeDialog");
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *field = item(window->contentItem(), "subscribeField");
+        QCOMPARE(field->property("text").toString(), QString("https://blog.example/"));
+        QCOMPARE(field->property("selectedText").toString(), QString("https://blog.example/"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(item(window->contentItem(), "feedChoices")->property("count").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        // Something that isn't an address leaves the field empty.
+        QGuiApplication::clipboard()->setText("not an address");
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(field->property("text").toString(), QString());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+
+        QTest::keyClick(window, Qt::Key_J);
+        const QString title = w.backend->article().value("title").toString();
+        auto *picker = window->findChild<QObject *>("picker");
+        QTest::keyClick(window, Qt::Key_W, Qt::ShiftModifier);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        const QVariantList items = picker->property("items").toList();
+        QCOMPARE(items.size(), 1);
+        QCOMPARE(items[0].toMap().value("title").toString(), QString("Copy as Markdown"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(QGuiApplication::clipboard()->text().startsWith("[" + title + "]("));
+        QTRY_VERIFY(!picker->property("visible").toBool());
+
+        // G G: the sources, then the article just read.
+        QTest::keyClick(window, Qt::Key_G);
+        QTest::keyClick(window, Qt::Key_G);
+        QTRY_VERIFY(picker->property("opened").toBool());
+        const QVariantList jumps = picker->property("items").toList();
+        QCOMPARE(jumps.last().toMap().value("title").toString(), title);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!picker->property("visible").toBool());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
     void windowPicksFeedsToSubscribe() {

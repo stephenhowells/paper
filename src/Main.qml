@@ -156,18 +156,50 @@ ApplicationWindow {
                 value: { kind: "source", row: i }
             })
         }
+        // Then what was read lately, findable offline by its title.
+        for (const article of backend.recentArticles())
+            items.push({
+                title: article.title,
+                detail: qsTr("Opened · %1").arg(article.feed),
+                icon: article.feedIcon,
+                feed: true,
+                value: { kind: "recent", id: article.id }
+            })
         picker.show(items, qsTr("Go to"), qsTr("No sources yet."))
+    }
+
+    // The selection as a quote, with the article's title and link.
+    function copyMarkdown() {
+        if (reader.hasArticle)
+            backend.copyMarkdown(reader.selectedText)
+    }
+
+    // N: the feeds of the site the reader shows, or an address copied.
+    function subscribe() {
+        if (reader.browsing && reader.webPage) {
+            const page = reader.webPage.current.toString().replace(/[?#].*$/, "")
+            if (/^https?:/i.test(page)) {
+                subscribeDialog.openWith(page)
+                return
+            }
+        }
+        subscribeDialog.suggest(backend.clipboardAddress())
     }
 
     // The article's links, to open by typing part of one (G L).
     function pickLink() {
         if (!reader.hasArticle)
             return
-        const items = backend.articleLinks().map((link) => ({
+        const comments = backend.article.comments ?? ""
+        const discussion = comments === "" ? [] : [{
+            title: qsTr("Discussion"), detail: comments.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/.*$/, ""),
+            glyph: "link", value: { kind: "link", url: comments }
+        }]
+        const items = discussion.concat(backend.articleLinks().filter((link) => link.url !== comments).map((link) => ({
             title: link.text, detail: link.host, value: { kind: "link", url: link.url }
         })).concat(backend.footnotes().map((note) => ({
             title: note.text, detail: qsTr("Note %1").arg(note.number), glyph: "", value: { kind: "note", key: note.key }
-        })))
+        }))))
         picker.show(items, qsTr("Open a link"), qsTr("This article has no links."))
     }
 
@@ -178,6 +210,12 @@ ApplicationWindow {
             // Its articles, next: in view however many panes show.
             win.panes = Math.max(win.panes, 2)
             win.focusPane = 1
+        } else if (value.kind === "recent") {
+            backend.openRecent(value.id)
+            if (!win.paneShown(2))
+                win.focusPane = 2
+        } else if (value.kind === "markdown") {
+            win.copyMarkdown()
         } else if (value.kind === "save") {
             backend.save(value.id, value.collection, value.title ?? "")
         } else if (value.kind === "note") {
@@ -324,9 +362,9 @@ ApplicationWindow {
     }
 
     function pickSave() {
-        if (!reader.hasArticle || !backend.canSave)
+        if (!reader.hasArticle)
             return
-        picker.show(win.saveItems(), qsTr("Save to"), qsTr("Nothing matches."))
+        picker.show(win.saveItems(), backend.canSave ? qsTr("Save to") : qsTr("Copy"), qsTr("Nothing matches."))
         win.savePicking = true
         // Fresh: the list shown takes them in as they come.
         if (backend.services.some((s) => s.id === "raindrop" && s.connected))
@@ -363,6 +401,8 @@ ApplicationWindow {
                 items.push({ title: collection.title, detail: service.name, glyph: "raindrop",
                              value: { kind: "save", id: "raindrop", collection: collection.id, title: collection.title } })
         }
+        // Needs no service: a citation for notes, with any passage selected.
+        items.push({ title: qsTr("Copy as Markdown"), detail: "Shift+C", glyph: "document", value: { kind: "markdown" } })
         return items
     }
 
@@ -497,11 +537,14 @@ ApplicationWindow {
     }
     // Back and forward through the pages opened in the reader; back from
     // the first goes to the article.
+    // Outside a page, back and forward through the articles read.
     Shortcut {
         sequence: "Alt+Left"
-        enabled: !win.typing && reader.browsing && reader.webPage !== null
+        enabled: !win.typing && (reader.browsing ? reader.webPage !== null : reader.hasArticle)
         onActivated: {
-            if (reader.webPage.canGoBack)
+            if (!reader.browsing)
+                backend.retrace(-1)
+            else if (reader.webPage.canGoBack)
                 reader.webPage.goBack()
             else
                 reader.page = ""
@@ -509,13 +552,15 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Alt+Right"
-        enabled: !win.typing && reader.browsing && reader.webPage !== null
-        onActivated: reader.webPage.goForward()
+        enabled: !win.typing && (reader.browsing ? reader.webPage !== null : reader.hasArticle)
+        onActivated: reader.browsing ? reader.webPage.goForward() : backend.retrace(1)
     }
+    Shortcut { sequence: "Shift+C"; enabled: !win.typing && reader.hasArticle; onActivated: win.copyMarkdown() }
+    Shortcut { sequence: "G, F"; enabled: !win.typing && reader.hasArticle; onActivated: backend.showArticleFeed() }
     // The reader's own keys for these, set on the Integrations sheet.
     // Held down, a key saves once.
     Shortcut { objectName: "saveShortcut"; sequence: backend.saveShortcut; autoRepeat: false; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
-    Shortcut { objectName: "pickShortcut"; sequence: backend.pickShortcut; autoRepeat: false; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.pickSave() }
+    Shortcut { objectName: "pickShortcut"; sequence: backend.pickShortcut; autoRepeat: false; enabled: !win.typing && reader.hasArticle; onActivated: win.pickSave() }
     Shortcut { sequence: "F"; enabled: !win.typing; onActivated: { reader.page = ""; backend.fetchFullContent() } }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refresh() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: win.markAllRead() }
@@ -534,7 +579,7 @@ ApplicationWindow {
             entries.openSearch()
         }
     }
-    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: subscribeDialog.open() }
+    Shortcut { sequence: "N"; enabled: !win.typing; onActivated: win.subscribe() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: theme.toggleAppearance() }
     Shortcut {
@@ -756,17 +801,26 @@ ApplicationWindow {
         property bool ticked: false
         // An on-and-off setting, said so to assistive technology.
         property bool toggle: false
+        // Its key, faint at the trailing end, so the menu teaches it.
+        property string hint
         Accessible.checkable: menuItem.toggle
         Accessible.checked: menuItem.ticked
-        // Room for the check, so a long label never runs into it.
-        rightPadding: menuItem.toggle ? Math.round(win.ui * 2.6) : Math.round(win.ui * 1.1)
+        // Room for the check or the key, so a long label never runs into it.
+        readonly property real trailing: menuItem.toggle ? Math.round(win.ui * 2.6)
+                    : menuItem.hint !== "" ? Math.round(win.ui * 2.2) + keyLabel.implicitWidth : Math.round(win.ui * 1.1)
+        // Mirroring moves the label and the check, not the padding.
+        rightPadding: win.rightToLeft ? Math.round(win.ui * 1.1) : menuItem.trailing
+        leftPadding: win.rightToLeft ? menuItem.trailing : undefined
+        // A popup doesn't inherit the window's mirroring: right to left, the
+        // label starts at the right and the check and key end at the left.
+        LayoutMirroring.enabled: win.rightToLeft
+        LayoutMirroring.childrenInherit: true
         implicitHeight: Math.round(win.ui * 2.4)
         leftInset: 5
         rightInset: 5
         background: RowHighlight { on: menuItem.highlighted; active: menuItem.enabled }
         LineIcon {
             visible: menuItem.ticked
-            LayoutMirroring.enabled: menuItem.mirrored
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: Math.round(win.ui * 1.1)
@@ -774,6 +828,16 @@ ApplicationWindow {
             height: width
             name: "check"
             color: theme.accent
+        }
+        Label {
+            id: keyLabel
+            visible: menuItem.hint !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
+            anchors.rightMargin: Math.round(win.ui * 1.1)
+            text: menuItem.hint
+            font.pixelSize: Math.round(win.ui * 0.82)
+            color: theme.quiet(0.5, theme.background, 3)
         }
     }
 
@@ -807,18 +871,26 @@ ApplicationWindow {
     PaperMenu {
         id: optionsMenu
         objectName: "optionsMenu"
-        PaperMenuItem { text: qsTr("Subscribe…"); onTriggered: subscribeDialog.open() }
+        PaperMenuItem { text: qsTr("Subscribe…"); hint: "N"; onTriggered: subscribeDialog.open() }
         PaperMenuItem { text: qsTr("New Category…"); onTriggered: win.newCategory() }
         PaperMenuItem { text: qsTr("Import Subscriptions…"); onTriggered: backend.importOpml() }
         PaperMenuItem { text: qsTr("Export Subscriptions…"); onTriggered: backend.exportOpml() }
         MenuSeparator {}
         PaperMenuItem {
             text: theme.light ? qsTr("Switch to Dark") : qsTr("Switch to Light")
+            hint: "D"
             onTriggered: theme.toggleAppearance()
+        }
+        PaperMenuItem {
+            objectName: "copyMarkdownItem"
+            text: qsTr("Copy as Markdown")
+            hint: "Shift+C"
+            enabled: reader.hasArticle
+            onTriggered: win.copyMarkdown()
         }
         PaperMenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
         PaperMenuItem { objectName: "integrationsItem"; text: qsTr("Integrations…"); onTriggered: integrations.open() }
-        PaperMenuItem { text: qsTr("Keyboard Shortcuts"); onTriggered: help.open() }
+        PaperMenuItem { text: qsTr("Keyboard Shortcuts"); hint: "?"; onTriggered: help.open() }
     }
 
     PaperMenu {
@@ -864,6 +936,7 @@ ApplicationWindow {
         }
         PaperMenuItem {
             text: qsTr("Mark All as Read")
+            hint: backend.listIsFeed && backend.sources.rowAt(backend.sourceIndex).id === feedMenu.feedId ? "A" : ""
             onTriggered: win.markSourceRead(4, feedMenu.feedId)
         }
         PaperMenuItem {
@@ -943,6 +1016,7 @@ ApplicationWindow {
         }
         PaperMenuItem {
             text: qsTr("Mark All as Read")
+            hint: backend.sources.rowAt(backend.sourceIndex).kind === 3 && backend.sources.rowAt(backend.sourceIndex).id === categoryMenu.categoryId ? "A" : ""
             enabled: !categoryMenu.empty
             onTriggered: win.markSourceRead(3, categoryMenu.categoryId)
         }

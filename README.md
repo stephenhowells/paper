@@ -40,7 +40,7 @@ It runs on any Arch desktop, and is tuned for [Omarchy](https://omarchy.org): th
   </tr>
   <tr>
     <td valign="top"><strong>Tuned for Omarchy.</strong><br>Follows Omarchy's theme, accent, text size and language as they change, with a light and dark switch of its own on <code>D</code>.</td>
-    <td valign="top"><strong>Quick, and readable offline.</strong><br>Pictures download ahead of you and stay cached. Whatever has loaded stays readable without a connection, and a failed action is reported, never dropped.</td>
+    <td valign="top"><strong>Quick, and readable offline.</strong><br>Pictures download ahead of you and stay cached. Articles you've opened, full text included, reopen without a connection, and a mark or star made offline is sent once you're back.</td>
   </tr>
   <tr>
     <td valign="top"><strong>Full text when the feed is short.</strong><br><code>F</code> fetches the whole article through Miniflux, and <strong>Always Full Text</strong> does it for every article in a feed.</td>
@@ -109,7 +109,8 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `J` / `K` | Next or previous article (in the sources pane, the next or previous source) |
 | `Shift+J` / `Shift+K` | Next or previous source, from any pane |
 | `G` then `U`, `S` or `T` | Go to Unread, Starred or Today |
-| `G` then `G`, or `Ctrl+P` | Go to any source by typing part of its name |
+| `G` then `G`, or `Ctrl+P` | Go to any source, or an article opened lately, by typing part of its name |
+| `G` then `F`, or a click on the feed's name | List the article's feed, with the article still open |
 | `H` / `L` | Move between panes (in the sources, `Left` and `Right` fold and unfold the selected category) |
 | `Enter` | Open the selection |
 | `Space` | Page down in the article, then the next unread |
@@ -122,18 +123,19 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `V` | Show the original in the reading pane (`V` or `Esc` again goes back to the article) |
 | `Shift+V` | Open the original, or the page shown, in your browser |
 | `C` | Copy the article's link, or the address of the page shown |
-| `Alt+Left` / `Alt+Right` | Back or forward in the page shown; back from the first page returns to the article |
+| `Shift+C` | Copy the article as a Markdown link, after the selected passage as a quote |
+| `Alt+Left` / `Alt+Right` | Back or forward through the articles you've read, leaving their read marks alone; in a page, back or forward in it |
 | `G` then `L` | Open a link in the article by typing part of it (`Shift+Enter` opens it in your browser) |
 | `I` | Show a picture full size: `+` and `-` zoom, the arrows pan, `J` and `K` step through the pictures, `Esc` puts it back. A click on a picture does the same |
 | `Ctrl+F` | Find words in the article, or in the page shown: `Enter` and `Shift+Enter` step through the matches, `Esc` goes back to where you were, `Ctrl+Enter` stays at the match |
 | `Ctrl` `+`, `-`, `0` | Larger, smaller or the usual reading size, kept between sessions |
 | `W` | Save to Readwise Reader or Raindrop (once connected) |
-| `Shift+W` | Save this article somewhere else, or to another Raindrop collection |
+| `Shift+W` | Save this article somewhere else, or to another Raindrop collection, or copy it as Markdown |
 | `F` | Fetch the full article through Miniflux |
 | `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
 | `/` | Search all articles (`Esc` clears it and goes back to the article you were reading) |
 | `Esc` | Close the page and go back to the article, even when the page has the keyboard. With one pane showing, go back a pane: the article to its list, the list to the sources |
-| `N` | Subscribe to a feed or a website |
+| `N` | Subscribe to a feed or a website: the site shown in the reader, or an address you copied |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |
 | `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, change server, integrations |
@@ -160,7 +162,9 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **The article** is sanitized before it is shown: an allow-list of tags and attributes, links only to `http`, `https` and `mailto`, and no scripts, styles, forms or frames. A YouTube or Vimeo embed becomes a link to the video. Images load in the background and are drawn no wider than the column.
 - **Pictures are kept** in `~/.cache/paper-reader`. Those in the articles listed download in the background before you open them, and thumbnails are kept once shown, so moving around is quick and what you've seen stays readable offline. The cache keeps the most recent 512 MB of pictures and 128 MB of thumbnails.
 - **Light and dark** follow the Omarchy theme, or Paper's own palette elsewhere. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
-- **Offline**, whatever has loaded stays readable. An action that fails, such as marking read, is undone and reported at the foot of the window, never silently dropped.
+- **Articles you've opened are kept** too, the last 300 or so, with the full text fetched with `F` and the pages of the list you read through. Paper opens on the article you left, and `G G` finds one you read yesterday, offline as well. Each Miniflux account has its own.
+- **Offline**, whatever has loaded stays readable. A mark or star waits on disk, as you made it, and goes to the same account once the server answers, even after a restart; only the field you changed is sent, so a star given on your phone meanwhile stays. **Mark All as Read** and saves to Readwise Reader or Raindrop are never sent later on their own: they fail and say so.
+- **Menus show their keys** at the end of each row, so the mouse teaches the keyboard.
 
 Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. They see Paper's light or dark as their preferred color scheme; on desktops that don't let an app choose its scheme, such as Hyprland, a switch with `D` reaches pages from the next start. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.
 

@@ -19,6 +19,7 @@ Entry Entry::fromJson(const QJsonObject &object) {
     entry.feedTitle = feed.value("title").toString();
     entry.categoryId = feed.value("category").toObject().value("id").toInteger();
     entry.siteUrl = feed.value("site_url").toString();
+    entry.commentsUrl = object.value("comments_url").toString();
     entry.title = ArticleHtml::decodeEntities(object.value("title").toString()).simplified();
     entry.url = object.value("url").toString();
     entry.author = object.value("author").toString();
@@ -41,6 +42,20 @@ Entry Entry::fromJson(const QJsonObject &object) {
     if (entry.thumbnail.isEmpty())
         entry.thumbnail = ArticleHtml::firstImage(entry.content, QUrl(entry.url));
     return entry;
+}
+
+QJsonObject Entry::toJson() const {
+    QJsonObject object{{"id", id}, {"feed_id", feedId}, {"title", title}, {"url", url}, {"author", author},
+                       {"content", content}, {"published_at", published.toString(Qt::ISODateWithMs)},
+                       {"reading_time", readingTime}, {"status", unread ? "unread" : "read"}, {"starred", starred},
+                       {"feed", QJsonObject{{"id", feedId}, {"title", feedTitle}, {"site_url", siteUrl},
+                                            {"category", QJsonObject{{"id", categoryId}}}}}};
+    if (!commentsUrl.isEmpty())
+        object.insert("comments_url", commentsUrl);
+    // The picture the list showed, so it shows again.
+    if (!thumbnail.isEmpty())
+        object.insert("enclosures", QJsonArray{QJsonObject{{"url", thumbnail}, {"mime_type", "image/*"}}});
+    return object;
 }
 
 Miniflux::Miniflux(QObject *parent) : QObject(parent) {}

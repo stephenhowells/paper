@@ -44,7 +44,10 @@ Next or previous source.
 Go to Unread, Starred or Today.
 .TP
 .B G G, Ctrl+P
-Go to any source by name.
+Go to any source, or an article opened lately, by name.
+.TP
+.B G F
+List the article's feed, with the article still open.
 .TP
 .B H  L
 Move between panes.
@@ -68,10 +71,13 @@ Mark all as read, with \fBZ\fR to undo.
 Show the original in the reader; \fBShift+V\fR opens it in your browser.
 .TP
 .B Alt+Left  Alt+Right
-Back or forward in a page shown in the reader.
+Back or forward through the articles read, or in a page shown in the reader.
 .TP
 .B C
 Copy the article's link, or the page's.
+.TP
+.B Shift+C
+Copy the article as a Markdown link, after the selection as a quote.
 .TP
 .B F
 The full article, or the feed's version.
@@ -90,7 +96,7 @@ Find in the article or page.
 Refresh.
 .TP
 .B N
-Subscribe.
+Subscribe: to the site shown in the reader, or to an address copied.
 .TP
 .B D
 Switch light and dark.
@@ -111,7 +117,8 @@ integration tokens are kept in the desktop's keyring instead when one is
 running and unlocked.
 .TP
 .I ~/.cache/paper-reader/
-Pictures, thumbnails, feed icons, the last list shown and your place in
-each article.
+Pictures, thumbnails, feed icons, the last list shown, your place in
+each article, the articles opened lately, and marks and stars made offline
+that are waiting to be sent, each account's in its own files.
 .SH SEE ALSO
 https://paper.stephen.im, https://miniflux.app

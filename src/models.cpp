@@ -1,4 +1,5 @@
 #include "models.h"
+#include <algorithm>
 
 QVariant SourceModel::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.row() >= m_rows.size())
@@ -120,6 +121,16 @@ void EntryModel::reset(const QList<Entry> &entries) {
     endResetModel();
     if (countChanges)
         emit countChanged();
+}
+
+void EntryModel::insert(int row, const Entry &entry) {
+    if (find(entry.id) >= 0)
+        return;
+    row = std::clamp<int>(row, 0, m_entries.size());
+    beginInsertRows({}, row, row);
+    m_entries.insert(row, entry);
+    endInsertRows();
+    emit countChanged();
 }
 
 void EntryModel::append(const QList<Entry> &entries) {

@@ -83,7 +83,7 @@ QJsonObject cachedFeed(const QJsonObject &feed) {
 QJsonObject cachedEntry(const QJsonObject &entry) {
     QJsonObject kept;
     for (const char *key : {"id", "feed_id", "title", "url", "author", "content", "published_at", "reading_time", "status",
-                            "starred"})
+                            "starred", "comments_url"})
         if (entry.contains(key))
             kept.insert(key, entry.value(key));
     QJsonArray pictures;
@@ -100,6 +100,8 @@ QJsonObject cachedEntry(const QJsonObject &entry) {
 // The startup cache's shape: an older one, or one written before only the
 // shown fields were kept, is never read.
 constexpr int StartVersion = 2;
+// Rows of the list kept for the next start: the first page and those read on to.
+constexpr int StartRowsKept = 150;
 
 // Waits for several calls and runs `done` once the last has answered.
 struct Join {
@@ -223,8 +225,14 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
     m_startTimer->setSingleShot(true);
     m_startTimer->setInterval(2000);
     connect(m_startTimer, &QTimer::timeout, this, &Backend::saveStart);
+    m_keptTimer = new QTimer(this);
+    m_keptTimer->setSingleShot(true);
+    m_keptTimer->setInterval(2500);
+    connect(m_keptTimer, &QTimer::timeout, this, &Backend::saveKept);
     loadPlaces();
     if (m_configured) {
+        loadKept();
+        loadPending();
         loadStart();
         QTimer::singleShot(0, this, &Backend::reload);
     }
@@ -233,6 +241,8 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
 Backend::~Backend() {
     if (m_placesDirty)
         savePlaces();
+    if (m_keptTimer->isActive())
+        saveKept();
     saveStart();
     delete m_ownedImages;
 }
@@ -325,6 +335,23 @@ void Backend::forgetAccount() {
     emit foldedChanged();
     QFile::remove(m_cacheDir + "/start.json");
     QDir(m_cacheDir + "/icons").removeRecursively();
+    // The last account's kept articles and waiting changes stay in its own
+    // files, for when it comes back, and leave this session.
+    if (m_keptTimer->isActive())
+        saveKept();
+    m_kept.clear();
+    for (qint64 id : std::as_const(m_keptFull)) {
+        m_fullContent.remove(id);
+        m_contentFeed.remove(id);
+        if (m_fullShown.remove(id))
+            m_feedContent.remove(id);
+    }
+    m_keptFull.clear();
+    m_history.clear();
+    m_historyAt = -1;
+    for (auto &writes : m_writes)
+        writes.removeIf([](QHash<qint64, Write>::iterator it) { return it->waiting; });
+    m_pendingOnDisk = false;
     // A token check still on its way was for that account.
     ++m_serviceRequest;
     const bool hadServices = !m_tokens.isEmpty() || !m_saveTarget.isEmpty() || !m_unavailable.isEmpty();
@@ -370,6 +397,10 @@ void Backend::adoptUser(qint64 id) {
     m_configUser = id;
     if (first && m_places.isEmpty())
         loadPlaces();
+    // This account's articles and changes, kept from when it was last here.
+    loadKept();
+    loadPending();
+    replayPending();
     if (!error.isEmpty())
         emit notice(error, true);
 }
@@ -448,6 +479,9 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         m_configUser = user;
         m_client.setServer(server.toString(), apiKey);
         m_userId = user;
+        loadKept();
+        loadPending();
+        replayPending();
         m_configured = true;
         emit configuredChanged();
         reload();
@@ -543,8 +577,11 @@ void Backend::reload() {
         return;
     if (m_userId == 0) {
         m_client.get("/me", {}, m_session, [this](const Miniflux::Reply &reply) {
-            if (check(reply, tr("Couldn't reach the server")))
+            if (check(reply, tr("Couldn't reach the server"))) {
                 adoptUser(reply.json.object().value("id").toInteger());
+                // The key is this account's still: what waited can go.
+                replayPending();
+            }
         });
     }
     m_lastLoad = QDateTime::currentDateTimeUtc();
@@ -557,6 +594,11 @@ bool Backend::check(const Miniflux::Reply &reply, const QString &action) {
     if (offline != m_offline) {
         m_offline = offline;
         emit offlineChanged();
+        // Back: what waited goes now, after this answer is handled.
+        if (!offline) {
+            m_pendingNoticed = false;
+            QMetaObject::invokeMethod(this, &Backend::replayPending, Qt::QueuedConnection);
+        }
     }
     if (reply.ok())
         return true;
@@ -881,10 +923,12 @@ void Backend::loadEntries(bool reset) {
             // Paging by offset can repeat a row when the list moved.
             if (!reset && m_entries.find(entry.id) >= 0)
                 continue;
-            // What the user asked for wins over what the server had.
-            if (auto it = m_writes[Read].constFind(entry.id); it != m_writes[Read].cend())
+            // What the user asked for wins over what the server had; a
+            // change kept from before counts once the account is confirmed.
+            const bool confirmed = m_userId != 0 && m_userId == m_configUser;
+            if (auto it = m_writes[Read].constFind(entry.id); it != m_writes[Read].cend() && (!it->waiting || confirmed))
                 entry.unread = it->wanted;
-            if (auto it = m_writes[Star].constFind(entry.id); it != m_writes[Star].cend())
+            if (auto it = m_writes[Star].constFind(entry.id); it != m_writes[Star].cend() && (!it->waiting || confirmed))
                 entry.starred = it->wanted;
             entry.feedIcon = m_icons.value(entry.feedId);
             if (!search.isEmpty())
@@ -925,7 +969,7 @@ void Backend::loadEntries(bool reset) {
         if (reset) {
             // A reload keeps the article that is open, when it is still
             // listed; another list starts with none.
-            const qint64 open = newView ? 0 : m_entryId;
+            const qint64 open = newView && !std::exchange(m_keepOpen, false) ? 0 : m_entryId;
             const QString shown = m_entryIndex >= 0 ? m_entries.at(m_entryIndex).content : QString();
             // The article being read stays, where it was, even when the
             // server's list no longer has it (read in Unread meanwhile, or
@@ -951,6 +995,16 @@ void Backend::loadEntries(bool reset) {
             m_total = m_entries.rowCount();
         } else {
             m_entries.append(page);
+            // The pages read on through stay with the first, for offline.
+            if (m_search.isEmpty() && m_startList.value("kind").toInt() == int(m_kind)
+                && m_startList.value("id").toInteger() == m_kindId) {
+                QJsonArray kept = m_startList.value("entries").toArray();
+                for (const QJsonValue &value : rows.toArray())
+                    if (kept.size() < StartRowsKept)
+                        kept.append(cachedEntry(value.toObject()));
+                m_startList.insert("entries", kept);
+                m_startTimer->start();
+            }
         }
         prefetchImages();
         emit loadingChanged();
@@ -972,6 +1026,7 @@ void Backend::selectSource(int row) {
 // The new list is named at once; its articles replace the old ones when
 // they arrive, and the old list comes back if they can't.
 void Backend::showList(Source::Kind kind, qint64 id, int index, const QString &search) {
+    m_keepOpen = false;
     m_pending = {kind, id, index, search};
     m_viewPending = true;
     m_advanceWanted = false;
@@ -1003,6 +1058,18 @@ void Backend::loadMore() {
 void Backend::selectEntry(int row) {
     if (row < 0 || row >= m_entries.rowCount() || row == m_entryIndex)
         return;
+    // A new way forward from here: what was retraced past is dropped.
+    const qint64 id = m_entries.at(row).id;
+    m_history.erase(m_history.begin() + (m_historyAt + 1), m_history.end());
+    if (m_history.isEmpty() || m_history.last() != id)
+        m_history.append(id);
+    m_historyAt = m_history.size() - 1;
+    openRow(row, true);
+}
+
+void Backend::openRow(int row, bool markRead) {
+    if (row < 0 || row >= m_entries.rowCount() || row == m_entryIndex)
+        return;
     // Space waiting on a page is for the article it left from.
     m_advanceWanted = false;
     m_entryIndex = row;
@@ -1010,8 +1077,10 @@ void Backend::selectEntry(int row) {
     showArticle();
     emit articleChanged();
     prefetchImages();
-    // Opening an article reads it.
-    if (m_entries.at(row).unread)
+    keepArticle(m_entryId);
+    m_startTimer->start();
+    // Opening an article reads it; retracing leaves it as it was.
+    if (markRead && m_entries.at(row).unread)
         change(row, Read, false);
     // The next page arrives before the reader reaches the end of this one.
     if (row >= m_entries.rowCount() - 5)
@@ -1034,6 +1103,17 @@ bool Backend::nextUnread() {
     return false;
 }
 
+namespace {
+// A story's discussion, when it is a web page of its own.
+QString discussion(const Entry &entry) {
+    const QUrl url(entry.commentsUrl);
+    if ((url.scheme() != "https" && url.scheme() != "http") || url.host().isEmpty())
+        return {};
+    return url.adjusted(QUrl::StripTrailingSlash) == QUrl(entry.url).adjusted(QUrl::StripTrailingSlash)
+               ? QString() : url.toString(QUrl::FullyEncoded);
+}
+} // namespace
+
 QVariantMap Backend::article() const {
     if (m_entryIndex < 0 || m_entryIndex >= m_entries.rowCount())
         return {};
@@ -1041,7 +1121,8 @@ QVariantMap Backend::article() const {
     return {{"id", entry.id},           {"title", entry.title},     {"feed", entry.feedTitle},
             {"feedIcon", entry.feedIcon},
             {"author", entry.author},   {"published", entry.published}, {"url", entry.url},
-            {"unread", entry.unread},   {"starred", entry.starred}, {"readingTime", entry.readingTime}};
+            {"unread", entry.unread},   {"starred", entry.starred}, {"readingTime", entry.readingTime},
+            {"feedId", entry.feedId},   {"comments", discussion(entry)}};
 }
 
 void Backend::clearArticle() {
@@ -1107,7 +1188,11 @@ void Backend::change(int row, Field field, bool value) {
         it = m_writes[field].insert(entry.id, {entry, now, now, false});
     }
     it->wanted = value;
+    // Changed again while waiting: tried now, and kept as the latest wish.
+    const bool waited = std::exchange(it->waiting, false);
     setFlag(field, entry, value);
+    if (waited || m_pendingOnDisk)
+        storePending();
     send(field, entry.id);
 }
 
@@ -1121,6 +1206,9 @@ void Backend::whenWritesSettle(std::function<void()> then) {
 void Backend::writesSettled() {
     if (m_sending > 0 || m_bulk)
         return;
+    // Changes made offline have reached the server: its counts now have them.
+    if (std::exchange(m_synced, false))
+        loadSources();
     if (std::exchange(m_moreWanted, false))
         loadEntries(false);
     const auto waiting = std::exchange(m_afterWrites, {});
@@ -1137,9 +1225,13 @@ void Backend::send(Field field, qint64 id) {
         m_writes[field].erase(it);
         if (!m_writes[Read].contains(id) && !m_writes[Star].contains(id))
             m_flags.remove(id);
+        if (m_pendingOnDisk)
+            storePending();
         writesSettled();
         return;
     }
+    if (it->waiting)
+        return;
     it->sending = true;
     ++m_sending;
     ++m_writeEpoch;
@@ -1156,6 +1248,21 @@ void Backend::send(Field field, qint64 id) {
             return;
         }
         it->sending = false;
+        // The server can't be reached: the change waits on disk, as made,
+        // and goes once it can. Nothing is put back.
+        if (reply.unreachable) {
+            it->waiting = true;
+            it->replay = false;
+            if (!m_offline) {
+                m_offline = true;
+                emit offlineChanged();
+            }
+            storePending();
+            if (!std::exchange(m_pendingNoticed, true))
+                emit notice(tr("You're offline. Paper will send your changes when it's back."), false);
+            writesSettled();
+            return;
+        }
         const QString action = field == Read ? (value ? tr("Couldn't mark as unread") : tr("Couldn't mark as read"))
                                              : (value ? tr("Couldn't star the article") : tr("Couldn't unstar the article"));
         // Miniflux answers an update with 204 and nothing else.
@@ -1177,6 +1284,8 @@ void Backend::send(Field field, qint64 id) {
         if (filtered && shown == m_shownGeneration && it->confirmed != value)
             m_departed += value ? -1 : 1;
         it->confirmed = value;
+        if (std::exchange(it->replay, false))
+            m_synced = true;
         cacheFlags({id}, field, value);
         send(field, id);
     });
@@ -1585,6 +1694,7 @@ void Backend::showContent(qint64 id, bool full) {
         showArticle();
         emit articleChanged();
     }
+    keepArticle(id);
 }
 
 int Backend::discover(const QString &url) {
@@ -2916,7 +3026,8 @@ QString Backend::linkedPage() const {
     if (m_entryIndex < 0)
         return {};
     const Entry &entry = m_entries.at(m_entryIndex);
-    if (!m_openLinks.contains(entry.feedId))
+    // Offline, the text it has beats a page that can't load.
+    if (!m_openLinks.contains(entry.feedId) || m_offline)
         return {};
     const QUrl url(entry.url);
     if (url.scheme() != "https" && url.scheme() != "http")
@@ -3008,10 +3119,37 @@ void Backend::loadStart() {
         for (const QJsonValue &value : list.value("entries").toArray()) {
             Entry entry = Entry::fromJson(value.toObject());
             entry.feedIcon = m_icons.value(entry.feedId);
+            // Changes still waiting for the server, and the version chosen.
+            if (auto it = m_writes[Read].constFind(entry.id); it != m_writes[Read].cend())
+                entry.unread = it->wanted;
+            if (auto it = m_writes[Star].constFind(entry.id); it != m_writes[Star].cend())
+                entry.starred = it->wanted;
+            if (m_fullShown.contains(entry.id)) {
+                m_feedContent.insert(entry.id, entry.content);
+                entry.content = m_fullContent.value(entry.id);
+            }
             entries.append(entry);
         }
         m_entries.reset(entries);
         m_total = entries.size();
+        // The article that was open opens again, kept even if the list
+        // no longer has it; shown once the window is there.
+        if (const qint64 open = list.value("open").toInteger(); open != 0) {
+            if (m_entries.find(open) < 0)
+                showKept(open);
+            if (const int row = m_entries.find(open); row >= 0) {
+                m_entryIndex = row;
+                m_entryId = open;
+                m_history = {open};
+                m_historyAt = 0;
+                QTimer::singleShot(0, this, [this, open] {
+                    if (m_entryId == open && m_entryIndex >= 0) {
+                        showArticle();
+                        emit articleChanged();
+                    }
+                });
+            }
+        }
     }
     // Still on its way from the server.
     m_loading = true;
@@ -3028,6 +3166,14 @@ void Backend::cacheFlags(const QSet<qint64> &ids, Field field, bool value) {
         field == Read ? entry.insert("status", value ? "unread" : "read") : entry.insert("starred", value);
         entries.replace(i, entry);
         changed = true;
+    }
+    for (QJsonObject &article : m_kept) {
+        QJsonObject entry = article.value("entry").toObject();
+        if (!ids.contains(entry.value("id").toInteger()))
+            continue;
+        field == Read ? entry.insert("status", value ? "unread" : "read") : entry.insert("starred", value);
+        article.insert("entry", entry);
+        m_keptTimer->start();
     }
     if (!changed)
         return;
@@ -3048,7 +3194,307 @@ void Backend::saveStart() {
                                    {"error", row.error}, {"disabled", row.disabled}, {"hidden", row.hidden}});
     if (sources.size() < 3)
         return;
+    // The article open, to open again.
+    QJsonObject list = m_startList;
+    if (m_entryIndex >= 0)
+        list.insert("open", m_entryId);
     writePrivate(startFile(m_cacheDir), json({{"version", StartVersion}, {"server", m_client.server().toString()},
                                               {"user", m_configUser}, {"sources", sources}, {"feeds", m_startFeeds},
-                                              {"list", m_startList}}));
+                                              {"list", list}}));
+}
+
+namespace {
+// Articles kept for offline reading: enough for weeks, and a bound on the
+// text, since a full article can be long.
+constexpr int KeptArticles = 300;
+constexpr qsizetype KeptText = 24 * 1024 * 1024;
+constexpr int KeptVersion = 1;
+constexpr int PendingVersion = 1;
+} // namespace
+
+QString Backend::accountFile(const QString &name) const {
+    if (m_configUser == 0 || !m_client.hasServer())
+        return {};
+    const QByteArray account = (m_client.server().toString() + '#' + QString::number(m_configUser)).toUtf8();
+    return m_cacheDir + '/' + name + '-' + QCryptographicHash::hash(account, QCryptographicHash::Sha256).toHex().left(16) + ".json";
+}
+
+// This account's, and only for its server: the file name says whose, and
+// what is inside says it again.
+void Backend::loadKept() {
+    m_kept.clear();
+    QFile file(accountFile("articles"));
+    if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+    if (saved.value("version").toInt() != KeptVersion || saved.value("server").toString() != m_client.server().toString()
+        || saved.value("user").toInteger() != m_configUser)
+        return;
+    for (const QJsonValue &value : saved.value("articles").toArray()) {
+        const QJsonObject article = value.toObject();
+        const QJsonObject entry = article.value("entry").toObject();
+        const qint64 id = entry.value("id").toInteger();
+        if (id == 0)
+            continue;
+        m_kept.append(article);
+        // The full text fetched with F reads offline too, as it was shown.
+        const QString full = article.value("full").toString();
+        if (full.isEmpty() || m_fullContent.contains(id))
+            continue;
+        m_fullContent.insert(id, full);
+        m_contentFeed.insert(id, entry.value("feed_id").toInteger());
+        m_keptFull.insert(id);
+        if (article.value("fullShown").toBool())
+            m_fullShown.insert(id);
+    }
+}
+
+void Backend::saveKept() {
+    m_keptTimer->stop();
+    const QString path = accountFile("articles");
+    if (path.isEmpty())
+        return;
+    QJsonArray articles;
+    for (const QJsonObject &article : std::as_const(m_kept))
+        articles.append(article);
+    writePrivate(path, json({{"version", KeptVersion}, {"server", m_client.server().toString()},
+                             {"user", m_configUser}, {"articles", articles}}));
+}
+
+// The article as the reader has it: the feed's version, the full text
+// when fetched, and which one shows. The newest comes first.
+void Backend::keepArticle(qint64 id) {
+    const int row = m_entries.find(id);
+    if (row < 0 || m_configUser == 0)
+        return;
+    Entry entry = m_entries.at(row);
+    const bool fullShown = m_fullShown.contains(id);
+    if (fullShown)
+        entry.content = m_feedContent.value(id);
+    entry.matched.clear();
+    QJsonObject article{{"entry", entry.toJson()}, {"t", double(QDateTime::currentSecsSinceEpoch())}};
+    if (m_fullContent.contains(id)) {
+        article.insert("full", m_fullContent.value(id));
+        article.insert("fullShown", fullShown);
+    }
+    m_kept.removeIf([id](const QJsonObject &kept) { return kept.value("entry").toObject().value("id").toInteger() == id; });
+    m_kept.prepend(article);
+    qsizetype text = 0;
+    for (int i = 0; i < m_kept.size(); ++i) {
+        text += m_kept.at(i).value("entry").toObject().value("content").toString().size()
+                + m_kept.at(i).value("full").toString().size();
+        if (i >= KeptArticles || (i > 0 && text > KeptText)) {
+            m_kept.resize(i);
+            break;
+        }
+    }
+    m_keptTimer->start();
+}
+
+// Each change as wished, by account, article and field: the value, never a
+// toggle, so sending it twice does no harm and a star given elsewhere to
+// another field stays.
+void Backend::storePending() {
+    const QString path = accountFile("pending");
+    if (path.isEmpty())
+        return;
+    QJsonArray writes;
+    for (const Field field : {Read, Star}) {
+        for (auto it = m_writes[field].cbegin(); it != m_writes[field].cend(); ++it) {
+            if (it->wanted == it->confirmed)
+                continue;
+            Entry entry = it->entry;
+            entry.content.clear();
+            writes.append(QJsonObject{{"id", it.key()}, {"field", field == Read ? "read" : "star"},
+                                      {"value", it->wanted}, {"confirmed", it->confirmed}, {"entry", entry.toJson()}});
+        }
+    }
+    m_pendingOnDisk = !writes.isEmpty();
+    if (!m_pendingOnDisk) {
+        QFile::remove(path);
+        return;
+    }
+    writePrivate(path, json({{"version", PendingVersion}, {"server", m_client.server().toString()},
+                             {"user", m_configUser}, {"writes", writes}}));
+}
+
+void Backend::loadPending() {
+    QFile file(accountFile("pending"));
+    if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+    if (saved.value("version").toInt() != PendingVersion || saved.value("server").toString() != m_client.server().toString()
+        || saved.value("user").toInteger() != m_configUser)
+        return;
+    for (const QJsonValue &value : saved.value("writes").toArray()) {
+        const QJsonObject write = value.toObject();
+        const qint64 id = write.value("id").toInteger();
+        const QString name = write.value("field").toString();
+        if (id == 0 || (name != "read" && name != "star"))
+            continue;
+        const Field field = name == "read" ? Read : Star;
+        // A wish made since, in this session, is newer.
+        if (m_writes[field].contains(id))
+            continue;
+        Write kept{Entry::fromJson(write.value("entry").toObject()), write.value("confirmed").toBool(),
+                   write.value("value").toBool(), false, true, false};
+        m_writes[field].insert(id, kept);
+        QPair<bool, bool> flags = m_flags.value(id, qMakePair(kept.entry.unread, kept.entry.starred));
+        (field == Read ? flags.first : flags.second) = kept.wanted;
+        m_flags.insert(id, flags);
+        m_pendingOnDisk = true;
+    }
+}
+
+// Only to the account the changes were made in, once the server has said
+// the key is still that account's.
+void Backend::replayPending() {
+    if (m_userId == 0 || m_userId != m_configUser || m_bulk)
+        return;
+    for (const Field field : {Read, Star}) {
+        QList<qint64> ids;
+        for (auto it = m_writes[field].begin(); it != m_writes[field].end(); ++it) {
+            if (it->waiting) {
+                it->waiting = false;
+                it->replay = true;
+                ids.append(it.key());
+                // On screen again, over a list the server sent meanwhile.
+                if (const int row = m_entries.find(it.key()); row >= 0)
+                    field == Read ? m_entries.setUnread(row, it->wanted) : m_entries.setStarred(row, it->wanted);
+            }
+        }
+        for (qint64 id : std::as_const(ids))
+            send(field, id);
+    }
+}
+
+int Backend::pendingChanges() const {
+    int count = 0;
+    for (const auto &writes : m_writes)
+        for (const Write &write : writes)
+            count += write.waiting ? 1 : 0;
+    return count;
+}
+
+// A kept article put in the list shown, beside the one open, when it isn't
+// there: one row more than the server's list, so paging still counts right.
+bool Backend::showKept(qint64 id) {
+    if (m_entries.find(id) >= 0)
+        return true;
+    const auto kept = std::find_if(m_kept.cbegin(), m_kept.cend(), [id](const QJsonObject &article) {
+        return article.value("entry").toObject().value("id").toInteger() == id;
+    });
+    if (kept == m_kept.cend())
+        return false;
+    Entry entry = Entry::fromJson(kept->value("entry").toObject());
+    entry.feedIcon = m_icons.value(entry.feedId);
+    if (auto it = m_writes[Read].constFind(id); it != m_writes[Read].cend())
+        entry.unread = it->wanted;
+    if (auto it = m_writes[Star].constFind(id); it != m_writes[Star].cend())
+        entry.starred = it->wanted;
+    if (m_fullShown.contains(id)) {
+        m_feedContent.insert(id, entry.content);
+        entry.content = m_fullContent.value(id);
+    }
+    m_entries.insert(m_entryIndex + 1, entry);
+    if (m_entryIndex >= 0 && m_entries.find(m_entryId) != m_entryIndex)
+        m_entryIndex = m_entries.find(m_entryId);
+    ++m_departed;
+    ++m_total;
+    return true;
+}
+
+bool Backend::retrace(int step) {
+    if (step == 0)
+        return false;
+    const int dir = step > 0 ? 1 : -1;
+    int at = m_historyAt + dir;
+    while (at >= 0 && at < m_history.size()) {
+        const qint64 id = m_history.at(at);
+        if (id == m_entryId) {
+            at += dir;
+            continue;
+        }
+        if (showKept(id)) {
+            m_historyAt = at;
+            openRow(m_entries.find(id), false);
+            return true;
+        }
+        // Gone from the cache and the list: passed over, and forgotten.
+        m_history.removeAt(at);
+        if (dir < 0) {
+            --at;
+            --m_historyAt;
+        }
+    }
+    return false;
+}
+
+QVariantList Backend::recentArticles() const {
+    QVariantList list;
+    for (const QJsonObject &article : m_kept) {
+        const QJsonObject entry = article.value("entry").toObject();
+        const qint64 feed = entry.value("feed_id").toInteger();
+        list.append(QVariantMap{{"id", entry.value("id").toInteger()},
+                                {"title", entry.value("title").toString()},
+                                {"feed", entry.value("feed").toObject().value("title").toString()},
+                                {"feedIcon", m_icons.value(feed)}});
+        if (list.size() >= 60)
+            break;
+    }
+    return list;
+}
+
+void Backend::openRecent(qint64 id) {
+    if (id == m_entryId && m_entryIndex >= 0)
+        return;
+    if (!showKept(id))
+        return;
+    m_history.erase(m_history.begin() + (m_historyAt + 1), m_history.end());
+    m_history.append(id);
+    m_historyAt = m_history.size() - 1;
+    openRow(m_entries.find(id), false);
+}
+
+void Backend::showArticleFeed() {
+    if (m_entryIndex < 0)
+        return;
+    const qint64 feed = m_entries.at(m_entryIndex).feedId;
+    const int row = m_sources.find(Source::Feed, feed);
+    const View shown = m_viewPending ? m_pending : shownView();
+    if (row < 0 || (shown.kind == Source::Feed && shown.id == feed && shown.search.isEmpty()))
+        return;
+    showList(Source::Feed, feed, row, {});
+    m_keepOpen = true;
+}
+
+void Backend::copyMarkdown(const QString &selection) {
+    if (m_entryIndex < 0)
+        return;
+    const Entry &entry = m_entries.at(m_entryIndex);
+    QString title = entry.title.isEmpty() ? entry.url : entry.title;
+    title.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
+    QString url = QUrl(entry.url).toString(QUrl::FullyEncoded);
+    url.replace('(', "%28").replace(')', "%29");
+    const QString link = url.isEmpty() ? title : QStringLiteral("[%1](%2)").arg(title, url);
+    QString text = link;
+    const QString quote = selection.trimmed();
+    if (!quote.isEmpty()) {
+        static const QRegularExpression lineBreak(QStringLiteral("\\R"));
+        QStringList lines;
+        for (const QString &line : quote.split(lineBreak))
+            lines.append(line.trimmed().isEmpty() ? QStringLiteral(">") : "> " + line.trimmed());
+        text = lines.join('\n') + "\n\n" + QChar(0x2014) + ' ' + link
+               + (entry.feedTitle.isEmpty() ? QString() : ", " + entry.feedTitle);
+    }
+    QGuiApplication::clipboard()->setText(text);
+    emit notice(quote.isEmpty() ? tr("Link copied as Markdown.") : tr("Passage copied as Markdown."), false);
+}
+
+QString Backend::clipboardAddress() const {
+    const QString text = QGuiApplication::clipboard()->text().trimmed();
+    if (text.isEmpty() || text.size() > 2048 || text.contains(QRegularExpression(QStringLiteral("\\s"))))
+        return {};
+    const QUrl url(text, QUrl::StrictMode);
+    return (url.scheme() == "https" || url.scheme() == "http") && !url.host().isEmpty() ? text : QString();
 }

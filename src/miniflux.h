@@ -22,6 +22,8 @@ struct Entry {
     QString url;
     // The publisher's site, as the feed names it.
     QString siteUrl;
+    // Where the story is discussed (Hacker News, a forum), when the feed says.
+    QString commentsUrl;
     QString author;
     QString content;
     QString excerpt;
@@ -35,6 +37,8 @@ struct Entry {
     bool starred = false;
 
     static Entry fromJson(const QJsonObject &object);
+    // Back to Miniflux's shape, with what fromJson reads, for keeping.
+    QJsonObject toJson() const;
 };
 
 // Talks to a Miniflux server's REST API (https://miniflux.app/docs/api.html).
