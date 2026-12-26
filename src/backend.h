@@ -394,10 +394,22 @@ private:
         bool waiting = false;
         // Sent again after waiting; its answer means the counts are stale.
         bool replay = false;
+        // The server may have changed since `confirmed` was true of it (the
+        // write never arrived, or waited for the account): the wish is sent
+        // even when it matches.
+        bool uncertain = false;
     };
     void change(int row, Field field, bool value);
     void openRow(int row, bool markRead);
-    void send(Field field, qint64 id);
+    // Sends the writes named, together where they want the same value,
+    // once the server has said the key is still the account's.
+    void send(Field field, const QList<qint64> &ids);
+    bool verified() const { return m_userId != 0 && m_userId == m_configUser; }
+    // Asks the server whose the key is, when that isn't known yet.
+    void verify();
+    bool m_verifying = false;
+    // Refuses a bulk mark while single ones wait: it would run ahead of them.
+    bool bulkBlocked(bool replay);
     // Holds quitting until a write or export in flight has finished.
     std::shared_ptr<void> hold();
     void adjustCounts(const Entry &entry, QPair<bool, bool> before, QPair<bool, bool> after);
@@ -444,12 +456,16 @@ private:
     // have left its filter since (read in Unread, unstarred in Starred).
     int m_total = 0;
     int m_departed = 0;
+    // Rows put in the list from history or kept open over a reload: not
+    // the server's, so they never count toward where the next page starts.
+    QSet<qint64> m_insertedRows;
     QHash<qint64, Write> m_writes[2];
     int m_sending = 0;
     bool m_moreWanted = false;
     bool m_advanceWanted = false;
     int m_held = 0;
     bool m_quitting = false;
+    bool m_quitWarned = false;
     // The list last loaded: a new one shows once its articles arrive, and
     // if they can't, this one comes back.
     // The list asked for, while the one shown (m_kind, m_kindId, m_search,
@@ -578,6 +594,8 @@ private:
     // Places in articles, by entry id, with the server they belong to,
     // written to the cache a moment after they change and on quitting.
     QString m_cacheDir;
+    // Where what must survive a cleared cache lives: changes not yet sent.
+    QString m_stateDir;
     QJsonObject m_places;
     QTimer *m_placesTimer = nullptr;
     bool m_placesDirty = false;
@@ -594,8 +612,9 @@ private:
     QTimer *m_startTimer = nullptr;
     void loadStart();
     void saveStart();
-    // A cache file of this account's alone, or empty before it is known.
-    QString accountFile(const QString &name) const;
+    // A file of this account's alone, in the cache or in app state, or
+    // empty before the account is known.
+    QString accountFile(const QString &name, const QString &dir) const;
     // Articles opened, newest first, with their full text when fetched:
     // what stays readable offline and what Recently opened lists.
     QList<QJsonObject> m_kept;
@@ -604,12 +623,16 @@ private:
     void loadKept();
     void saveKept();
     void keepArticle(qint64 id);
+    // Fresh confirmed flags from the server, into the kept copies.
+    void refreshKept(const QJsonArray &rows);
     // Writes the server couldn't be reached for, until it can.
     bool m_pendingOnDisk = false;
+    // The last attempt to keep them on disk failed.
+    bool m_pendingUnsaved = false;
     bool m_pendingNoticed = false;
     bool m_synced = false;
     void loadPending();
-    void storePending();
+    bool storePending();
     void replayPending();
     // The articles opened this session, and where retracing is in them.
     QList<qint64> m_history;

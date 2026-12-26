@@ -61,6 +61,8 @@ public:
     bool signIn = false;
     // Holds every answer back this long, to test what arrives late.
     int delayMs = 0;
+    // Holds the answer to /v1/me this long: who the key is, still unknown.
+    int meDelayMs = 0;
     // Never answers for a picture, as one still on its way.
     bool holdPictures = false;
     // Holds entry updates this long before applying them, as a busy server
@@ -287,7 +289,7 @@ private:
         const QByteArray message = "HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: " + type
                                    + "\r\nContent-Length: " + QByteArray::number(response.size()) + "\r\n" + extra
                                    + "Connection: close\r\n\r\n" + response;
-        QTimer::singleShot(delayMs, socket, [socket, message] {
+        QTimer::singleShot(url.path() == "/v1/me" ? delayMs + meDelayMs : delayMs, socket, [socket, message] {
             socket->write(message);
             socket->disconnectFromHost();
         });

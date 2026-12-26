@@ -82,6 +82,7 @@
   "Couldn't find %1.": "Couldn't find %1.",
   "Couldn't import the subscriptions": "Couldn't import the subscriptions",
   "Couldn't keep %1 private, so the key wasn't saved.": "Couldn't keep %1 private, so the key wasn't saved.",
+  "Couldn't keep your changes on disk. They'll be lost if Paper quits before it's back online.": "Couldn't keep your changes on disk. They'll be lost if Paper quits before it's back online.",
   "Couldn't load the articles": "Couldn't load the articles",
   "Couldn't load the subscriptions": "Couldn't load the subscriptions",
   "Couldn't mark as read": "Couldn't mark as read",
@@ -195,7 +196,9 @@
   "OPML files": "OPML files",
   "Page down, then the next unread": "Page down, then the next unread",
   "Page up": "Page up",
+  "Paper is offline, so nothing was marked. Try again once it's back.": "Paper is offline, so nothing was marked. Try again once it's back.",
   "Paper is still saving changes to the current server. Try again in a moment.": "Paper is still saving changes to the current server. Try again in a moment.",
+  "Paper is still sending earlier changes. Try again in a moment.": "Paper is still sending earlier changes. Try again in a moment.",
   "Paper reads the feeds on your Miniflux server.": "Paper reads the feeds on your Miniflux server.",
   "Passage copied as Markdown.": "Passage copied as Markdown.",
   "Paste a feed, or any page of a website, and Paper finds its feeds.": "Paste a feed, or any page of a website, and Paper finds its feeds.",
@@ -286,6 +289,7 @@
   "Yesterday": "Yesterday",
   "You're offline. Paper will send your changes when it's back.": "You're offline. Paper will send your changes when it's back.",
   "Your Miniflux key is in the desktop's keyring, which isn't open. Unlock it and open Paper again, or connect once more to keep the key in Paper's own file.": "Your Miniflux key is in the desktop's keyring, which isn't open. Unlock it and open Paper again, or connect once more to keep the key in Paper's own file.",
+  "Your offline changes couldn't be saved and will be lost. Press Q again to quit anyway.": "Your offline changes couldn't be saved and will be lost. Press Q again to quit anyway.",
   "“%1”": "“%1”",
   "“%1” is already in Reader.": "“%1” is already in Reader."
 }

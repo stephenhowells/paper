@@ -1291,7 +1291,7 @@ private slots:
             QVERIFY(!backend->entries()->at(1).unread);
             QCOMPARE(notices.size(), 1);
             QVERIFY(!notices[0][1].toBool());
-            QVERIFY(QDir(dir.filePath("cache")).entryList({"pending-*.json"}).size() == 1);
+            QVERIFY(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size() == 1);
         }
         QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
 
@@ -1317,7 +1317,7 @@ private slots:
             QVERIFY(backend.entries()->at(backend.entries()->find(id)).unread);
         }
         QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
-        QCOMPARE(QDir(dir.filePath("cache")).entryList({"pending-*.json"}).size(), 1);
+        QCOMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 1);
 
         // Back to the first account, starred meanwhile on a phone.
         server.userId = 7;
@@ -1327,8 +1327,199 @@ private slots:
             QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
             QVERIFY(server.find(id)->value("starred").toBool());
             QTRY_COMPARE(backend.pendingChanges(), 0);
-            QTRY_COMPARE(QDir(dir.filePath("cache")).entryList({"pending-*.json"}).size(), 0);
+            QTRY_COMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 0);
         }
+    }
+
+    // Another account behind the key: nothing of the first one's stays on
+    // screen, not even the article that was open, nor answers that raced
+    // the check.
+    void anotherAccountLeavesNoArticleBehind() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        qint64 id = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_VERIFY(readJson(config).contains("user_id"));
+            backend->selectEntry(0);
+            id = backend->entries()->at(0).id;
+            backend->fetchFullContent();
+            QTRY_COMPARE(backend->entries()->at(0).content, server.fullContent);
+            QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
+        }
+        // The lists come before the server says whose the key is.
+        server.userId = 8;
+        server.meDelayMs = 400;
+        Backend backend(config);
+        QCOMPARE(backend.article().value("id").toLongLong(), id);
+        QTRY_COMPARE(readJson(config).value("user_id").toInteger(), qint64(8));
+        QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+        QTest::qWait(300);
+        QCOMPARE(backend.entryIndex(), -1);
+        QVERIFY(backend.article().value("id").toLongLong() == 0);
+        QCOMPARE(backend.entries()->find(id), -1);
+        for (const Entry &entry : backend.entries()->entries())
+            QVERIFY(entry.content != server.fullContent);
+        QVERIFY(backend.recentArticles().isEmpty());
+    }
+
+    // A mark made from the cache before the server has said whose the key
+    // is waits for it, and never goes to another account.
+    void freshChangesWaitForTheAccount() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        qint64 id = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_VERIFY(readJson(config).contains("user_id"));
+            QVERIFY(backend->entries()->at(1).unread);
+            id = backend->entries()->at(1).id;
+        }
+        server.meDelayMs = 800;
+        {
+            Backend backend(config);
+            QVERIFY(backend.entries()->find(id) >= 0);
+            server.requests.clear();
+            backend.selectEntry(backend.entries()->find(id));
+            backend.toggleStar();
+            QTest::qWait(400);
+            QVERIFY(server.requests.filter("PUT /v1/entries").isEmpty());
+            QCOMPARE(backend.pendingChanges(), 2);
+            // Still as made on screen, over the list the server sent.
+            QVERIFY(!backend.entries()->at(backend.entries()->find(id)).unread);
+            QTRY_COMPARE(server.find(id)->value("status").toString(), QString("read"));
+            QTRY_VERIFY(server.find(id)->value("starred").toBool());
+            QTRY_COMPARE(backend.pendingChanges(), 0);
+        }
+        server.find(id)->insert("status", "unread");
+        server.find(id)->insert("starred", false);
+        server.userId = 8;
+        server.requests.clear();
+        {
+            Backend backend(config);
+            QCOMPARE(backend.article().value("id").toLongLong(), id);
+            backend.toggleStar();
+            QTRY_COMPARE(readJson(config).value("user_id").toInteger(), qint64(8));
+            QTRY_VERIFY(!backend.loading());
+            QTest::qWait(300);
+            QVERIFY(server.requests.filter("PUT /v1/entries").isEmpty());
+            QVERIFY(!server.find(id)->value("starred").toBool());
+            QCOMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 1);
+        }
+    }
+
+    // After the server couldn't be reached, what it had is no longer known:
+    // a change taken back is still sent, as the latest wish.
+    void aChangeTakenBackOfflineStillGoes() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QTRY_VERIFY(readJson(dir.filePath("config.json")).contains("user_id"));
+        const qint64 id = backend->entries()->at(1).id;
+        server.down = true;
+        backend->selectEntry(1);
+        QTRY_COMPARE(backend->pendingChanges(), 1);
+        // Read on a phone meanwhile; marked unread again here.
+        server.find(id)->insert("status", "read");
+        backend->toggleRead();
+        QTRY_COMPARE(backend->pendingChanges(), 1);
+        QCOMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 1);
+        server.down = false;
+        backend->refresh();
+        QTRY_COMPARE(server.find(id)->value("status").toString(), QString("unread"));
+        QTRY_COMPARE(backend->pendingChanges(), 0);
+        QTRY_COMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 0);
+    }
+
+    // Mark All never runs ahead of marks still waiting; a waiting mark the
+    // server refuses goes from memory and disk alike.
+    void bulkMarksWaitAndRefusedChangesGo() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        qint64 id = 0;
+        int unread = 0;
+        {
+            auto backend = connected(server, dir);
+            QVERIFY(backend);
+            QTRY_VERIFY(readJson(config).contains("user_id"));
+            id = backend->entries()->at(1).id;
+            server.down = true;
+            backend->selectEntry(1);
+            QTRY_COMPARE(backend->pendingChanges(), 1);
+            for (const QJsonObject &entry : server.entries)
+                unread += entry.value("status").toString() == "unread";
+            QSignalSpy notices(backend.get(), &Backend::notice);
+            backend->markAllRead(backend->listKey());
+            QTRY_VERIFY(!notices.isEmpty());
+            QVERIFY(notices.last()[1].toBool());
+            QVERIFY(!backend->undoable());
+
+            server.down = false;
+            server.failWrites = true;
+            backend->reload();
+            QTRY_COMPARE(backend->pendingChanges(), 0);
+            QTRY_COMPARE(QDir(dir.filePath("state")).entryList({"pending-*.json"}).size(), 0);
+            QTRY_VERIFY(backend->entries()->at(backend->entries()->find(id)).unread);
+        }
+        server.failWrites = false;
+        {
+            Backend backend(config);
+            QTRY_VERIFY(!backend.loading() && backend.entries()->rowCount() > 0);
+            QTest::qWait(300);
+        }
+        int still = 0;
+        for (const QJsonObject &entry : server.entries)
+            still += entry.value("status").toString() == "unread";
+        QCOMPARE(still, unread);
+        QCOMPARE(server.find(id)->value("status").toString(), QString("unread"));
+    }
+
+    // An article opened from history is not one of the list's: starring it
+    // never moves where the next page starts.
+    void historyRowsLeavePagingAlone() {
+        FakeMiniflux server;
+        server.seed();
+        for (int i = 0; i < 60; ++i)
+            server.entries.append(server.entry(1000 + i, server.feeds[0], QStringLiteral("Starred %1").arg(i),
+                                               QDateTime::currentDateTimeUtc().addDays(-30 - i), false, true));
+        // Older than every starred one, unread, and not starred.
+        server.entries.append(server.entry(2000, server.feeds[0], "An old one",
+                                           QDateTime::currentDateTimeUtc().addDays(-365), true, false));
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        QTRY_VERIFY(readJson(dir.filePath("config.json")).contains("user_id"));
+        backend->selectEntry(backend->entries()->find(2000));
+        QTRY_COMPARE(server.find(2000)->value("status").toString(), QString("read"));
+        backend->selectSource(1); // Starred
+        QTRY_VERIFY(!backend->loading() && backend->listTitle() == "Starred");
+        QCOMPARE(backend->entries()->rowCount(), 50);
+        backend->openRecent(2000);
+        QCOMPARE(backend->article().value("id").toLongLong(), qint64(2000));
+        backend->toggleStar();
+        QTRY_VERIFY(server.find(2000)->value("starred").toBool());
+        QTRY_VERIFY(backend->canLoadMore());
+        server.requests.clear();
+        backend->loadMore();
+        QTRY_VERIFY(!backend->loading() && !backend->canLoadMore());
+        QCOMPARE(server.requests.filter("offset=50").size(), 1);
+        QSet<qint64> ids;
+        for (const Entry &entry : backend->entries()->entries())
+            ids.insert(entry.id);
+        QCOMPARE(ids.size(), backend->entries()->rowCount());
+        for (const QJsonObject &entry : server.entries)
+            if (entry.value("starred").toBool())
+                QVERIFY2(ids.contains(entry.value("id").toInteger()), qPrintable(entry.value("title").toString()));
     }
 
     // Articles opened stay readable offline as they were shown, full text
@@ -2616,6 +2807,20 @@ private slots:
         QTRY_COMPARE(view->property("title").toString(), "Original " + QString::number(backend.article().value("id").toLongLong()));
         QTRY_VERIFY(!column->isVisible());
 
+        // N offers the page's site, never its path, and asks the server
+        // nothing until Return.
+        server.requests.clear();
+        auto *subscribe = window->findChild<QObject *>("subscribeDialog");
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(subscribe->property("opened").toBool());
+        QCOMPARE(item(window->contentItem(), "subscribeField")->property("text").toString(),
+                 QUrl(original).adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment).toString());
+        QTest::qWait(200);
+        QVERIFY(server.requests.filter("discover").isEmpty());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!subscribe->property("visible").toBool());
+        QVERIFY(reader->property("browsing").toBool());
+
         // A page with the keyboard still lets the pane keys through, and
         // Esc closes it and gives the keyboard back.
         QMetaObject::invokeMethod(view, "forceActiveFocus");
@@ -3464,12 +3669,14 @@ private slots:
         QTRY_VERIFY(QGuiApplication::clipboard()->text().startsWith("[" + title + "]("));
         QTRY_VERIFY(!picker->property("visible").toBool());
 
-        // G G: the sources, then the article just read.
+        // G G: the smart lists, then the article just read, then the rest.
         QTest::keyClick(window, Qt::Key_G);
         QTest::keyClick(window, Qt::Key_G);
         QTRY_VERIFY(picker->property("opened").toBool());
         const QVariantList jumps = picker->property("items").toList();
-        QCOMPARE(jumps.last().toMap().value("title").toString(), title);
+        QCOMPARE(jumps[2].toMap().value("title").toString(), QString("Today"));
+        QCOMPARE(jumps[3].toMap().value("title").toString(), title);
+        QVERIFY(jumps.size() > 5);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!picker->property("visible").toBool());
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));

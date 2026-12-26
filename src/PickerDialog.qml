@@ -40,7 +40,7 @@ Popup {
 
     // Best first: a title that starts with the text, then one with a word
     // that does, then one that has it anywhere, then a detail that has it.
-    // Otherwise in their own order.
+    // Otherwise in their own order, or by `tie` where an item has one.
     readonly property var matches: {
         const query = field.text.trim().toLocaleLowerCase()
         if (query === "")
@@ -55,7 +55,7 @@ Popup {
                        : at > 0 ? 2
                        : detail.indexOf(query) >= 0 ? 3 : -1
             if (rank >= 0)
-                ranked.push({ item: item, rank: rank, order: order })
+                ranked.push({ item: item, rank: rank, order: item.tie ?? order })
         })
         ranked.sort((a, b) => a.rank - b.rank || a.order - b.order)
         return ranked.map((entry) => entry.item)
@@ -135,6 +135,7 @@ Popup {
                 Accessible.selected: row.ListView.isCurrentItem
 
                 RowHighlight {
+                    id: lit
                     anchors.fill: parent
                     on: row.index === list.currentIndex
                 }
@@ -175,7 +176,7 @@ Popup {
                         text: row.modelData.detail ?? ""
                         elide: Text.ElideMiddle
                         font.pixelSize: Math.round(picker.ui * 0.86)
-                        color: theme.quiet(0.55, theme.background, 4.5)
+                        color: theme.quiet(0.55, lit.shown ? theme.colors.selection : theme.background, 4.5)
                     }
                 }
 

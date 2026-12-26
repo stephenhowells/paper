@@ -13,6 +13,8 @@ Item {
     signal noteClosed()
     // Asked for from the rail when the list is out of view.
     signal back()
+    // The feed's name clicked: its articles, in view.
+    signal feedAsked()
     // Save (W), from the rail.
     signal saveAsked()
     // A page asked to download a file.
@@ -444,7 +446,7 @@ Item {
                         id: feedHover
                         cursorShape: Qt.PointingHandCursor
                     }
-                    TapHandler { onTapped: backend.showArticleFeed() }
+                    TapHandler { onTapped: pane.feedAsked() }
                 }
                 Item { Layout.fillWidth: true }
             }

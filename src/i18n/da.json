@@ -82,6 +82,7 @@
   "Couldn't find %1.": "Kunne ikke finde %1.",
   "Couldn't import the subscriptions": "Kunne ikke importere abonnementerne",
   "Couldn't keep %1 private, so the key wasn't saved.": "Kunne ikke holde %1 privat, så nøglen blev ikke gemt.",
+  "Couldn't keep your changes on disk. They'll be lost if Paper quits before it's back online.": "Dine ændringer kunne ikke gemmes på disken. De går tabt, hvis Paper lukkes, før forbindelsen er tilbage.",
   "Couldn't load the articles": "Kunne ikke indlæse artiklerne",
   "Couldn't load the subscriptions": "Kunne ikke indlæse abonnementerne",
   "Couldn't mark as read": "Kunne ikke markere som læst",
@@ -195,7 +196,9 @@
   "OPML files": "OPML-filer",
   "Page down, then the next unread": "Bladr ned, derefter næste ulæste",
   "Page up": "Side op",
+  "Paper is offline, so nothing was marked. Try again once it's back.": "Paper er offline, så intet blev markeret. Prøv igen, når forbindelsen er tilbage.",
   "Paper is still saving changes to the current server. Try again in a moment.": "Paper gemmer stadig ændringer på den nuværende server. Prøv igen om lidt.",
+  "Paper is still sending earlier changes. Try again in a moment.": "Paper sender stadig tidligere ændringer. Prøv igen om lidt.",
   "Paper reads the feeds on your Miniflux server.": "Paper læser feeds fra din Miniflux-server.",
   "Passage copied as Markdown.": "Uddraget er kopieret som Markdown.",
   "Paste a feed, or any page of a website, and Paper finds its feeds.": "Indsæt et feed eller en hvilken som helst side på et websted, så finder Paper dets feeds.",
@@ -286,6 +289,7 @@
   "Yesterday": "I går",
   "You're offline. Paper will send your changes when it's back.": "Du er offline. Paper sender dine ændringer, når forbindelsen er tilbage.",
   "Your Miniflux key is in the desktop's keyring, which isn't open. Unlock it and open Paper again, or connect once more to keep the key in Paper's own file.": "Din Miniflux-nøgle ligger i skrivebordets nøglering, som ikke er åben. Lås den op, og åbn Paper igen, eller forbind igen for at gemme nøglen i Papers egen fil.",
+  "Your offline changes couldn't be saved and will be lost. Press Q again to quit anyway.": "Dine offlineændringer kunne ikke gemmes og går tabt. Tryk Q igen for at lukke alligevel.",
   "“%1”": "“%1”",
   "“%1” is already in Reader.": "“%1” er allerede i Reader."
 }

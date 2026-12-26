@@ -113,7 +113,10 @@ Popup {
                         ].concat(backend.canSave ? [
                             { keys: backend.saveShortcut.replace(/\+(?!$)/g, "  "), action: backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…") },
                             { keys: backend.pickShortcut.replace(/\+(?!$)/g, "  "), action: qsTr("Save somewhere else") }
-                        ] : []).concat([
+                        ] : [
+                            // With nowhere to save, the same key copies.
+                            { keys: backend.pickShortcut.replace(/\+(?!$)/g, "  "), action: qsTr("Copy as Markdown") }
+                        ]).concat([
                             { keys: "F", action: qsTr("Full article, or the feed's version") },
                             { keys: "R", action: qsTr("Refresh") },
                             { keys: "N", action: qsTr("Subscribe") },

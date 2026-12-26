@@ -64,8 +64,8 @@ sudo pacman -Syu paper-reader
 **From a release.** Each [release](https://github.com/stephenhowells/paper/releases/latest) has the same signed package, to install by itself. pacman wants a trusted signature for a package given by URL, so without the key above, download it first:
 
 ```bash
-curl -LO https://github.com/stephenhowells/paper/releases/download/v0.4.0/paper-reader-0.4.0-1-x86_64.pkg.tar.zst
-sudo pacman -U ./paper-reader-0.4.0-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/stephenhowells/paper/releases/download/v0.5.0/paper-reader-0.5.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./paper-reader-0.5.0-1-x86_64.pkg.tar.zst
 ```
 
 **From source.** This builds the same package from the tagged code, runs the tests, and installs it:
@@ -135,7 +135,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
 | `/` | Search all articles (`Esc` clears it and goes back to the article you were reading) |
 | `Esc` | Close the page and go back to the article, even when the page has the keyboard. With one pane showing, go back a pane: the article to its list, the list to the sources |
-| `N` | Subscribe to a feed or a website: the site shown in the reader, or an address you copied |
+| `N` | Subscribe to a feed or a website: fills in the site shown in the reader, or an address you copied |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |
 | `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, change server, integrations |
@@ -163,7 +163,7 @@ Opening an article marks it read. A right click on a feed offers **Mark All as R
 - **Pictures are kept** in `~/.cache/paper-reader`. Those in the articles listed download in the background before you open them, and thumbnails are kept once shown, so moving around is quick and what you've seen stays readable offline. The cache keeps the most recent 512 MB of pictures and 128 MB of thumbnails.
 - **Light and dark** follow the Omarchy theme, or Paper's own palette elsewhere. `D` shows the other one, with Paper's own palette and the theme's accent where it still reads, and Paper remembers it; `D` again follows the desktop once more.
 - **Articles you've opened are kept** too, the last 300 or so, with the full text fetched with `F` and the pages of the list you read through. Paper opens on the article you left, and `G G` finds one you read yesterday, offline as well. Each Miniflux account has its own.
-- **Offline**, whatever has loaded stays readable. A mark or star waits on disk, as you made it, and goes to the same account once the server answers, even after a restart; only the field you changed is sent, so a star given on your phone meanwhile stays. **Mark All as Read** and saves to Readwise Reader or Raindrop are never sent later on their own: they fail and say so.
+- **Offline**, whatever has loaded stays readable. A mark or star waits on disk in `~/.local/state/paper-reader`, as you made it, and goes once the server answers and has said the key is still the same account's, even after a restart. Only the field you changed is sent, so a star given on your phone meanwhile stays. **Mark All as Read** and saves to Readwise Reader or Raindrop are never sent later on their own: they fail and say so, and Mark All waits until earlier marks have gone.
 - **Menus show their keys** at the end of each row, so the mouse teaches the keyboard.
 
 Articles are drawn with Qt's rich text. It renders sanitized feed HTML well, with headings, quotes, lists, captions and images, and is quick. Web pages, the original of an article or a link clicked in one, slide over the whole reading pane through Qt WebEngine, which starts with the first page you open. Pages keep their own cookies and logins between runs, and have no way into Paper. They see Paper's light or dark as their preferred color scheme; on desktops that don't let an app choose its scheme, such as Hyprland, a switch with `D` reaches pages from the next start. While a page has the keyboard, it keeps the arrows, `Space` and `Return`, and Paper keeps its letter and number keys; a field in the page takes every key while you type in it, and `Esc` closes the page. On a touchpad, two fingers swiped right over a page take hold of it: it follows them and stays where they rest, goes on out if you let go while moving or past halfway, and comes back if you don't. Swiped left anywhere else, they close a pane (sources first, then articles), and swiped right, they open one again.

@@ -139,33 +139,47 @@ ApplicationWindow {
         backend.markAllRead(backend.listKey)
     }
 
-    // Every source, to go to by typing part of its name (G G).
+    // Every source, to go to by typing part of its name (G G): the three
+    // smart lists, the articles opened last, the rest of the sources, then
+    // the rest of what was read lately, findable offline by its title.
     function jumpToSource() {
-        const items = []
+        const sources = []
         let category = ""
         for (let i = 0; i < backend.sources.count; ++i) {
             const row = backend.sources.rowAt(i)
             if (row.kind === 3)
                 category = row.title
-            items.push({
+            sources.push({
                 title: row.title,
                 detail: row.kind === 3 ? qsTr("Category") : row.kind === 4 ? category : "",
                 icon: row.kind === 4 ? row.icon : "",
                 feed: row.kind === 4,
                 glyph: ["inbox", "star", "sun"][row.kind] ?? "",
-                value: { kind: "source", row: i }
+                value: { kind: "source", row: i },
+                // Typed for, a source still comes before an article.
+                tie: i
             })
         }
-        // Then what was read lately, findable offline by its title.
-        for (const article of backend.recentArticles())
-            items.push({
-                title: article.title,
-                detail: qsTr("Opened · %1").arg(article.feed),
-                icon: article.feedIcon,
-                feed: true,
-                value: { kind: "recent", id: article.id }
-            })
+        const recent = backend.recentArticles().map((article, index) => ({
+            title: article.title,
+            detail: qsTr("Opened · %1").arg(article.feed),
+            icon: article.feedIcon,
+            feed: true,
+            value: { kind: "recent", id: article.id },
+            tie: backend.sources.count + index
+        }))
+        const items = sources.slice(0, 3).concat(recent.slice(0, 3), sources.slice(3), recent.slice(3))
         picker.show(items, qsTr("Go to"), qsTr("No sources yet."))
+    }
+
+    // The open article's feed, its articles in view however many panes
+    // show; the article stays selected, for Return.
+    function showArticleFeed() {
+        backend.showArticleFeed()
+        if (!win.paneShown(1)) {
+            win.panes = Math.max(win.panes, 2)
+            win.focusPane = 1
+        }
     }
 
     // The selection as a quote, with the article's title and link.
@@ -176,10 +190,12 @@ ApplicationWindow {
 
     // N: the feeds of the site the reader shows, or an address copied.
     function subscribe() {
+        // The site only, never the page's path, and nothing is asked of
+        // the server until Return says so.
         if (reader.browsing && reader.webPage) {
-            const page = reader.webPage.current.toString().replace(/[?#].*$/, "")
-            if (/^https?:/i.test(page)) {
-                subscribeDialog.openWith(page)
+            const site = /^(https?:)\/\/(?:[^@\/?#]*@)?([^\/?#]+)/i.exec(reader.webPage.current.toString())
+            if (site) {
+                subscribeDialog.suggest(site[1] + "//" + site[2])
                 return
             }
         }
@@ -556,7 +572,7 @@ ApplicationWindow {
         onActivated: reader.browsing ? reader.webPage.goForward() : backend.retrace(1)
     }
     Shortcut { sequence: "Shift+C"; enabled: !win.typing && reader.hasArticle; onActivated: win.copyMarkdown() }
-    Shortcut { sequence: "G, F"; enabled: !win.typing && reader.hasArticle; onActivated: backend.showArticleFeed() }
+    Shortcut { sequence: "G, F"; enabled: !win.typing && reader.hasArticle; onActivated: win.showArticleFeed() }
     // The reader's own keys for these, set on the Integrations sheet.
     // Held down, a key saves once.
     Shortcut { objectName: "saveShortcut"; sequence: backend.saveShortcut; autoRepeat: false; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
@@ -766,6 +782,7 @@ ApplicationWindow {
                 onPicked: win.focusPane = 2
                 onNoteClosed: win.contentItem.forceActiveFocus()
                 onBack: win.moveFocus(-1)
+                onFeedAsked: win.showArticleFeed()
                 onSaveAsked: win.save()
                 onDownloadAsked: (url) => confirm.ask(qsTr("Download this file?"),
                                                       qsTr("A file from %1 will open in your browser, which saves it.")
@@ -818,7 +835,7 @@ ApplicationWindow {
         implicitHeight: Math.round(win.ui * 2.4)
         leftInset: 5
         rightInset: 5
-        background: RowHighlight { on: menuItem.highlighted; active: menuItem.enabled }
+        background: RowHighlight { id: menuRow; on: menuItem.highlighted; active: menuItem.enabled }
         LineIcon {
             visible: menuItem.ticked
             anchors.verticalCenter: parent.verticalCenter
@@ -837,7 +854,8 @@ ApplicationWindow {
             anchors.rightMargin: Math.round(win.ui * 1.1)
             text: menuItem.hint
             font.pixelSize: Math.round(win.ui * 0.82)
-            color: theme.quiet(0.5, theme.background, 3)
+            // Faint, and still readable on the row as it is lit.
+            color: theme.quiet(0.5, menuRow.shown ? theme.colors.selection : theme.background, 4.5)
         }
     }
 

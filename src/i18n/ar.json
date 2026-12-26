@@ -102,6 +102,7 @@
   "Couldn't find %1.": "تعذّر العثور على %1.",
   "Couldn't import the subscriptions": "تعذّر استيراد الاشتراكات",
   "Couldn't keep %1 private, so the key wasn't saved.": "تعذّر إبقاء %1 خاصًا، لذا لم يُحفظ المفتاح.",
+  "Couldn't keep your changes on disk. They'll be lost if Paper quits before it's back online.": "تعذّر حفظ تغييراتك على القرص. ستضيع إذا أُغلق Paper قبل عودة الاتصال.",
   "Couldn't load the articles": "تعذّر تحميل المقالات",
   "Couldn't load the subscriptions": "تعذّر تحميل الاشتراكات",
   "Couldn't mark as read": "تعذّر التعليم كمقروء",
@@ -215,7 +216,9 @@
   "OPML files": "ملفات OPML",
   "Page down, then the next unread": "صفحة للأسفل، ثم غير المقروء التالي",
   "Page up": "صفحة لأعلى",
+  "Paper is offline, so nothing was marked. Try again once it's back.": "Paper غير متصل، لذا لم يُعلَّم شيء. حاول مرة أخرى عند عودة الاتصال.",
   "Paper is still saving changes to the current server. Try again in a moment.": "لا يزال Paper يحفظ التغييرات على الخادم الحالي. حاول مجددًا بعد لحظة.",
+  "Paper is still sending earlier changes. Try again in a moment.": "لا يزال Paper يرسل تغييرات سابقة. حاول مرة أخرى بعد قليل.",
   "Paper reads the feeds on your Miniflux server.": "يقرأ Paper الخلاصات من خادم Miniflux الخاص بك.",
   "Passage copied as Markdown.": "نُسخ المقطع بصيغة Markdown.",
   "Paste a feed, or any page of a website, and Paper finds its feeds.": "الصق خلاصة أو أي صفحة من موقع، وسيعثر Paper على خلاصاته.",
@@ -306,6 +309,7 @@
   "Yesterday": "أمس",
   "You're offline. Paper will send your changes when it's back.": "أنت غير متصل. سيرسل Paper تغييراتك عند عودة الاتصال.",
   "Your Miniflux key is in the desktop's keyring, which isn't open. Unlock it and open Paper again, or connect once more to keep the key in Paper's own file.": "مفتاح Miniflux محفوظ في حلقة مفاتيح سطح المكتب، وهي غير مفتوحة. افتحها ثم افتح Paper مجددًا، أو اتصل مرة أخرى لحفظ المفتاح في ملف Paper نفسه.",
+  "Your offline changes couldn't be saved and will be lost. Press Q again to quit anyway.": "تعذّر حفظ تغييراتك دون اتصال وستضيع. اضغط Q مرة أخرى للإغلاق على أي حال.",
   "“%1”": "«%1»",
   "“%1” is already in Reader.": "«%1» موجود في Reader بالفعل."
 }
