@@ -701,7 +701,6 @@ Item {
             objectName: "backButton"
             visible: pane.canGoBack
             glyph: pane.rightToLeft ? "forward" : "back"
-            resting: true
             tip: qsTr("Back to the articles") + (pane.rightToLeft ? "  L" : "  H")
             onClicked: pane.back()
         }

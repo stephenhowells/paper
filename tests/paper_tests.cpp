@@ -3498,6 +3498,36 @@ private slots:
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 
+    // In the single reading column, the way back waits with the other
+    // actions for the pointer in the margin: nothing shows at rest.
+    void windowHidesTheWayBackUntilThePointerComes() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
+        w.backend->selectEntry(0);
+        QTest::keyClick(w.window, Qt::Key_1);
+        auto *back = item(w.window->contentItem(), "backButton");
+        QVERIFY(back);
+        QTRY_VERIFY(back->isVisible());
+        // Once the panes have finished closing.
+        QTest::qWait(800);
+        QTest::mouseMove(w.window, QPoint(w.window->width() / 2, w.window->height() - 20));
+        QTRY_COMPARE(back->opacity(), 0.0);
+        const QPoint over = back->mapToScene(QPointF(back->width() / 2, back->height() / 2)).toPoint();
+        for (int x = w.window->width() / 2; x > over.x(); x -= 40) {
+            QTest::mouseMove(w.window, QPoint(x, over.y()));
+            QTest::qWait(20);
+        }
+        QTest::mouseMove(w.window, over);
+        QTest::qWait(50);
+        QTest::mouseMove(w.window, over + QPoint(1, 1));
+        QTRY_COMPARE(back->opacity(), 1.0);
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     void windowShowsTheOriginalInTheReader() {
         FakeMiniflux server;
         server.seed();
