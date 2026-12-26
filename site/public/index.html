@@ -222,7 +222,7 @@
       <div class="actions">
         <a class="btn solid" href="#install">Install Paper</a>
         <a class="btn" href="https://github.com/stephenhowells/paper">Source on GitHub</a>
-        <span class="note">0.5.1 · MIT</span>
+        <span class="note">0.5.2 · MIT</span>
       </div>
     </div>
   </section>
@@ -244,7 +244,7 @@
     <article>
       <h3>The article is the interface</h3>
       <p>Every article is set in Literata at a measure your eyes can follow, with the chrome out of sight. Actions wait in the margin until your pointer goes looking for them.</p>
-      <p>Paper keeps your place. Resize the window, change the reading size with <kbd>Ctrl</kbd> <kbd>+</kbd>, or come back to an article later, and the line you were on stays where it was. It opens straight there, from its cache, before the network has answered. <kbd>I</kbd> opens any picture full size.</p>
+      <p>Paper keeps your place. Resize the window, change the reading size with <kbd>Ctrl</kbd> <kbd>+</kbd> or the menu's Text Size, or come back to an article later, and the line you were on stays where it was. It opens straight there, from its cache, before the network has answered. <kbd>I</kbd> opens any picture full size.</p>
       <p>When a feed sends only a summary, <kbd>F</kbd> fetches the whole piece through Miniflux, once or for every article in that feed.</p>
     </article>
     <article>
@@ -359,7 +359,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
 sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
           <li><h4>Install the release</h4>
             <p>pacman downloads the package with its detached signature, <code>.pkg.tar.zst.sig</code>, and checks one against the other. Updates don't arrive by themselves this way; install each new release the same way, or use the repository.</p>
-            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.5.1/paper-reader-0.5.1-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
+            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v0.5.2/paper-reader-0.5.2-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
 
@@ -367,7 +367,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
         <ol class="steps">
           <li><h4>Build the release yourself</h4>
             <p>This builds the tagged release with the same recipe the AUR will use, runs its tests, and installs the package. It needs <code>base-devel</code> and <code>git</code>.</p>
-            <div class="cmd"><pre>git clone --branch v0.5.1 https://github.com/stephenhowells/paper
+            <div class="cmd"><pre>git clone --branch v0.5.2 https://github.com/stephenhowells/paper
 cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
