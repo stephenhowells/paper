@@ -132,9 +132,43 @@ Item {
         }
     }
 
+    // A sync under way, however it started (pulled, R, or the menu): the
+    // top of the list stays open on a turning ring until it has finished,
+    // and shows for long enough to be seen.
+    property bool pullAsked: false
+    readonly property bool syncing: backend.refreshing || (pane.pullAsked && backend.loading) || seenLong.running
+    // Cleared once it has finished, after this change has been seen.
+    onSyncingChanged: if (!pane.syncing) Qt.callLater(() => { if (!pane.syncing) pane.pullAsked = false })
+    Connections {
+        target: backend
+        function onRefreshingChanged() { if (backend.refreshing) seenLong.restart() }
+    }
+    Timer { id: seenLong; interval: 700 }
+
+    // The ring, in the gap the list leaves as it is pulled down or held
+    // open: drawn round as it is pulled, turning while it syncs.
+    SyncRing {
+        id: syncRing
+        objectName: "syncRing"
+        anchors.horizontalCenter: list.horizontalCenter
+        y: list.y + Math.max(0, (scroll.pull - height) / 2)
+        width: Math.round(pane.ui * 1.4)
+        height: width
+        visible: scroll.pull > 2
+        opacity: Math.min(1, scroll.pull / (scroll.pullThreshold * 0.6))
+        progress: scroll.pull / scroll.pullThreshold
+        spinning: pane.syncing
+        color: theme.quiet(0.5, theme.background, 3)
+        armedColor: theme.accent
+        Accessible.role: Accessible.ProgressBar
+        Accessible.name: pane.syncing ? qsTr("Refreshing…") : qsTr("Pull to refresh")
+    }
+
     ListView {
         id: list
         objectName: "entryList"
+        // Follows the fingers down past its top, and rests open while it syncs.
+        transform: Translate { y: scroll.pull }
         opacity: pane.hideRows ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: 140; easing.type: Easing.OutQuad } }
         anchors.left: parent.left
@@ -361,7 +395,18 @@ Item {
         }
     }
 
-    WheelScroll { flickable: list }
+    WheelScroll {
+        id: scroll
+        objectName: "entryScroll"
+        flickable: list
+        pullable: backend.configured && !pane.searching && backend.searchText === ""
+        pullRest: pane.syncing ? Math.round(pane.ui * 2.8) : 0
+        onPulled: {
+            pane.pullAsked = true
+            seenLong.restart()
+            backend.refresh()
+        }
+    }
 
     // A new account has no feeds: the two ways to get some, right here.
     readonly property bool noFeeds: backend.sources.feeds === 0 && !backend.offline && backend.searchText === ""

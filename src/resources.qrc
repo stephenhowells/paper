@@ -4,6 +4,7 @@
         <file alias="Field.qml">Field.qml</file>
         <file alias="SourcesPane.qml">SourcesPane.qml</file>
         <file alias="EntriesPane.qml">EntriesPane.qml</file>
+        <file alias="SyncRing.qml">SyncRing.qml</file>
         <file alias="ReaderPane.qml">ReaderPane.qml</file>
         <file alias="SetupView.qml">SetupView.qml</file>
         <file alias="SubscribeDialog.qml">SubscribeDialog.qml</file>

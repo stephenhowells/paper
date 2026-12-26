@@ -2862,6 +2862,82 @@ private slots:
 
     // V shows the article's original in the reader, in place of the article;
     // Esc, V again, or another article goes back to reading.
+    // Fingers pulling the article list down past its top stretch it; let go
+    // far enough, and Paper refreshes, the list held open on a turning ring
+    // until it has. A short pull, or a fling into the top, does nothing.
+    void windowPullsToRefresh() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        QTRY_VERIFY(w.backend->entries()->rowCount() == 9 && !w.backend->loading());
+        auto *list = item(w.window->contentItem(), "entryList");
+        auto *scroll = item(w.window->contentItem(), "entryScroll");
+        auto *ring = item(w.window->contentItem(), "syncRing");
+        const QPointF centre = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+        ulong clock = 1000;
+        auto wheel = [&](int pixels, Qt::ScrollPhase phase) {
+            QWheelEvent event(centre, w.window->mapToGlobal(centre), {0, pixels}, {0, pixels * 12}, Qt::NoButton,
+                              Qt::NoModifier, phase, false);
+            event.setTimestamp(clock += 16);
+            QGuiApplication::sendEvent(w.window, &event);
+        };
+        const qreal threshold = scroll->property("pullThreshold").toReal();
+        auto refreshes = [&] { return server.requests.filter("/refresh").size(); };
+
+        // A short pull goes back and asks nothing.
+        wheel(0, Qt::ScrollBegin);
+        wheel(4, Qt::ScrollUpdate);
+        QTRY_VERIFY(scroll->property("pull").toReal() > 0);
+        QVERIFY(scroll->property("pull").toReal() < threshold);
+        QVERIFY(ring->isVisible());
+        wheel(0, Qt::ScrollEnd);
+        QTRY_COMPARE(scroll->property("pull").toReal(), 0.0);
+        QCOMPARE(refreshes(), 0);
+        QCOMPARE(list->property("contentY").toReal(), list->property("originY").toReal());
+
+        // Far enough: the ring is whole, and letting go refreshes.
+        server.delayMs = 400;
+        wheel(0, Qt::ScrollBegin);
+        for (int i = 0; i < 12; ++i)
+            wheel(6, Qt::ScrollUpdate);
+        QTRY_VERIFY(scroll->property("pull").toReal() >= threshold);
+        QVERIFY(ring->property("armed").toBool());
+        wheel(0, Qt::ScrollEnd);
+        QTRY_VERIFY(refreshes() > 0);
+        QVERIFY(ring->property("spinning").toBool());
+        QTest::qWait(300);
+        QVERIFY(scroll->property("pull").toReal() > 0);
+        QVERIFY(ring->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.backend->refreshing() && !w.backend->loading(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(scroll->property("pull").toReal(), 0.0, 3000);
+        QVERIFY(!ring->isVisible());
+        server.delayMs = 0;
+
+        // R shows the same ring while it syncs.
+        const int before = refreshes();
+        server.delayMs = 300;
+        QTest::keyClick(w.window, Qt::Key_R);
+        QTRY_VERIFY(scroll->property("pull").toReal() > 0);
+        QVERIFY(ring->property("spinning").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(refreshes() > before && !w.backend->refreshing(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(scroll->property("pull").toReal(), 0.0, 3000);
+        server.delayMs = 0;
+
+        // Scrolled down, fingers moving up the page never pull.
+        w.window->resize(1280, 460);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 300);
+        wheel(0, Qt::ScrollBegin);
+        for (int i = 0; i < 5; ++i)
+            wheel(-6, Qt::ScrollUpdate);
+        wheel(0, Qt::ScrollEnd);
+        QTRY_VERIFY(list->property("contentY").toReal() > 100);
+        QCOMPARE(scroll->property("pull").toReal(), 0.0);
+
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
     void windowShowsTheOriginalInTheReader() {
         FakeMiniflux server;
         server.seed();

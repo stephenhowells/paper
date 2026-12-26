@@ -28,6 +28,24 @@ MouseArea {
     property bool touching: false
     // The page is moving under the touchpad, or carrying on after it.
     readonly property bool busy: frames.running
+
+    // Pull to refresh: fingers moving the page down past its top stretch
+    // it instead, with a resistance that grows; let go past `pullThreshold`
+    // and `pulled` is said. Only fingers pull: a fling, or a wheel's
+    // notches, stops at the top as before.
+    property bool pullable: false
+    // How far the top is stretched, in px.
+    property real pull: 0
+    readonly property real pullThreshold: Math.round(theme.textSize * 1.17 * 4)
+    readonly property real pullLimit: pullThreshold * 1.8
+    // Where the stretch rests while what it asked for happens; 0 lets go.
+    property real pullRest: 0
+    signal pulled()
+    onPullRestChanged: if (!area.touching) area.settle()
+    function settle() {
+        settling.to = area.pullRest
+        settling.restart()
+    }
     // A child of the Flickable, over its content: a wheel event it declines
     // goes on to its parent, the Flickable.
     parent: flickable
@@ -112,10 +130,23 @@ MouseArea {
             area.pending = 0
             area.recent = []
             area.touching = true
+            settling.stop()
             return
         }
         if (wheel.phase === Qt.ScrollEnd || wheel.phase === Qt.ScrollMomentum) {
             area.touching = false
+            // Let go of a stretch: it asks once, if far enough, and goes
+            // back to rest, never into a fling.
+            if (area.pull > 0 || settling.running) {
+                frames.stop()
+                area.pending = 0
+                area.recent = []
+                area.coast = 0
+                if (area.pull >= area.pullThreshold)
+                    area.pulled()
+                area.settle()
+                return
+            }
             console.debug(scrollLog, "lift at", now, "moves", JSON.stringify(area.recent))
             // An end with no moves before it, such as the same end handed
             // on again, leaves the page carrying on.
@@ -151,6 +182,19 @@ MouseArea {
             const dt = Math.min(frames.frameTime, 0.05)
             let step = area.pending
             area.pending = 0
+            // At the top, with the fingers on: down stretches, up gives the
+            // stretch back before the page moves.
+            if (area.pullable && area.touching) {
+                const top = area.scrollTo(-Infinity)
+                if (area.pull > 0 && step < 0) {
+                    area.pull = Math.max(0, area.pull + step * 0.2)
+                    step = 0
+                } else if (step > 0 && f.contentY - step < top) {
+                    const over = top - (f.contentY - step)
+                    area.pull = Math.min(area.pullLimit, area.pull + over * 0.2 * (1 - area.pull / area.pullLimit))
+                    step = f.contentY - top
+                }
+            }
             if (area.coast !== 0) {
                 step += area.coast * dt
                 // Chromium's fling curve: a falling exponential, less a
@@ -167,6 +211,14 @@ MouseArea {
             if (area.pending === 0 && area.coast === 0)
                 frames.stop()
         }
+    }
+
+    NumberAnimation {
+        id: settling
+        target: area
+        property: "pull"
+        duration: 260
+        easing.type: Easing.OutCubic
     }
 
     NumberAnimation {

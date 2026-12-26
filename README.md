@@ -132,7 +132,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `W` | Save to Readwise Reader or Raindrop (once connected) |
 | `Shift+W` | Save this article somewhere else, or to another Raindrop collection, or copy it as Markdown |
 | `F` | Fetch the full article through Miniflux |
-| `R` | Refresh: ask Miniflux to refresh the feeds, then reload |
+| `R` | Refresh: ask Miniflux to refresh the feeds, then reload. On a touchpad, pull the article list down past its top |
 | `/` | Search all articles (`Esc` clears it and goes back to the article you were reading) |
 | `Esc` | Close the page and go back to the article, even when the page has the keyboard. With one pane showing, go back a pane: the article to its list, the list to the sources |
 | `N` | Subscribe to a feed or a website: fills in the site shown in the reader, or an address you copied |
