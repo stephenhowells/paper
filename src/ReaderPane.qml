@@ -511,8 +511,11 @@ Item {
                 font.family: pane.readingFamily
                 font.pixelSize: pane.body
                 color: pane.fg
-                selectionColor: theme.colors.selection
-                selectedTextColor: pane.fg
+                // Selected text is marked as with a highlighter, in the yellow of
+                // Paper's icon: a light tint on a light page, and on a dark one
+                // a pale yellow under dark text, which keeps it readable.
+                selectionColor: theme.light ? Qt.tint(theme.background, Qt.rgba(1, 0.84, 0.04, 0.42)) : "#ffe27a"
+                selectedTextColor: theme.light ? pane.fg : "#1d1d1f"
                 // Sanitized by the backend; the styles here only set the type.
                 readonly property string html: "<html><head><style>"
                       + "p, li, dd { line-height: 118%; }"
@@ -608,7 +611,15 @@ Item {
         }
     }
 
-    WheelScroll { id: wheel; flickable: flick; notch: Math.round(pane.body * 1.18 * 3) }
+    WheelScroll {
+        id: wheel
+        flickable: flick
+        notch: Math.round(pane.body * 1.18 * 3)
+        // It lies over the article to take the wheel, so the pointer's
+        // shape comes from it: the one the content under it asks for, a
+        // hand on a link, a picture or the feed's name, else the text's.
+        cursorShape: feedHover.hovered ? Qt.PointingHandCursor : bodyHover.hovered ? bodyHover.cursorShape : Qt.ArrowCursor
+    }
 
     // Every action on the article, out of sight until the pointer comes
     // into the margin it sits in.
