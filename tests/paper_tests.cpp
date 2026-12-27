@@ -569,14 +569,25 @@ private slots:
         QCOMPARE(backend->categories().size(), 4);
         QCOMPARE(backend->categories().last().toMap().value("title").toString(), QString("Uncategorized"));
         // Given a feed, it shows, after the other categories.
-        backend->moveFeed(10, 9);
-        QTRY_VERIFY(backend->sources()->find(Source::Category, 9) >= 0);
-        QCOMPARE(backend->sources()->rows().at(backend->sources()->find(Source::Category, 9)).title,
-                 QString("Uncategorized"));
-        QCOMPARE(backend->sources()->find(Source::Category, 9), backend->sources()->rowCount() - 2);
-        QCOMPARE(backend->sources()->rows().last().id, 10);
         backend->moveFeed(10, 1);
-        QTRY_COMPARE(backend->sources()->find(Source::Category, 9), -1);
+        QTRY_VERIFY(backend->sources()->find(Source::Category, 1) >= 0);
+        QCOMPARE(backend->sources()->rows().at(backend->sources()->find(Source::Category, 1)).title,
+                 QString("Uncategorized"));
+        QCOMPARE(backend->sources()->find(Source::Category, 1), backend->sources()->rowCount() - 2);
+        QCOMPARE(backend->sources()->rows().last().id, 10);
+        backend->moveFeed(10, 11);
+        QTRY_COMPARE(backend->sources()->find(Source::Category, 1), -1);
+        // Renamed, it is the user's own; a later "All" is theirs too.
+        server.categories[0].second = "Unsorted";
+        server.categories.append({60, "All"});
+        backend->reload();
+        QTRY_VERIFY(backend->sources()->find(Source::Category, 60) >= 0);
+        QCOMPARE(backend->sources()->rows().at(backend->sources()->find(Source::Category, 60)).title, QString("All"));
+        QCOMPARE(backend->sources()->rows().at(backend->sources()->find(Source::Category, 1)).title, QString("Unsorted"));
+        server.categories[0].second = "All";
+        server.categories.removeLast();
+        backend->reload();
+        QTRY_COMPARE(backend->sources()->find(Source::Category, 1), -1);
         // Feeds with an icon show it; the others are drawn as their initial.
         const QModelIndex margin = backend->sources()->index(backend->sources()->find(Source::Feed, 10));
         QTRY_VERIFY(margin.data(SourceModel::IconRole).toString().startsWith("image://article/icon-0-10-"));
@@ -606,7 +617,7 @@ private slots:
         QVERIFY(load(3));
         QCOMPARE(backend->listTitle(), QString("Design"));
         QCOMPARE(backend->entries()->rowCount(), 8);
-        QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("category_id=1"));
+        QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("category_id=11"));
         QVERIFY(load(backend->sources()->find(Source::Feed, 20)));
         QCOMPARE(backend->entries()->rowCount(), 4);
         QVERIFY(server.requests.filter("GET /v1/entries?").last().contains("feed_id=20"));
@@ -641,7 +652,9 @@ private slots:
 
     // Starred with read ones hidden: read, then unstarred, an article
     // left the server's list once, and the next page starts one sooner.
-    void aDepartureCountsOnceWhateverTookIt() {
+    // A row that leaves the server's list as it is read or unstarred
+    // starts the next page one sooner; in All, reading leaves nothing.
+    void aDepartureMovesTheNextPage() {
         FakeMiniflux server;
         server.seed();
         for (int i = 0; i < 60; ++i)
@@ -650,31 +663,58 @@ private slots:
         QTemporaryDir dir;
         auto backend = connected(server, dir);
         QVERIFY(backend);
-        backend->selectSource(backend->sources()->find(Source::Feed, server.feeds[0].id));
-        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 50);
-        const qint64 id = backend->entries()->at(0).id;
-        const auto onServer = [&](const char *field) {
-            for (const QJsonObject &entry : std::as_const(server.entries))
-                if (entry.value("id").toInteger() == id)
-                    return field == QByteArray("starred") ? entry.value("starred").toBool()
-                                                          : entry.value("status").toString() == "unread";
-            return false;
+        // The first unread row, so that reading it changes something.
+        const auto unreadRow = [&] {
+            for (int row = 0; row < backend->entries()->rowCount(); ++row)
+                if (backend->entries()->at(row).unread && row != backend->entryIndex())
+                    return row;
+            return -1;
         };
-        backend->selectEntry(0);
-        QTRY_VERIFY(!onServer("unread"));
-        QTRY_COMPARE(backend->m_departed, 1);
-        const bool starred = onServer("starred");
-        backend->toggleStarAt(0);
-        QTRY_VERIFY(onServer("starred") != starred && backend->m_sending == 0);
-        QCOMPARE(backend->m_departed, 1);
-        // Starred or not, it's still read: still out.
-        backend->toggleStarAt(0);
-        QTRY_VERIFY(onServer("starred") == starred && backend->m_sending == 0);
-        QCOMPARE(backend->m_departed, 1);
-        // Unread again: back in the list.
-        backend->toggleReadAt(0);
-        QTRY_VERIFY(onServer("unread") && backend->m_sending == 0);
-        QCOMPARE(backend->m_departed, 0);
+        // The request for the next page, once the article read has gone.
+        const auto nextPageAt = [&](int row) -> QString {
+            const qsizetype asked = server.requests.filter("GET /v1/entries?").size();
+            backend->selectEntry(row);
+            if (!QTest::qWaitFor([&] { return backend->m_sending == 0 && !backend->loading(); }))
+                return {};
+            backend->loadMore();
+            if (!QTest::qWaitFor([&] { return server.requests.filter("GET /v1/entries?").size() > asked && !backend->loading(); }))
+                return {};
+            return server.requests.filter("GET /v1/entries?").last();
+        };
+        // Unread, in a feed as in Inbox.
+        backend->selectSource(backend->sources()->find(Source::Feed, server.feeds[0].id));
+        QTRY_VERIFY(!backend->listPending() && !backend->loading() && backend->entries()->rowCount() == 50);
+        QVERIFY(nextPageAt(unreadRow()).contains("offset=49"));
+        // All: what is read stays listed.
+        backend->setShowAll(true);
+        QTRY_VERIFY(!backend->listPending() && !backend->loading() && backend->entries()->rowCount() == 50);
+        QVERIFY(nextPageAt(unreadRow()).contains("offset=50"));
+        // Starred, whichever is chosen: unstarring leaves it, reading doesn't.
+        backend->setShowAll(false);
+        backend->selectSource(backend->sources()->find(Source::Starred, 0));
+        QTRY_VERIFY(!backend->listPending() && !backend->loading() && backend->entries()->rowCount() == 50);
+        backend->toggleStarAt(3);
+        QVERIFY(nextPageAt(unreadRow()).contains("offset=49"));
+    }
+
+    // A list that can't come in as All leaves the Unread one, chosen and paged
+    // as it was, and nothing saved.
+    void aFailedChoiceLeavesTheListAsItWas() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        const QString key = backend->listKey();
+        server.down = true;
+        backend->setShowAll(true);
+        QVERIFY(backend->showAll());
+        QTRY_VERIFY(!backend->showAll() && !backend->listPending());
+        QCOMPARE(backend->listKey(), key);
+        QVERIFY(backend->unreadOnly(backend->shownView()));
+        QFile config(dir.filePath("config.json"));
+        QVERIFY(config.open(QIODevice::ReadOnly));
+        QVERIFY(!QJsonDocument::fromJson(config.readAll()).object().contains("show_all"));
     }
 
     // Space at the end of what's loaded carries on into the next page,
@@ -1022,6 +1062,12 @@ private slots:
         server.seed();
         QTemporaryDir dir;
         // Hide Read Articles, as an older Paper kept it: Unread decides now.
+        // One starred article already read.
+        for (QJsonObject &entry : server.entries)
+            if (entry.value("status").toString() == "read") {
+                entry.insert("starred", true);
+                break;
+            }
         const QJsonObject older{{"4:20", QJsonObject{{"hide_read", true}}},
                                 {"4:10", QJsonObject{{"hide_read", true}, {"oldest_first", true}}}};
         QVERIFY(write(dir.filePath("config.json"),
@@ -1042,6 +1088,15 @@ private slots:
         QVERIFY(!server.requests.filter("GET /v1/entries?").last().contains("status=unread"));
         const qint64 oldest = backend->entries()->at(0).id;
 
+        // The old choice is out of the file, the order kept.
+        const auto saved = [&] {
+            QFile file(dir.filePath("config.json"));
+            return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+        };
+        QCOMPARE(saved().value("list_options").toObject(),
+                 (QJsonObject{{"4:10", QJsonObject{{"oldest_first", true}}}}));
+        QVERIFY(saved().value("show_all").toBool());
+
         // Newest first again; both choices kept with the settings.
         backend->setListOption(Source::Feed, 10, "oldestFirst", false);
         QTRY_VERIFY(!backend->loading() && backend->entries()->at(3).id == oldest);
@@ -1049,12 +1104,11 @@ private slots:
             Backend again(dir.path() + "/config.json");
             QVERIFY(again.showAll());
             QCOMPARE(again.listOptions(Source::Feed, 10).value("oldestFirst").toBool(), false);
-            QVERIFY(!again.listOptions(Source::Feed, 10).contains("hideRead"));
         }
         // Starred shows every starred article, whichever is chosen.
         backend->setShowAll(false);
         backend->selectSource(backend->sources()->find(Source::Starred, 0));
-        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 3);
+        QTRY_VERIFY(!backend->loading() && backend->entries()->rowCount() == 4);
         QVERIFY(!backend->listFiltersRead());
         QVERIFY(!server.requests.filter("GET /v1/entries?").last().contains("status=unread"));
 
@@ -1231,7 +1285,7 @@ private slots:
 
         // A hidden category's feeds are left out too, and reading one
         // there leaves Unread and Today alone.
-        server.hiddenCategories = {1};
+        server.hiddenCategories = {11};
         backend->reload();
         QTRY_VERIFY(backend->sources()->rowAt(backend->sources()->find(Source::Feed, 10)).value("hidden").toBool());
         QVERIFY(backend->sources()->rowAt(backend->sources()->find(Source::Feed, 30)).value("hidden").toBool());
@@ -2292,17 +2346,17 @@ private slots:
         QCOMPARE(sources.find(Source::Feed, 10), sources.find(Source::Category, reading) + 1);
 
         // Design still holds Field Notes: it stays, and so do its feeds.
-        backend->deleteCategory(1);
+        backend->deleteCategory(11);
         QTRY_VERIFY(!notices.isEmpty());
         QVERIFY(notices.last()[1].toBool());
         QVERIFY(server.requests.filter("DELETE /v1/categories").isEmpty());
-        QVERIFY(sources.find(Source::Category, 1) > 0);
+        QVERIFY(sources.find(Source::Category, 11) > 0);
 
         // Emptied, it goes, and the feeds it held stay subscribed.
         backend->moveFeed(30, reading);
         QTRY_COMPARE(sources.at(sources.find(Source::Feed, 30)).categoryId, reading);
-        backend->deleteCategory(1);
-        QTRY_COMPARE(sources.find(Source::Category, 1), -1);
+        backend->deleteCategory(11);
+        QTRY_COMPARE(sources.find(Source::Category, 11), -1);
         QVERIFY(sources.find(Source::Feed, 10) > 0 && sources.find(Source::Feed, 30) > 0);
 
         // The sidebar can be out of date: a feed moved in and the delete
@@ -3315,14 +3369,14 @@ private slots:
         w.backend->setFolded(2, true);
         auto *list = item(w.window->contentItem(), "sourceList");
         QTRY_VERIFY(list);
-        w.backend->setFolded(1, true);
+        w.backend->setFolded(11, true);
         w.backend->selectSource(0);
         QTRY_VERIFY(!w.backend->listPending());
-        // Down from Unread: Starred, Today, then the categories, past
+        // Down from Inbox: Starred, Today, then the categories, past
         // their folded feeds.
         auto *sources = item(w.window->contentItem(), "sources");
         QMetaObject::invokeMethod(sources, "step", Q_ARG(QVariant, 3));
-        QTRY_COMPARE(w.backend->sourceIndex(), w.backend->sources()->find(Source::Category, 1));
+        QTRY_COMPARE(w.backend->sourceIndex(), w.backend->sources()->find(Source::Category, 11));
         QMetaObject::invokeMethod(sources, "step", Q_ARG(QVariant, 1));
         QTRY_COMPARE(w.backend->sourceIndex(), w.backend->sources()->find(Source::Category, 3));
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
@@ -3463,6 +3517,15 @@ private slots:
         QTRY_VERIFY(backend->showAll() && !backend->loading() && backend->entries()->rowCount() == 4);
         QTest::keyClick(w.window, Qt::Key_U);
         QTRY_VERIFY(!backend->showAll() && !backend->loading() && backend->entries()->rowCount() == 3);
+        QTest::keyClick(w.window, Qt::Key_U);
+        QTRY_VERIFY(backend->showAll() && !backend->loading() && backend->entries()->rowCount() == 4);
+        auto *unread = item(w.window->contentItem(), "showUnread");
+        QTest::mouseClick(w.window, Qt::LeftButton, {}, unread->mapToScene(QPointF(unread->width() / 2, unread->height() / 2)).toPoint());
+        QTRY_VERIFY(!backend->showAll() && !backend->loading() && backend->entries()->rowCount() == 3);
+        // G I goes to Inbox, as G U did.
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::keyClick(w.window, Qt::Key_I);
+        QTRY_COMPARE(backend->sourceIndex(), 0);
         backend->selectSource(backend->sources()->find(Source::Starred, 0));
         QTRY_VERIFY(!backend->listPending() && !filter->isVisible());
         QTest::keyClick(w.window, Qt::Key_U);
@@ -4636,7 +4699,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QCOMPARE(server.feeds.size(), 5);
-        QCOMPARE(server.feeds.last().category, qint64(1)); // Design, the first category
+        QCOMPARE(server.feeds.last().category, qint64(11)); // Design, the first category
 
         // "New category…", last in the list, makes the category first and
         // subscribes into it.

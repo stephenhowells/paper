@@ -134,8 +134,10 @@ Item {
             Keys.onEscapePressed: pane.closeSearch()
         }
 
+        // One height, with the choice or without it (Starred, a search).
         RowLayout {
             Layout.fillWidth: true
+            Layout.preferredHeight: Math.round(pane.ui * 1.5)
             spacing: 12
 
             Label {
@@ -154,7 +156,7 @@ Item {
             Item {
                 id: readFilter
                 objectName: "readFilter"
-                visible: backend.listFiltersRead && !pane.searching && !pane.noFeeds
+                visible: backend.listFiltersRead && !pane.searching && backend.sources.feeds > 0
                 implicitWidth: filterRow.implicitWidth
                 implicitHeight: filterRow.implicitHeight
                 Accessible.role: Accessible.PageTabList
@@ -164,20 +166,26 @@ Item {
                     id: side
                     property bool all: false
                     readonly property bool chosen: backend.showAll === all
-                    leftPadding: 10
-                    rightPadding: 10
-                    topPadding: 3
-                    bottomPadding: 3
+                    leftPadding: Math.round(pane.ui * 0.6)
+                    rightPadding: leftPadding
+                    topPadding: Math.round(pane.ui * 0.15)
+                    bottomPadding: topPadding
                     font.pixelSize: Math.round(pane.ui * 0.8)
+                    // Set heavier when chosen, so it reads without the fill.
+                    font.weight: chosen ? Font.DemiBold : Font.Normal
                     color: chosen || hover.hovered ? pane.fg : pane.muted
                     Behavior on color { ColorAnimation { duration: theme.ms(100) } }
                     Accessible.role: Accessible.PageTab
                     Accessible.name: text
                     Accessible.selected: chosen
+                    Accessible.onPressAction: backend.showAll = side.all
                     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: backend.showAll = side.all }
                 }
 
+                // Slides only when the choice changes, not as it first shows.
+                property bool settled: false
+                Timer { running: true; interval: 50; onTriggered: readFilter.settled = true }
                 Rectangle {
                     readonly property Item on: backend.showAll ? allSide : unreadSide
                     x: on.x
@@ -185,8 +193,8 @@ Item {
                     height: parent.height
                     radius: theme.corner
                     color: pane.selection
-                    Behavior on x { NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
-                    Behavior on width { NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
+                    Behavior on x { enabled: readFilter.settled; NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
+                    Behavior on width { enabled: readFilter.settled; NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
                 }
 
                 Row {
@@ -498,7 +506,7 @@ Item {
             text: backend.offline ? qsTr("Can't reach the server. Press R to try again.")
                 : backend.searchText !== "" ? qsTr("Nothing matches “%1”.").arg(backend.searchText)
                 : pane.noFeeds ? qsTr("No feeds yet. Subscribe to a site, or bring your subscriptions from another reader.")
-                : backend.sourceIndex === 0 ? qsTr("All caught up.")
+                : backend.listFiltersRead && !backend.showAll ? qsTr("All caught up.")
                 : qsTr("Nothing here yet.")
         }
         Row {

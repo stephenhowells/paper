@@ -108,6 +108,10 @@ public:
     // scraperRules, disabled, hideGlobally, crawler, and error when its
     // last fetch failed.
     static QVariantMap feedSettings(const QJsonObject &feed);
+    // The category feeds given none go to, or 0: the one Miniflux made
+    // with the account, its first, while it still has the name it made it
+    // with. Renamed, it is the user's own, and so is a later "All".
+    static qint64 uncategorizedId(const QJsonArray &categories);
 
     // Each answers through done with the server's reply as it came.
     void me(QObject *context, Callback done);

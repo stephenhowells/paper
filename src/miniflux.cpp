@@ -120,6 +120,19 @@ QByteArray compact(const QJsonObject &object) {
 }
 } // namespace
 
+qint64 Miniflux::uncategorizedId(const QJsonArray &categories) {
+    qint64 first = 0;
+    QString title;
+    for (const QJsonValue &value : categories) {
+        const qint64 id = value.toObject().value("id").toInteger();
+        if (id > 0 && (first == 0 || id < first)) {
+            first = id;
+            title = value.toObject().value("title").toString();
+        }
+    }
+    return title == QLatin1String("All") ? first : 0;
+}
+
 QVariantMap Miniflux::feedSettings(const QJsonObject &feed) {
     return {{"title", feed.value("title").toString()},
             {"feedUrl", feed.value("feed_url").toString()},

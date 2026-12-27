@@ -97,6 +97,7 @@ ApplicationWindow {
     Connections {
         target: backend
         function onListStaleChanged() { if (!backend.listStale) win.loadOnSpace = false }
+        function onEndReached() { win.reachedTheEnd() }
     }
 
     // 1, 2 and 3, or a swipe with room for more than one pane: a choice
@@ -674,7 +675,7 @@ ApplicationWindow {
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: win.subscribe() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: theme.toggleAppearance() }
-    Shortcut { sequence: "U"; enabled: !win.typing && backend.listFiltersRead; onActivated: backend.showAll = !backend.showAll }
+    Shortcut { sequence: "U"; enabled: !win.typing && backend.listFiltersRead && backend.sources.feeds > 0; onActivated: backend.showAll = !backend.showAll }
     Shortcut {
         sequence: "Delete"
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed && !backend.listPending
@@ -1441,10 +1442,18 @@ ApplicationWindow {
             ticked: categoryMenu.options.oldestFirst ?? false
             onTriggered: backend.setListOption(3, categoryMenu.categoryId, "oldestFirst", !ticked)
         }
-        PaperMenuItem { text: qsTr("Rename…"); onTriggered: win.renameCategory(categoryMenu.categoryId, categoryMenu.categoryTitle) }
+        // Uncategorized is the server's own: feeds go there given no other.
+        PaperMenuItem {
+            text: qsTr("Rename…")
+            visible: categoryMenu.categoryId !== backend.uncategorizedId
+            height: visible ? implicitHeight : 0
+            onTriggered: win.renameCategory(categoryMenu.categoryId, categoryMenu.categoryTitle)
+        }
         // Miniflux deletes a category's feeds with it, so only an empty one goes.
         PaperMenuItem {
             text: categoryMenu.empty ? qsTr("Delete Category") : qsTr("Delete (empty it first)")
+            visible: categoryMenu.categoryId !== backend.uncategorizedId
+            height: visible ? implicitHeight : 0
             enabled: categoryMenu.empty
             onTriggered: backend.deleteCategory(categoryMenu.categoryId)
         }

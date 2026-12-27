@@ -68,6 +68,9 @@ class Backend : public QObject {
     // unless All is chosen: one choice for them all, kept across restarts.
     Q_PROPERTY(bool showAll READ showAll WRITE setShowAll NOTIFY showAllChanged)
     Q_PROPERTY(bool listFiltersRead READ listFiltersRead NOTIFY listChanged)
+    // The category for feeds given none, shown as Uncategorized, or 0: the
+    // server's own, not to be renamed or deleted.
+    Q_PROPERTY(qint64 uncategorizedId READ uncategorizedId NOTIFY categoriesChanged)
     Q_PROPERTY(int listUnread READ listUnread NOTIFY listChanged)
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
 
@@ -124,6 +127,7 @@ public:
     bool showAll() const { return m_showAll; }
     void setShowAll(bool all);
     bool listFiltersRead() const;
+    qint64 uncategorizedId() const { return m_uncategorized; }
     QString listKey() const;
     bool listPending() const { return m_viewPending; }
     qint64 listFeedId() const { return listIsFeed() ? m_kindId : 0; }
@@ -226,11 +230,11 @@ public:
     // counts, and the articles when none is open.
     Q_INVOKABLE void refreshQuietly();
     Q_INVOKABLE void setFolded(qint64 categoryId, bool folded);
-    // A source's own way of listing: {hideRead, oldestFirst}.
+    // A source's own way of listing: {oldestFirst}.
     Q_INVOKABLE QVariantMap listOptions(int kind, qint64 id) const;
     Q_INVOKABLE void setListOption(int kind, qint64 id, const QString &name, bool on);
     // A feed's settings as Miniflux has them: title, feedUrl, siteUrl,
-    // scraperRules, disabled, hideGlobally (kept out of Unread and Today),
+    // scraperRules, disabled, hideGlobally (kept out of Inbox and Today),
     // and error, why it last couldn't be fetched.
     Q_INVOKABLE QVariantMap feedInfo(qint64 feedId) const;
     // Writes a feed's title, feedUrl, scraperRules, disabled and
@@ -383,6 +387,8 @@ signals:
     void imageWidthChanged();
     void placeholderChanged();
     void readingScaleChanged();
+    // Space waited on a page that brought nothing unread.
+    void endReached();
     void showAllChanged();
     void syncMinutesChanged();
     void panesChanged();
@@ -409,6 +415,8 @@ private:
         qint64 id = 0;
         int index = 0;
         QString search;
+        // All, rather than only unread, where the list has the choice.
+        bool all = false;
     };
     struct Loaded {
         QList<Source> rows;
@@ -439,10 +447,12 @@ private:
     void clearUndo();
     // Lists that show unread articles only: reading one takes it out.
     bool unreadOnly(const View &view) const;
+    void saveShowAll();
+    void dropPendingList();
     QString optionsKey(int kind, qint64 id) const { return QStringLiteral("%1:%2").arg(kind).arg(id); }
     void showList(Source::Kind kind, qint64 id, int index, const QString &search);
     Miniflux::EntryFilter entryFilter(const View &view) const;
-    View shownView() const { return {m_kind, m_kindId, m_sourceIndex, m_search}; }
+    View shownView() const { return {m_kind, m_kindId, m_sourceIndex, m_search, m_listAll}; }
     const Source *currentSource() const;
     qint64 todayStart() const;
 
@@ -656,7 +666,10 @@ private:
     qsizetype m_articlePictureBytes = 0;
     QVariantMap m_placeholder;
     double m_readingScale = 1.0;
+    // Unread or All as chosen, and as the list shown was loaded: they
+    // differ while the list asked for is on its way.
     bool m_showAll = false;
+    bool m_listAll = false;
     // The server's category for feeds given none, shown as Uncategorized.
     qint64 m_uncategorized = 0;
     int m_syncMinutes = 15;

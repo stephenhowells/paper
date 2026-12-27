@@ -23,9 +23,9 @@
   <a href="#build-from-source">Build from source</a>
 </p>
 
-<img src="docs/screenshot.png" alt="Paper reading a Spyglass article, half in its dark theme and half in its light one">
+<img src="docs/screenshot.png" alt="Paper's Inbox and a Spyglass article, half in its dark theme and half in its light one">
 
-<p align="center"><sub>Dark and light, split down the middle. Articles from Spyglass, Six Colors, kottke.org, Simon Willison and 512 Pixels, as their feeds publish them.</sub></p>
+<p align="center"><sub>Dark and light, split down the middle: the Inbox, showing only what is unread, and a Spyglass article. Articles from Spyglass and Six Colors, as their feeds publish them.</sub></p>
 
 Paper is a quiet, keyboard-first reader for [Miniflux](https://miniflux.app), a native Qt app for Arch Linux on Wayland. Miniflux does the fetching, parsing and syncing. Paper shows your sources, the articles in them, and the article itself in a comfortable reading column.
 
@@ -118,7 +118,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `M` | Mark read or unread |
 | `S` | Star or unstar |
 | `A` | Mark all as read in this source |
-| `U` | Show only unread articles, or all of them, in every list but Starred |
+| `U` | Show only unread articles, or all of them, in every list but Starred and a search |
 | `Shift+A` | Mark everything older than the open article as read |
 | `Z` | Undo the last Mark as Read, for a few seconds after it |
 | `V` | Show the original in the reading pane (`V` or `Esc` again goes back to the article) |
@@ -150,14 +150,14 @@ A right click on a headline marks it read or unread, stars it, marks older artic
 
 ## How it behaves
 
-- **Sources** lists Inbox, Starred and Today, then each category with its feeds and their icons. Feeds Miniflux keeps in no category of yours sit under **Uncategorized**, last, which shows only while it holds a feed. Each shows a quiet count of what is unread. The **+** at its foot makes a category; drag a feed onto a category to move it there, or use **Move to** on the feed's right-click menu. A category's own menu renames it, and deletes it once it's empty: Miniflux deletes a category's feeds along with it, so Paper only deletes an empty one. The subscribe dialog can also make a new category for the feeds it adds.
+- **Sources** lists Inbox, Starred and Today, then each category with its feeds and their icons. Feeds Miniflux keeps in no category of yours sit under **Uncategorized**, last, which shows only while it holds a feed and is never renamed or deleted. Each shows a quiet count of what is unread. The **+** at its foot makes a category; drag a feed onto a category to move it there, or use **Move to** on the feed's right-click menu. A category's own menu renames it, and deletes it once it's empty: Miniflux deletes a category's feeds along with it, so Paper only deletes an empty one. The subscribe dialog can also make a new category for the feeds it adds.
 - **Categories fold** from the chevron beside their name, and stay folded. The feed you're reading stays in view.
 - **A feed Miniflux can't fetch** shows a quiet mark. Its menu says why, tries it again, or opens **Edit Feed…** to rename it, fix its address, set the part of its pages that holds the article (a CSS selector, for full text that comes out wrong), or pause it.
 - **A busy feed can wait for you.** **Keep out of Inbox and Today**, in **Edit Feed…**, keeps its articles out of those lists, their counts and their **Mark All as Read**; they still arrive, under the feed's own name. Miniflux keeps the setting, so its web version follows it too.
 - **Link blogs open their links.** With **Open Links** on, a post that points to another site, as Daring Fireball's short posts do, opens that page in the reading pane; `Esc` comes back to the post. Posts on the blog's own site are read as articles.
 - **Paper opens where you left it.** The sidebar, its feed icons and the first page of the list you last read are kept in `~/.cache/paper-reader` and show at once, before Miniflux answers, and stay readable if it doesn't. Only what the window shows is kept, never a feed's address, password or cookies, in files readable by you alone, and for one account: signing in as someone else starts afresh.
 - **Search results show why they matched**: the excerpt becomes the passage with your words, set in bold. A result that matched only in its title, or only a word form Miniflux found, keeps its usual excerpt.
-- **Articles** show only what is unread until **All** is chosen at the head of the list, or `U` is pressed; the choice holds for every list but Starred, which always shows everything starred, and is kept across restarts. They load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
+- **Articles** show only what is unread until **All** is chosen at the head of the list, or `U` is pressed; the choice holds for every list but Starred, which always shows everything starred, and a search, which looks through everything; it is kept across restarts. They load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
 - **Mark as Read acts at once.** `A`, `Shift+A` and the menus' **Mark All as Read** change only the unread articles there were to see, and `Z`, or **Undo** at the foot of the window, puts back exactly those for a few seconds.
 - **Your place is kept.** Paper remembers where you were in each article, even after you quit, and returns there when you come back to it. It keeps the last 400 in `~/.cache/paper-reader/places.json`. Resizing the window, changing the reading size, switching to the full text with `F` or a picture arriving above you keeps the line you were reading where it was.
 - **Coming back** to the window after two minutes or more reloads the counts, and the article list when no article is open, without asking Miniflux to fetch the feeds. `R` still does that.
