@@ -537,7 +537,7 @@ ApplicationWindow {
     // The sources, from any pane: Shift steps through them, G goes to one.
     Shortcut { sequence: "Shift+J"; enabled: !win.typing; onActivated: sources.step(1) }
     Shortcut { sequence: "Shift+K"; enabled: !win.typing; onActivated: sources.step(-1) }
-    Shortcut { sequence: "G, U"; enabled: !win.typing; onActivated: backend.selectSource(0) }
+    Shortcut { sequences: ["G, I", "G, U"]; enabled: !win.typing; onActivated: backend.selectSource(0) }
     Shortcut { sequence: "G, S"; enabled: !win.typing; onActivated: backend.selectSource(1) }
     Shortcut { sequence: "G, T"; enabled: !win.typing; onActivated: backend.selectSource(2) }
     // Ctrl+P too, where a command palette usually is.
@@ -674,6 +674,7 @@ ApplicationWindow {
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: win.subscribe() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: win.openOptions() }
     Shortcut { sequence: "D"; enabled: !win.typing; onActivated: theme.toggleAppearance() }
+    Shortcut { sequence: "U"; enabled: !win.typing && backend.listFiltersRead; onActivated: backend.showAll = !backend.showAll }
     Shortcut {
         sequence: "Delete"
         enabled: !win.typing && win.focusPane === 0 && backend.listIsFeed && !backend.listPending
@@ -1364,12 +1365,6 @@ ApplicationWindow {
             onTriggered: win.markSourceRead(4, feedMenu.feedId)
         }
         PaperMenuItem {
-            text: qsTr("Hide Read Articles")
-            toggle: true
-            ticked: feedMenu.options.hideRead ?? false
-            onTriggered: backend.setListOption(4, feedMenu.feedId, "hideRead", !ticked)
-        }
-        PaperMenuItem {
             text: qsTr("Oldest First")
             toggle: true
             ticked: feedMenu.options.oldestFirst ?? false
@@ -1441,12 +1436,6 @@ ApplicationWindow {
             onTriggered: win.markSourceRead(3, categoryMenu.categoryId)
         }
         PaperMenuItem {
-            text: qsTr("Hide Read Articles")
-            toggle: true
-            ticked: categoryMenu.options.hideRead ?? false
-            onTriggered: backend.setListOption(3, categoryMenu.categoryId, "hideRead", !ticked)
-        }
-        PaperMenuItem {
             text: qsTr("Oldest First")
             toggle: true
             ticked: categoryMenu.options.oldestFirst ?? false
@@ -1461,7 +1450,7 @@ ApplicationWindow {
         }
     }
 
-    // Unread, Starred and Today: how each lists its articles.
+    // Inbox, Starred and Today: how each lists its articles.
     PaperMenu {
         id: listMenu
         objectName: "listMenu"
@@ -1477,15 +1466,6 @@ ApplicationWindow {
             text: qsTr("Mark All as Read")
             hint: backend.sources.rowAt(backend.sourceIndex).kind === listMenu.kind ? "A" : ""
             onTriggered: win.markSourceRead(listMenu.kind, 0)
-        }
-        // Unread hides them already.
-        PaperMenuItem {
-            text: qsTr("Hide Read Articles")
-            toggle: true
-            visible: listMenu.kind !== 0
-            height: visible ? implicitHeight : 0
-            ticked: listMenu.options.hideRead ?? false
-            onTriggered: backend.setListOption(listMenu.kind, 0, "hideRead", !ticked)
         }
         PaperMenuItem {
             text: qsTr("Oldest First")

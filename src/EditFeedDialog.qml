@@ -203,7 +203,7 @@ Dialog {
             objectName: "hiddenBox"
             Layout.leftMargin: -Math.round(dialog.ui * 0.5)
             Layout.topMargin: -Math.round(dialog.ui * 0.6)
-            text: qsTr("Keep out of Unread and Today")
+            text: qsTr("Keep out of Inbox and Today")
             enabled: !dialog.busy
             Material.accent: theme.accent
         }

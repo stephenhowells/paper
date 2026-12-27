@@ -248,7 +248,15 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
             m_syncMinutes = minutes;
         for (const QJsonValue &id : config.value("folded_categories").toArray())
             m_folded.insert(id.toInteger());
-        m_listOptions = config.value("list_options").toObject();
+        m_showAll = config.value("show_all").toBool();
+        // Hiding read articles was once each list's own choice; Unread
+        // and All decide it now.
+        for (const QString &key : config.value("list_options").toObject().keys()) {
+            QJsonObject options = config.value("list_options").toObject().value(key).toObject();
+            options.remove("hide_read");
+            if (!options.isEmpty())
+                m_listOptions.insert(key, options);
+        }
         for (const QJsonValue &id : config.value("open_links").toArray())
             m_openLinks.insert(id.toInteger());
     }
@@ -867,7 +875,7 @@ void Backend::loadSources(std::function<void()> then) {
         }
         const QJsonObject unreads = counters->value("unreads").toObject();
         QList<Source> rows;
-        // Miniflux counts a feed kept out of Unread anyway, and one in a
+        // Miniflux counts a feed kept out of Inbox anyway, and one in a
         // category kept out; its lists leave out both.
         QSet<qint64> hiddenCategories;
         for (const QJsonValue &value : *categories)
@@ -885,7 +893,7 @@ void Backend::loadSources(std::function<void()> then) {
         for (auto it = unreads.begin(); it != unreads.end(); ++it)
             if (!hidden.contains(it.key()))
                 total += it.value().toInt();
-        rows.append({Source::Unread, 0, 0, tr("Unread"), total, {}});
+        rows.append({Source::Unread, 0, 0, tr("Inbox"), total, {}});
         rows.append({Source::Starred, 0, 0, tr("Starred"), *starred, {}});
         rows.append({Source::Today, 0, 0, tr("Today"), *today, {}});
 
@@ -904,7 +912,19 @@ void Backend::loadSources(std::function<void()> then) {
         const auto byTitle = [](const QJsonObject &a, const QJsonObject &b) {
             return QString::localeAwareCompare(a.value("title").toString(), b.value("title").toString()) < 0;
         };
-        std::sort(sortedCategories.begin(), sortedCategories.end(), byTitle);
+        // The server's own category, where feeds go that were given none,
+        // is "All" to Miniflux and Uncategorized here, after the others.
+        m_uncategorized = 0;
+        for (QJsonObject &category : sortedCategories)
+            if (category.value("title").toString() == QLatin1String("All")) {
+                m_uncategorized = category.value("id").toInteger();
+                category.insert("title", tr("Uncategorized"));
+                category.insert("uncategorized", true);
+            }
+        std::sort(sortedCategories.begin(), sortedCategories.end(), [&](const QJsonObject &a, const QJsonObject &b) {
+            const bool aLast = a.value("uncategorized").toBool(), bLast = b.value("uncategorized").toBool();
+            return aLast != bLast ? bLast : byTitle(a, b);
+        });
         std::sort(sortedFeeds.begin(), sortedFeeds.end(), byTitle);
 
         m_categories.clear();
@@ -927,7 +947,10 @@ void Backend::loadSources(std::function<void()> then) {
                                  m_icons.value(feedId), feed.value("crawler").toBool(), error,
                                  feed.value("disabled").toBool(), hiddenFeed(feed)});
             }
-            // An empty one is listed too, for feeds to be moved into.
+            // An empty one is listed too, for feeds to be moved into; but
+            // Uncategorized only while it has some.
+            if (children.isEmpty() && category.value("uncategorized").toBool())
+                continue;
             rows.append({Source::Category, id, id, category.value("title").toString(), unread, {}, false, {}, false,
                          hiddenCategories.contains(id)});
             rows.append(children);
@@ -1007,7 +1030,7 @@ QString Backend::listTitle() const {
     switch (m_kind) {
     case Source::Starred: return tr("Starred");
     case Source::Today: return tr("Today");
-    default: return tr("Unread");
+    default: return tr("Inbox");
     }
 }
 
@@ -1024,6 +1047,23 @@ bool Backend::listIsFeed() const {
     return m_search.isEmpty() && m_kind == Source::Feed;
 }
 
+bool Backend::listFiltersRead() const {
+    return m_search.isEmpty() && m_kind != Source::Starred;
+}
+
+// The list shown again, from its top article, in its new way.
+void Backend::setShowAll(bool all) {
+    if (all == m_showAll)
+        return;
+    m_showAll = all;
+    emit showAllChanged();
+    if (const QString error = saveConfig({{"show_all", all ? QJsonValue(true) : QJsonValue()}}); !error.isEmpty())
+        emit notice(error, true);
+    const View shown = m_viewPending ? m_pending : shownView();
+    if (shown.search.isEmpty() && shown.kind != Source::Starred)
+        showList(shown.kind, shown.id, shown.index, {});
+}
+
 QVariantList Backend::categories() const {
     return m_categories;
 }
@@ -1038,7 +1078,7 @@ Miniflux::EntryFilter Backend::entryFilter(const View &view) const {
     }
     const QJsonObject options = m_listOptions.value(optionsKey(view.kind, view.id)).toObject();
     filter.oldestFirst = options.value("oldest_first").toBool();
-    filter.unreadOnly = view.kind == Source::Unread || options.value("hide_read").toBool();
+    filter.unreadOnly = unreadOnly(view);
     switch (view.kind) {
     case Source::Unread: filter.globallyVisible = true; break;
     case Source::Starred: filter.starredOnly = true; break;
@@ -1733,9 +1773,7 @@ void Backend::markSourceRead(int kind, qint64 id) {
 }
 
 bool Backend::unreadOnly(const View &view) const {
-    return view.search.isEmpty()
-           && (view.kind == Source::Unread
-               || m_listOptions.value(optionsKey(view.kind, view.id)).toObject().value("hide_read").toBool());
+    return view.search.isEmpty() && view.kind != Source::Starred && !m_showAll;
 }
 
 void Backend::markFilteredRead(Miniflux::EntryFilter filter, const QString &key) {
@@ -2329,7 +2367,12 @@ bool Backend::categoryEmpty(qint64 id) const {
 
 void Backend::moveFeed(qint64 feedId, qint64 categoryId) {
     const int row = m_sources.find(Source::Feed, feedId);
-    if (row < 0 || m_sources.at(row).categoryId == categoryId || m_sources.find(Source::Category, categoryId) < 0)
+    // Into any of the server's categories, Uncategorized too while it's
+    // left out of the sidebar.
+    const bool known = std::any_of(m_categories.cbegin(), m_categories.cend(), [categoryId](const QVariant &category) {
+        return category.toMap().value("id").toLongLong() == categoryId;
+    });
+    if (row < 0 || m_sources.at(row).categoryId == categoryId || !known)
         return;
     const QString title = m_sources.at(row).title;
     structural([this, feedId, categoryId, title, busy = hold()](std::function<void()> next) {
@@ -3050,12 +3093,21 @@ void Backend::retranslate() {
     QList<Source> rows = m_sources.rows();
     for (Source &row : rows) {
         if (row.kind == Source::Unread)
-            row.title = tr("Unread");
+            row.title = tr("Inbox");
         else if (row.kind == Source::Starred)
             row.title = tr("Starred");
         else if (row.kind == Source::Today)
             row.title = tr("Today");
+        else if (row.kind == Source::Category && row.id == m_uncategorized && m_uncategorized != 0)
+            row.title = tr("Uncategorized");
     }
+    for (QVariant &category : m_categories)
+        if (m_uncategorized != 0 && category.toMap().value("id").toLongLong() == m_uncategorized) {
+            QVariantMap renamed = category.toMap();
+            renamed.insert("title", tr("Uncategorized"));
+            category = renamed;
+            emit categoriesChanged();
+        }
     m_sources.setRows(rows);
     emit listChanged();
     // Video and audio links are labelled when the article is drawn.
@@ -3256,15 +3308,14 @@ void Backend::setFolded(qint64 categoryId, bool folded) {
 
 QVariantMap Backend::listOptions(int kind, qint64 id) const {
     const QJsonObject options = m_listOptions.value(optionsKey(kind, id)).toObject();
-    return {{"hideRead", kind == Source::Unread || options.value("hide_read").toBool()},
-            {"oldestFirst", options.value("oldest_first").toBool()}};
+    return {{"oldestFirst", options.value("oldest_first").toBool()}};
 }
 
 // Saved with the settings, and the list shown again when it is this one.
 void Backend::setListOption(int kind, qint64 id, const QString &name, bool on) {
-    const QString field = name == "hideRead" ? "hide_read" : name == "oldestFirst" ? "oldest_first" : QString();
-    if (field.isEmpty() || (field == "hide_read" && kind == Source::Unread))
+    if (name != "oldestFirst")
         return;
+    const QString field = QStringLiteral("oldest_first");
     const QString key = optionsKey(kind, id);
     QJsonObject options = m_listOptions.value(key).toObject();
     if (options.value(field).toBool() == on)
@@ -3787,7 +3838,7 @@ void Backend::loadStart() {
     if (rows.size() < 3 || rows.at(0).kind != Source::Unread || rows.at(1).kind != Source::Starred
         || rows.at(2).kind != Source::Today)
         return;
-    rows[0].title = tr("Unread");
+    rows[0].title = tr("Inbox");
     rows[1].title = tr("Starred");
     rows[2].title = tr("Today");
     m_startReady = true;

@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// The sources: Unread, Starred and Today, then each category with its feeds,
+// The sources: Inbox, Starred and Today, then each category with its feeds,
 // each with a quiet count of what is unread.
 Rectangle {
     id: pane

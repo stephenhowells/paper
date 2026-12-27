@@ -134,15 +134,67 @@ Item {
             Keys.onEscapePressed: pane.closeSearch()
         }
 
-        Label {
+        RowLayout {
             Layout.fillWidth: true
-            elide: Text.ElideRight
-            font.pixelSize: Math.round(pane.ui * 0.86)
-            color: pane.muted
-            text: backend.refreshing ? qsTr("Refreshing…")
-                : backend.searchText !== "" ? qsTr("Esc clears the search")
-                : backend.listUnread > 0 ? qsTr("%Ln unread", "", backend.listUnread)
-                : backend.loading || pane.noFeeds ? "" : qsTr("All read")
+            spacing: 12
+
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                font.pixelSize: Math.round(pane.ui * 0.86)
+                color: pane.muted
+                text: backend.refreshing ? qsTr("Refreshing…")
+                    : backend.searchText !== "" ? qsTr("Esc clears the search")
+                    : backend.listUnread > 0 ? qsTr("%Ln unread", "", backend.listUnread)
+                    : backend.loading || pane.noFeeds ? "" : qsTr("All read")
+            }
+
+            // Unread or All, for every list but Starred and a search (U).
+            // The lit side slides across under the words.
+            Item {
+                id: readFilter
+                objectName: "readFilter"
+                visible: backend.listFiltersRead && !pane.searching && !pane.noFeeds
+                implicitWidth: filterRow.implicitWidth
+                implicitHeight: filterRow.implicitHeight
+                Accessible.role: Accessible.PageTabList
+                Accessible.name: qsTr("Show")
+
+                component Side: Label {
+                    id: side
+                    property bool all: false
+                    readonly property bool chosen: backend.showAll === all
+                    leftPadding: 10
+                    rightPadding: 10
+                    topPadding: 3
+                    bottomPadding: 3
+                    font.pixelSize: Math.round(pane.ui * 0.8)
+                    color: chosen || hover.hovered ? pane.fg : pane.muted
+                    Behavior on color { ColorAnimation { duration: theme.ms(100) } }
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: text
+                    Accessible.selected: chosen
+                    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: backend.showAll = side.all }
+                }
+
+                Rectangle {
+                    readonly property Item on: backend.showAll ? allSide : unreadSide
+                    x: on.x
+                    width: on.width
+                    height: parent.height
+                    radius: theme.corner
+                    color: pane.selection
+                    Behavior on x { NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
+                    Behavior on width { NumberAnimation { duration: theme.ms(160); easing.type: Easing.OutCubic } }
+                }
+
+                Row {
+                    id: filterRow
+                    Side { id: unreadSide; objectName: "showUnread"; text: qsTr("Unread") }
+                    Side { id: allSide; objectName: "showAll"; all: true; text: qsTr("All") }
+                }
+            }
         }
     }
 

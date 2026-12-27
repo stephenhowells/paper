@@ -79,7 +79,7 @@ Popup {
                         [
                             { keys: "J  K", action: qsTr("Next or previous article") },
                             { keys: "Shift  J  K", action: qsTr("Next or previous source") },
-                            { keys: "G  U", action: qsTr("Go to Unread") },
+                            { keys: "G  I", action: qsTr("Go to Inbox") },
                             { keys: "G  S", action: qsTr("Go to Starred") },
                             { keys: "G  T", action: qsTr("Go to Today") },
                             { keys: "G  G", action: qsTr("Go to any source or recent article") },
@@ -90,6 +90,7 @@ Popup {
                             { keys: "Shift  Space", action: qsTr("Page up") },
                             { keys: "Enter", action: qsTr("Read the selected article") },
                             { keys: "1  2  3", action: qsTr("Show one, two or three panes") },
+                            { keys: "U", action: qsTr("Show unread or all articles") },
                             { keys: "Ctrl  +  −  0", action: qsTr("Larger, smaller or usual reading size") },
                             { keys: "/", action: qsTr("Search") },
                             { keys: "Esc", action: qsTr("Close the page, clear the search, or go back") },

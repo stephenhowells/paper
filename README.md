@@ -108,7 +108,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 |---|---|
 | `J` / `K` | Next or previous article (in the sources pane, the next or previous source) |
 | `Shift+J` / `Shift+K` | Next or previous source, from any pane |
-| `G` then `U`, `S` or `T` | Go to Unread, Starred or Today |
+| `G` then `I`, `S` or `T` | Go to Inbox, Starred or Today |
 | `G` then `G`, or `Ctrl+P` | Go to any source, or an article opened lately, by typing part of its name |
 | `G` then `F`, or a click on the feed's name | List the article's feed, with the article still open |
 | `H` / `L` | Move between panes (in the sources, `Left` and `Right` fold and unfold the selected category) |
@@ -118,6 +118,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `M` | Mark read or unread |
 | `S` | Star or unstar |
 | `A` | Mark all as read in this source |
+| `U` | Show only unread articles, or all of them, in every list but Starred |
 | `Shift+A` | Mark everything older than the open article as read |
 | `Z` | Undo the last Mark as Read, for a few seconds after it |
 | `V` | Show the original in the reading pane (`V` or `Esc` again goes back to the article) |
@@ -143,20 +144,20 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |
 
-Opening an article marks it read. A right click on a feed offers **Mark All as Read**, **Hide Read Articles**, **Oldest First**, **Move to**, **Always Full Text** (for feeds that only send a summary), **Open Links** (for link blogs), **Edit Feed…** and **Unsubscribe…**. Categories, and Unread, Starred and Today, offer the listing options too. The menu key or `Shift+F10` opens the same menu for the selected source.
+Opening an article marks it read. A right click on a feed offers **Mark All as Read**, **Oldest First**, **Move to**, **Always Full Text** (for feeds that only send a summary), **Open Links** (for link blogs), **Edit Feed…** and **Unsubscribe…**. Categories, and Inbox, Starred and Today, offer the listing options too. The menu key or `Shift+F10` opens the same menu for the selected source.
 
 A right click on a headline marks it read or unread, stars it, marks older articles as read, copies its link or opens it in your browser, without opening it. The menu key does the same for the selected headline.
 
 ## How it behaves
 
-- **Sources** lists Unread, Starred and Today, then each category with its feeds and their icons. Each shows a quiet count of what is unread. The **+** at its foot makes a category; drag a feed onto a category to move it there, or use **Move to** on the feed's right-click menu. A category's own menu renames it, and deletes it once it's empty: Miniflux deletes a category's feeds along with it, so Paper only deletes an empty one. The subscribe dialog can also make a new category for the feeds it adds.
+- **Sources** lists Inbox, Starred and Today, then each category with its feeds and their icons. Feeds Miniflux keeps in no category of yours sit under **Uncategorized**, last, which shows only while it holds a feed. Each shows a quiet count of what is unread. The **+** at its foot makes a category; drag a feed onto a category to move it there, or use **Move to** on the feed's right-click menu. A category's own menu renames it, and deletes it once it's empty: Miniflux deletes a category's feeds along with it, so Paper only deletes an empty one. The subscribe dialog can also make a new category for the feeds it adds.
 - **Categories fold** from the chevron beside their name, and stay folded. The feed you're reading stays in view.
 - **A feed Miniflux can't fetch** shows a quiet mark. Its menu says why, tries it again, or opens **Edit Feed…** to rename it, fix its address, set the part of its pages that holds the article (a CSS selector, for full text that comes out wrong), or pause it.
-- **A busy feed can wait for you.** **Keep out of Unread and Today**, in **Edit Feed…**, keeps its articles out of those lists, their counts and their **Mark All as Read**; they still arrive, under the feed's own name. Miniflux keeps the setting, so its web version follows it too.
+- **A busy feed can wait for you.** **Keep out of Inbox and Today**, in **Edit Feed…**, keeps its articles out of those lists, their counts and their **Mark All as Read**; they still arrive, under the feed's own name. Miniflux keeps the setting, so its web version follows it too.
 - **Link blogs open their links.** With **Open Links** on, a post that points to another site, as Daring Fireball's short posts do, opens that page in the reading pane; `Esc` comes back to the post. Posts on the blog's own site are read as articles.
 - **Paper opens where you left it.** The sidebar, its feed icons and the first page of the list you last read are kept in `~/.cache/paper-reader` and show at once, before Miniflux answers, and stay readable if it doesn't. Only what the window shows is kept, never a feed's address, password or cookies, in files readable by you alone, and for one account: signing in as someone else starts afresh.
 - **Search results show why they matched**: the excerpt becomes the passage with your words, set in bold. A result that matched only in its title, or only a word form Miniflux found, keeps its usual excerpt.
-- **Articles** load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
+- **Articles** show only what is unread until **All** is chosen at the head of the list, or `U` is pressed; the choice holds for every list but Starred, which always shows everything starred, and is kept across restarts. They load 50 at a time, and the next page arrives before you reach the end. Unread titles are set heavier; read ones step back.
 - **Mark as Read acts at once.** `A`, `Shift+A` and the menus' **Mark All as Read** change only the unread articles there were to see, and `Z`, or **Undo** at the foot of the window, puts back exactly those for a few seconds.
 - **Your place is kept.** Paper remembers where you were in each article, even after you quit, and returns there when you come back to it. It keeps the last 400 in `~/.cache/paper-reader/places.json`. Resizing the window, changing the reading size, switching to the full text with `F` or a picture arriving above you keeps the line you were reading where it was.
 - **Coming back** to the window after two minutes or more reloads the counts, and the article list when no article is open, without asking Miniflux to fetch the feeds. `R` still does that.

@@ -64,6 +64,10 @@ class Backend : public QObject {
     // listed is still the old one's, so actions on "this list" wait.
     Q_PROPERTY(bool listPending READ listPending NOTIFY listChanged)
     Q_PROPERTY(bool listIsFeed READ listIsFeed NOTIFY listChanged)
+    // Every list but Starred and a search shows only unread articles,
+    // unless All is chosen: one choice for them all, kept across restarts.
+    Q_PROPERTY(bool showAll READ showAll WRITE setShowAll NOTIFY showAllChanged)
+    Q_PROPERTY(bool listFiltersRead READ listFiltersRead NOTIFY listChanged)
     Q_PROPERTY(int listUnread READ listUnread NOTIFY listChanged)
     Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
 
@@ -117,6 +121,9 @@ public:
     QString listTitle() const;
     QString searchText() const { return m_viewPending ? m_pending.search : m_search; }
     bool listIsFeed() const;
+    bool showAll() const { return m_showAll; }
+    void setShowAll(bool all);
+    bool listFiltersRead() const;
     QString listKey() const;
     bool listPending() const { return m_viewPending; }
     qint64 listFeedId() const { return listIsFeed() ? m_kindId : 0; }
@@ -376,6 +383,7 @@ signals:
     void imageWidthChanged();
     void placeholderChanged();
     void readingScaleChanged();
+    void showAllChanged();
     void syncMinutesChanged();
     void panesChanged();
     void waitingChanged();
@@ -648,6 +656,9 @@ private:
     qsizetype m_articlePictureBytes = 0;
     QVariantMap m_placeholder;
     double m_readingScale = 1.0;
+    bool m_showAll = false;
+    // The server's category for feeds given none, shown as Uncategorized.
+    qint64 m_uncategorized = 0;
     int m_syncMinutes = 15;
     int m_panes = 3;
     // Fires syncMinutes after the lists last loaded.

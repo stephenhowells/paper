@@ -104,7 +104,7 @@ public:
 
     // Made-up content, recent enough that some of it is Today's.
     void seed() {
-        categories = {{1, "Design"}, {2, "Science"}, {3, "Empty"}};
+        categories = {{1, "Design"}, {2, "Science"}, {3, "Empty"}, {9, "All"}};
         feeds = {{10, "The Margin", 1, "https://margin.example/feed"},
                  {20, "Low Orbit", 2, "https://orbit.example/feed"},
                  {30, "Field Notes", 1, "https://notes.example/feed"}};
