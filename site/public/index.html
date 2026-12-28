@@ -81,6 +81,28 @@
   .stop-press li { break-inside: avoid; padding: 0 0 8px 14px; position: relative; }
   .stop-press li::before { content: ""; position: absolute; left: 0; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 
+  /* Beyond the window: the MCP server and the command line */
+  .beyond { display: grid; grid-template-columns: 1fr 1.15fr; gap: 48px; align-items: start; }
+  .beyond > * { min-width: 0; }
+  .beyond h3 { font: 500 34px/1.1 var(--serif); letter-spacing: -.02em; margin: 0 0 14px; text-wrap: balance; }
+  .beyond p { margin: 0 0 14px; color: var(--body); }
+  .beyond .standfirst { margin-bottom: 14px; }
+  .beyond .cmd { margin-top: 6px; }
+  .chat { margin: 0; background: #1d1a16; color: #efe8db; border-radius: 14px; padding: 22px 24px 18px; font: 13.5px/1.6 var(--mono); box-shadow: 0 30px 60px -36px rgba(40, 30, 10, .45); }
+  .chat p { margin: 0 0 12px; color: inherit; }
+  .chat .you { color: #fff; font-weight: 600; }
+  .chat .you::before { content: "› "; color: #ffd60a; }
+  .chat .tool { color: #a39a8c; font-size: 12.5px; margin-bottom: 4px; }
+  .chat .tool::before { content: "● "; color: #7fbf7f; }
+  .chat .said { font: 15px/1.6 var(--serif); color: #e6dfd2; }
+  .chat .said em { color: #fff; }
+  .chat figcaption { font: italic 13px/1.5 var(--serif); color: #a39a8c; border-top: 1px solid #3a342c; padding-top: 10px; margin-top: 4px; }
+  .cli { display: grid; grid-template-columns: auto 1fr; gap: 8px 32px; align-items: baseline; margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--rule); }
+  .cli h3 { font: italic 500 21px/1.2 var(--serif); margin: 0; white-space: nowrap; }
+  .cli dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; font-size: 15px; color: var(--body); }
+  .cli dt code { color: var(--ink); }
+  .cli dd { margin: 0; }
+
   /* The demo: a small working Paper, keys only while it has focus */
   .try-intro { display: grid; grid-template-columns: 1fr auto; gap: 32px; align-items: end; margin-bottom: 16px; }
   .try-intro h3 { font: 500 34px/1.1 var(--serif); letter-spacing: -.02em; margin: 0 0 8px; }
@@ -161,7 +183,8 @@
   footer .links { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 
   @media (max-width: 900px) {
-    .lead, .install, .try-intro { grid-template-columns: 1fr; gap: 20px; }
+    .lead, .install, .try-intro, .beyond { grid-template-columns: 1fr; gap: 20px; }
+    .cli { grid-template-columns: 1fr; }
     .themes { justify-content: flex-start; max-width: none; }
     .themes .label { text-align: left; }
     .columns { grid-template-columns: 1fr; }
@@ -192,6 +215,9 @@
     .tabs button small { display: none; }
     .controls .status { width: 100%; margin-left: 0; }
     .cmd pre { padding-right: 16px; padding-top: 44px; }
+    .cli dl { grid-template-columns: 1fr; gap: 2px; }
+    .cli dd { margin-bottom: 10px; }
+    .chat { padding: 18px 16px 14px; }
     .closing { grid-template-columns: 1fr; }
     .closing img { width: 110px; }
     footer .links { column-gap: 14px; }
@@ -203,7 +229,7 @@
 <div class="wrap">
   <div class="dateline">
     <span id="today">Free &amp; open source</span>
-    <nav aria-label="Sections"><a href="#try">Try the keys</a><a href="#install">Install</a><a href="https://github.com/stephenhowells/paper">GitHub</a></nav>
+    <nav aria-label="Sections"><a href="#mcp">MCP</a><a href="#try">Try the keys</a><a href="#install">Install</a><a href="https://github.com/stephenhowells/paper">GitHub</a></nav>
   </div>
 
   <header class="masthead">
@@ -263,17 +289,48 @@
     </article>
   </div>
 
-  <aside class="stop-press" aria-labelledby="new12">
-    <h3 id="new12">New in 1.2</h3>
+  <aside class="stop-press" aria-labelledby="new13">
+    <h3 id="new13">New in 1.3</h3>
     <ul>
-      <li>Unread now opens as your Inbox, a <kbd>G</kbd> <kbd>I</kbd> away</li>
-      <li>Unread or All, at the head of every list, with <kbd>U</kbd></li>
-      <li>Your choice carries from feed to feed and across restarts</li>
-      <li>Switching keeps the article you're reading open</li>
-      <li>Starred always shows everything you starred</li>
-      <li>Feeds without a category gather under Uncategorized</li>
+      <li>Paper is an MCP server, for Claude Code, Amp, Codex and OpenCode</li>
+      <li>Your assistant sees the article open and the passage you selected</li>
+      <li>It finds what you starred or read lately, and opens it in Paper</li>
+      <li>Off until you choose <em>Enable MCP</em> in the menu</li>
+      <li><code>paper-reader --open</code> opens any article by its id</li>
     </ul>
   </aside>
+
+  <hr class="section-rule" id="mcp">
+  <div class="section-head"><h2>Beyond the window</h2><span>An MCP server and a command line, built in</span></div>
+  <div class="beyond">
+    <div>
+      <h3>Ask your assistant about the piece you're reading.</h3>
+      <p class="standfirst">Paper is an MCP server too. Turn on <em>Enable MCP</em> in the menu, and your AI assistant knows which article you have open and the passage you've selected. Ask for the counterargument, or for the other pieces you starred on the subject, without pasting a word.</p>
+      <p>It works with Claude Code, Amp, Codex, OpenCode and any other assistant that speaks MCP, and Omarchy's drop-down agent console is one keystroke away. It only reads: it can't mark, star or unsubscribe, and it never sees your Miniflux key.</p>
+      <div class="cmd"><pre>claude mcp add --scope user paper -- paper-reader --mcp</pre><button type="button">Copy</button></div>
+    </div>
+    <figure class="chat">
+      <p class="you">What's the best argument against this piece?</p>
+      <p class="tool">paper · reading_now</p>
+      <p class="said">You're reading <em>Why the best measure is a little shorter than you think</em> in The Margin. The strongest case against it: a longer line means fewer returns for someone skimming, and the studies it leans on tested paper, not screens.</p>
+      <p class="you">Find the others I starred about this.</p>
+      <p class="tool">paper · find_articles · starred · "measure"</p>
+      <p class="said">Two: <em>A quiet case for old-style figures</em>, also from The Margin, and a Field Notes piece on reading in bed.</p>
+      <p class="you">Open the first one.</p>
+      <p class="tool">paper · open_article</p>
+      <p class="said">It's open in Paper, still unread.</p>
+      <figcaption>An illustration, with the demo's made-up publications.</figcaption>
+    </figure>
+  </div>
+  <div class="cli">
+    <h3>And a command line</h3>
+    <dl>
+      <dt><code>paper-reader --starred</code></dt><dd>Opens Starred, handy on a Hyprland key</dd>
+      <dt><code>paper-reader --open <var>id</var></code></dt><dd>Opens any article by its Miniflux id</dd>
+      <dt><code>paper-reader --subscribe <var>site</var></code></dt><dd>Looks for a site's feeds and subscribes; <code>feed:</code> links do the same</dd>
+      <dt><code>paper-reader --mcp</code></dt><dd>Answers your assistant, which starts it for you</dd>
+    </dl>
+  </div>
 
   <hr class="section-rule" id="try">
   <div class="section-head"><h2>Try the keys</h2><span>A small working copy</span></div>
