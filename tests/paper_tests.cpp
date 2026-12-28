@@ -3057,8 +3057,10 @@ private slots:
         const Entry open = backend.entries()->at(0);
         auto *body = item(w->window->contentItem(), "articleBody");
         QVERIFY(body);
-        QTRY_VERIFY(body->property("text").toString().contains("First paragraph"));
+        // Selected once its picture is in: drawing it again clears a selection.
+        QTRY_VERIFY(body->property("text").toString().contains("image://article"));
         QMetaObject::invokeMethod(body, "selectAll");
+        QTRY_VERIFY(body->property("selectedText").toString().contains("Second paragraph"));
         auto [text, failed] = tool("reading_now");
         QVERIFY(!failed);
         QVERIFY2(text.startsWith("# " + open.title + "\n"), qPrintable(text));
