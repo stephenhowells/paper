@@ -3016,6 +3016,8 @@ private slots:
     void mcpAnswersAnAssistant() {
         FakeMiniflux server;
         server.seed();
+        // Pictures held, the article is drawn once, and a selection stays.
+        server.holdPictures = true;
         QTemporaryDir dir;
         auto w = std::make_unique<Window>(dir, &server, QJsonObject{{"mcp", true}});
         QVERIFY(w->window);
@@ -3057,8 +3059,7 @@ private slots:
         const Entry open = backend.entries()->at(0);
         auto *body = item(w->window->contentItem(), "articleBody");
         QVERIFY(body);
-        // Selected once its picture is in: drawing it again clears a selection.
-        QTRY_VERIFY(body->property("text").toString().contains("image://article"));
+        QTRY_VERIFY(body->property("text").toString().contains("First paragraph"));
         QMetaObject::invokeMethod(body, "selectAll");
         QTRY_VERIFY(body->property("selectedText").toString().contains("Second paragraph"));
         auto [text, failed] = tool("reading_now");
