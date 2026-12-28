@@ -429,6 +429,13 @@ private:
             }
             *response = json(path.endsWith("/ids") ? QJsonObject{{"total", found.size()}, {"entry_ids", ids}}
                                                    : QJsonObject{{"total", found.size()}, {"entries", page}});
+        } else if (method == "GET" && path == QStringLiteral("/v1/entries/%1").arg(id)) {
+            if (const QJsonObject *entry = find(id)) {
+                *response = json(*entry);
+            } else {
+                *status = 404;
+                *response = R"({"error_message":"resource not found"})";
+            }
         } else if (method == "PUT" && path == "/v1/entries") {
             for (const QJsonValue &value : request.value("entry_ids").toArray()) {
                 if (QJsonObject *entry = find(value.toInteger())) {

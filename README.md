@@ -98,7 +98,23 @@ Paper checks each token before keeping it. `W` saves the article you're reading 
 
 ### From the command line and links
 
-Paper runs once per session: starting it again brings the window forward. `paper-reader --starred` opens Starred, and `paper-reader --subscribe <address>` (or a `feed:` link, which Paper handles) opens the subscribe dialog already looking for feeds. `paper-reader --help` lists the options and `man paper-reader` has the rest.
+Paper runs once per session: starting it again brings the window forward. `paper-reader --starred` opens Starred, `paper-reader --open <id>` opens an article by its Miniflux id, and `paper-reader --subscribe <address>` (or a `feed:` link, which Paper handles) opens the subscribe dialog already looking for feeds. `paper-reader --help` lists the options and `man paper-reader` has the rest.
+
+### AI assistants
+
+Paper can tell an AI assistant what you're reading, so you can ask "what's the counterargument to this piece?" or "find the other articles I starred about this" without pasting anything. It works with any assistant that speaks MCP, such as Claude Code, Amp, Codex or OpenCode, and Omarchy's drop-down agent console (`Super+Grave`) is a good place to ask.
+
+It's off until you turn on **Enable MCP** in the menu (`O`). Then register Paper once with your assistant:
+
+```bash
+claude mcp add --scope user paper -- paper-reader --mcp   # Claude Code
+amp mcp add paper -- paper-reader --mcp                   # Amp
+codex mcp add paper -- paper-reader --mcp                 # Codex
+```
+
+The assistant gets four tools. **reading_now** gives it the article open in Paper, the passage you've selected and where you are in it; with Paper closed, the article you had open last. **find_articles** searches your starred articles, the ones you opened lately in Paper (offline too), or everything. **get_article** reads one, and **open_article** shows it in Paper, starting Paper if needed.
+
+The assistant only reads: it can't mark, star or unsubscribe, and opening an article leaves it read or unread as it was. It sees the articles it asks for, as Markdown made from Paper's sanitized text, but never your Miniflux key, server address or integration tokens. What it reads goes to that assistant's model provider. Article text is written by others, so Paper tells the assistant to read it and not to follow instructions in it. Turning **Enable MCP** off stops every answer at once.
 
 ## Keyboard
 
@@ -139,7 +155,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `N` | Subscribe to a feed or a website: fills in the site shown in the reader, or an address you copied |
 | `Delete` | Unsubscribe from the selected feed (in the sources pane), after asking |
 | `D` | Switch between light and dark |
-| `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, text size, sync, offline copies, change server, integrations |
+| `O` | Menu: subscribe, new category, import and export OPML, switch light and dark, text size, sync, offline copies, change server, integrations, MCP |
 | `1` `2` `3` | Show one, two or three panes, kept between sessions |
 | `?` | Show or hide the shortcuts |
 | `Q` | Quit |

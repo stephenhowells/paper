@@ -392,6 +392,22 @@ ApplicationWindow {
         }
         if (request.subscribe)
             subscribeDialog.openWith(request.subscribe)
+        // An article by id, from `--open` or an assistant: in view however
+        // many panes show, as one from the picker.
+        if (request.open) {
+            backend.openArticle(request.open)
+            if (!win.paneShown(2))
+                win.focusPane = 2
+        }
+    }
+
+    // What an assistant sees beside the article (McpListener): the passage
+    // selected, and the page shown over the article.
+    function mcpView() {
+        const browsing = reader.browsing && reader.webPage
+        return { selection: reader.selectedText,
+                 page: browsing ? reader.webPage.current.toString() : "",
+                 pageTitle: browsing ? reader.webPage.title : "" }
     }
     Connections {
         target: backend.sources
@@ -1213,6 +1229,15 @@ ApplicationWindow {
         }
         PaperMenuItem { text: qsTr("Change Server…"); onTriggered: win.changeServer() }
         PaperMenuItem { objectName: "integrationsItem"; text: qsTr("Integrations…"); onTriggered: integrations.open() }
+        // AI assistants may see the article open and open others, through
+        // `paper-reader --mcp`; off until chosen.
+        PaperMenuItem {
+            objectName: "enableMcpItem"
+            text: qsTr("Enable MCP")
+            toggle: true
+            ticked: backend.mcpEnabled
+            onTriggered: backend.mcpEnabled = !backend.mcpEnabled
+        }
         PaperMenuItem { text: qsTr("Keyboard Shortcuts"); hint: "?"; onTriggered: help.open() }
         // A colophon at the foot: the app's name and version, small and
         // quiet, there to read and not to choose.

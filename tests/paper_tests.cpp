@@ -29,6 +29,7 @@
 #include "backend.h"
 #include "fakeminiflux.h"
 #include "instance.h"
+#include "mcp.h"
 #include "swipegesture.h"
 #include "wheelclock.h"
 #include "theme.h"
@@ -2981,6 +2982,138 @@ private slots:
             }
         }
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    // An article opened by id, as an assistant or --open asks, comes from
+    // the server when Paper hasn't kept it, and stays unread: opening it
+    // this way changes nothing on the server.
+    void backendOpensAnArticleByIdAsItWas() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto backend = connected(server, dir);
+        QVERIFY(backend);
+        backend->selectSource(backend->sources()->find(Source::Feed, 20));
+        QTRY_VERIFY(!backend->loading() && backend->listFeedId() == 20);
+        QCOMPARE(backend->entries()->find(101), -1);
+        server.requests.clear();
+        backend->openArticle(101);
+        QTRY_COMPARE(backend->article().value("id").toLongLong(), qint64(101));
+        QVERIFY(backend->article().value("unread").toBool());
+        QCOMPARE(server.requests.filter("/v1/entries/101").size(), 1);
+        QVERIFY(server.requests.filter("PUT").isEmpty());
+        QCOMPARE(server.find(101)->value("status").toString(), QString("unread"));
+        // Its text, as an assistant reads it: sanitized, as Markdown.
+        const QJsonObject reading = backend->readingNow();
+        QCOMPARE(reading.value("title").toString(), QString("The Margin article 1"));
+        QVERIFY(reading.value("text").toString().contains("First paragraph of The Margin article 1."));
+        QVERIFY(!reading.value("text").toString().contains("alert"));
+    }
+
+    // An assistant, through `paper-reader --mcp`, reads what Paper has
+    // open, finds articles and opens one, only while Enable MCP is on;
+    // with Paper closed, it gets the article that was open last.
+    void mcpAnswersAnAssistant() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        auto w = std::make_unique<Window>(dir, &server, QJsonObject{{"mcp", true}});
+        QVERIFY(w->window);
+        Backend &backend = *w->backend;
+        QTRY_VERIFY(backend.entries()->rowCount() == 9 && !backend.loading());
+        const QString socket = McpServer::socketPath(dir.path());
+        auto listener = std::make_unique<McpListener>(&backend, w->window, socket);
+        McpServer mcp(dir.filePath("config.json"), dir.path());
+        QStringList launched;
+        mcp.launch = [&launched](const QStringList &arguments) {
+            launched = arguments;
+            return true;
+        };
+        int id = 0;
+        const auto ask = [&](const QString &method, const QJsonObject &params = {}) {
+            QJsonObject answer;
+            mcp.handle({{"jsonrpc", "2.0"}, {"id", ++id}, {"method", method}, {"params", params}},
+                       [&answer](const QJsonObject &message) { answer = message; });
+            if (!QTest::qWaitFor([&answer] { return !answer.isEmpty(); }))
+                answer = {{"error", "no answer"}};
+            return answer;
+        };
+        const auto tool = [&](const QString &name, const QJsonObject &arguments = {}) {
+            const QJsonObject result = ask("tools/call", {{"name", name}, {"arguments", arguments}}).value("result").toObject();
+            return qMakePair(result.value("content").toArray().at(0).toObject().value("text").toString(),
+                             result.value("isError").toBool());
+        };
+
+        QCOMPARE(ask("initialize", {{"protocolVersion", "2025-06-18"}}).value("result").toObject().value("protocolVersion"),
+                 QJsonValue("2025-06-18"));
+        QStringList names;
+        for (const QJsonValue &listed : ask("tools/list").value("result").toObject().value("tools").toArray())
+            names << listed.toObject().value("name").toString();
+        QCOMPARE(names, (QStringList{"reading_now", "find_articles", "get_article", "open_article"}));
+        QCOMPARE(ask("resources/list").value("error").toObject().value("code").toInt(), -32601);
+
+        // The article open, with a passage selected.
+        backend.selectEntry(0);
+        const Entry open = backend.entries()->at(0);
+        auto *body = item(w->window->contentItem(), "articleBody");
+        QVERIFY(body);
+        QTRY_VERIFY(body->property("text").toString().contains("First paragraph"));
+        QMetaObject::invokeMethod(body, "selectAll");
+        auto [text, failed] = tool("reading_now");
+        QVERIFY(!failed);
+        QVERIFY2(text.startsWith("# " + open.title + "\n"), qPrintable(text));
+        QVERIFY(text.contains("Article id: " + QString::number(open.id)));
+        QVERIFY2(text.contains("The user has selected this passage:\n> First paragraph of " + open.title), qPrintable(text));
+        QVERIFY(text.contains("Second paragraph."));
+        QVERIFY(!text.contains("alert(1)"));
+
+        // Starred articles, from the server's search.
+        server.requests.clear();
+        std::tie(text, failed) = tool("find_articles", {{"query", "Orbit"}});
+        QVERIFY(!failed);
+        QCOMPARE(server.requests.filter("starred=true").filter("search=Orbit").size(), 1);
+        QVERIFY2(text.contains("1. Low Orbit article 2\n") && text.contains("id 106 · starred"), qPrintable(text));
+        QVERIFY(!text.contains("The Margin article 2"));
+        // Those opened lately, from what Paper keeps, without the server.
+        server.requests.clear();
+        QTRY_VERIFY(tool("find_articles", {{"scope", "recent"}, {"query", open.title.toUpper()}}).first.contains(
+            "id " + QString::number(open.id)));
+        QVERIFY(server.requests.filter("/v1/entries").isEmpty());
+
+        std::tie(text, failed) = tool("get_article", {{"id", 107}});
+        QVERIFY(!failed);
+        QVERIFY(text.startsWith("# Low Orbit article 3\nLow Orbit · by A. Writer · "));
+        QVERIFY(text.contains("First paragraph of Low Orbit article 3."));
+        std::tie(text, failed) = tool("get_article", {{"id", 99999}});
+        QVERIFY(failed && text.contains("No article has id 99999."));
+
+        // Opened by starting `paper-reader --open`, which Paper takes as
+        // it takes any launch, leaving the article unread.
+        const QByteArray display = qgetenv("WAYLAND_DISPLAY");
+        qputenv("WAYLAND_DISPLAY", "wayland-test");
+        std::tie(text, failed) = tool("open_article", {{"id", 106}});
+        qputenv("WAYLAND_DISPLAY", display);
+        QVERIFY(!failed);
+        QCOMPARE(launched, (QStringList{"--open", "106"}));
+        QMetaObject::invokeMethod(w->window, "handleRequest", QVariant(QVariantMap{{"open", 106}}));
+        QTRY_COMPARE(backend.article().value("id").toLongLong(), qint64(106));
+        QVERIFY(backend.article().value("unread").toBool());
+        QCOMPARE(server.find(106)->value("status").toString(), QString("unread"));
+
+        // Off, nothing is answered, and Paper stops listening.
+        backend.setMcpEnabled(false);
+        QVERIFY(!QFile::exists(socket));
+        std::tie(text, failed) = tool("find_articles");
+        QVERIFY(failed && text.contains("Enable MCP"));
+        backend.setMcpEnabled(true);
+        QVERIFY(QFile::exists(socket));
+
+        // Paper quits with the article open: it is the one reported.
+        listener.reset();
+        w.reset();
+        std::tie(text, failed) = tool("reading_now");
+        QVERIFY(!failed);
+        QVERIFY2(text.startsWith("Paper is closed.") && text.contains("# Low Orbit article 2\n"), qPrintable(text));
     }
 
     // The real window, against the fake server: the keyboard reads, marks,

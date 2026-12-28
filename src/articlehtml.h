@@ -53,6 +53,10 @@ public:
     // caption right after it already says so.
     static QString render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture);
 
+    // Feed HTML as Markdown, for an assistant to read: sanitized first,
+    // links kept, each picture as its description.
+    static QString markdown(const QString &html, const QUrl &base = {});
+
     // The web and mail links in sanitized HTML, each address once, in order.
     static QList<Link> links(const QString &html);
 

@@ -102,6 +102,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList folded READ folded NOTIFY foldedChanged)
     // The last Mark as Read can still be taken back (Z).
     Q_PROPERTY(bool undoable READ undoable NOTIFY undoableChanged)
+    // AI assistants may ask what is open and open articles, through
+    // `paper-reader --mcp`. Off until the reader turns it on.
+    Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY mcpEnabledChanged)
 
 public:
     // Tests pass a temp config file and a fake file picker.
@@ -159,9 +162,18 @@ public:
     void setListResting(bool resting);
     QVariantList folded() const;
     bool undoable() const { return !m_undoIds.isEmpty(); }
+    bool mcpEnabled() const { return m_mcpEnabled; }
+    void setMcpEnabled(bool on);
+    // The article open, for an assistant: its details, its text as shown
+    // (the full text when that is shown), whether that is the full text,
+    // and the words where the reader is in it. Empty with none open.
+    QJsonObject readingNow() const;
 
     // Where the server address and key are kept, readable by the user only.
     static QString defaultConfigFile();
+    // A file of one account's, in dir: named for its server and user, so
+    // another account's is never read as this one's.
+    static QString accountFile(const QString &name, const QString &dir, const QUrl &server, qint64 user);
 
     Q_INVOKABLE void connectToServer(const QString &url, const QString &apiKey);
     // Drops a connection attempt still waiting on the server.
@@ -258,6 +270,9 @@ public:
     Q_INVOKABLE QVariantList recentArticles(int limit = 60) const;
     // One of them opened again, in the list shown.
     Q_INVOKABLE void openRecent(qint64 id);
+    // Any article opened by its id, as one of them is: from the kept
+    // ones, or else from the server, and left read or unread as it was.
+    Q_INVOKABLE void openArticle(qint64 id);
     // The open article's feed listed, with the article still open (G F).
     Q_INVOKABLE void showArticleFeed();
     // The article as a Markdown link, after the selection as a quote.
@@ -391,6 +406,7 @@ signals:
     void endReached();
     void showAllChanged();
     void syncMinutesChanged();
+    void mcpEnabledChanged();
     void panesChanged();
     void waitingChanged();
     void listStaleChanged();
@@ -673,6 +689,7 @@ private:
     // The server's category for feeds given none, shown as Uncategorized.
     qint64 m_uncategorized = 0;
     int m_syncMinutes = 15;
+    bool m_mcpEnabled = false;
     int m_panes = 3;
     // Fires syncMinutes after the lists last loaded.
     QTimer *m_syncTimer = nullptr;
@@ -760,6 +777,9 @@ private:
     QList<qint64> m_history;
     int m_historyAt = -1;
     bool showKept(qint64 id);
+    // An article from elsewhere put in the list after the one open, with
+    // the marks still waiting for the server and the version chosen.
+    void insertShown(Entry entry);
     // The next list keeps the article open (G F).
     bool m_keepOpen = false;
     void cacheFlags(const QSet<qint64> &ids, Field field, bool value);

@@ -5,7 +5,10 @@ paper-reader \- read the feeds on a Miniflux server
 .B paper-reader
 [\fB\-\-starred\fR]
 [\fB\-\-subscribe\fR \fIaddress\fR]
+[\fB\-\-open\fR \fIid\fR]
 [\fIlink\fR]
+.br
+.B paper-reader \-\-mcp
 .SH DESCRIPTION
 Paper is a quiet reader for the feeds kept on your Miniflux server, in
 three panes: the sources, their articles, and the article itself. Miniflux
@@ -20,6 +23,18 @@ Show the starred articles.
 .TP
 .BR \-\-subscribe " \fIaddress\fR"
 Open the subscribe dialog on \fIaddress\fR and look for its feeds.
+.TP
+.BR \-\-open " \fIid\fR"
+Open the article with this Miniflux \fIid\fR, leaving it read or unread as
+it was.
+.TP
+.B \-\-mcp
+Answer an AI assistant as an MCP server, on standard input and output, for
+the assistant to start. Nothing is answered until \fBEnable MCP\fR is
+turned on in the menu (\fBO\fR). The assistant can read the article open in
+Paper, the passage selected in it, and other articles, find starred and
+recently opened articles, and open an article in Paper. It can't mark, star
+or unsubscribe, and never sees the Miniflux key.
 .TP
 .I link
 A \fBfeed:\fR link (feed://example.com/rss or feed:https://example.com/rss)
@@ -113,7 +128,7 @@ Return looks for its feeds.
 Switch light and dark.
 .TP
 .B O
-The menu: subscriptions, OPML, integrations, the server.
+The menu: subscriptions, OPML, integrations, MCP, the server.
 .TP
 .B Esc
 Close the page, clear the search, or go back.
@@ -134,5 +149,9 @@ each article and the articles opened lately, each account's in its own files.
 .I ~/.local/state/paper-reader/
 Marks and stars made offline that are waiting to be sent, each account's in
 its own file. Clearing the cache leaves them.
+.TP
+.I $XDG_RUNTIME_DIR/paper-reader-mcp.socket
+Where Paper answers \fB\-\-mcp\fR while Enable MCP is on, readable
+only by you.
 .SH SEE ALSO
 https://paper.stephen.im, https://miniflux.app

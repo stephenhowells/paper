@@ -19,6 +19,7 @@
 #include "backend.h"
 #include "cachednetwork.h"
 #include "instance.h"
+#include "mcp.h"
 #include "portalfilepicker.h"
 #include "swipegesture.h"
 #include "wheelclock.h"
@@ -26,6 +27,25 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // An MCP server for an assistant, on standard input and output: no
+    // window, no web engine and no claim on the session's one Paper. Text
+    // is laid out to become Markdown, which needs a platform, so it gets
+    // one that draws nowhere: as an argument, so a Paper it starts doesn't
+    // inherit it.
+    for (int i = 1; i < argc; ++i) {
+        if (qstrcmp(argv[i], "--mcp") != 0)
+            continue;
+        char platform[] = "-platform", offscreen[] = "offscreen";
+        char *arguments[] = {argv[0], platform, offscreen, nullptr};
+        int count = 3;
+        QGuiApplication app(count, arguments);
+        app.setApplicationName("paper-reader");
+        app.setApplicationVersion(PAPER_VERSION);
+        McpServer server;
+        server.run();
+        return app.exec();
+    }
+
     // Before the application: web pages share the window's graphics context.
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
@@ -56,13 +76,19 @@ int main(int argc, char *argv[]) {
     const QCommandLineOption subscribe("subscribe", QObject::tr("Subscribe to the feed at <address>."),
                                        QObject::tr("address"));
     const QCommandLineOption starred("starred", QObject::tr("Show the starred articles."));
-    parser.addOptions({subscribe, starred});
+    const QCommandLineOption open("open", QObject::tr("Open the article with this <id>, leaving it read or unread as it was."),
+                                  QObject::tr("id"));
+    // Handled before this, and listed here for --help.
+    const QCommandLineOption mcp("mcp", QObject::tr("Answer an AI assistant as an MCP server, on standard input and output."));
+    parser.addOptions({subscribe, starred, open, mcp});
     parser.addPositionalArgument("link", QObject::tr("A feed: link or a site's address to subscribe to."),
                                  "[link]");
     parser.process(app);
     QVariantMap request;
     if (parser.isSet(starred))
         request.insert("starred", true);
+    if (const qint64 id = parser.value(open).toLongLong(); id > 0)
+        request.insert("open", id);
     if (const QString link = parser.isSet(subscribe) ? parser.value(subscribe) : parser.positionalArguments().value(0); !link.isEmpty())
         request.insert("subscribe", Instance::feedAddress(link));
 
@@ -139,6 +165,11 @@ int main(int argc, char *argv[]) {
     });
     if (!request.isEmpty())
         QMetaObject::invokeMethod(window, "handleRequest", QVariant(request));
+    // Answers `paper-reader --mcp` while Enable MCP is on; only the
+    // session's one Paper listens.
+    std::unique_ptr<McpListener> assistants;
+    if (!look)
+        assistants = std::make_unique<McpListener>(&backend, window);
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

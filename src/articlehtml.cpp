@@ -4,6 +4,7 @@
 
 #include <QRegularExpression>
 #include <QSet>
+#include <QTextDocument>
 
 namespace {
 
@@ -515,6 +516,12 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
         out = joined;
     }
     return result;
+}
+
+QString ArticleHtml::markdown(const QString &html, const QUrl &base) {
+    QTextDocument document;
+    document.setHtml(render(sanitize(html, base), 0, [](int) { return Picture{{}, {}, true}; }));
+    return document.toMarkdown(QTextDocument::MarkdownDialectGitHub).trimmed();
 }
 
 QString ArticleHtml::render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture) {

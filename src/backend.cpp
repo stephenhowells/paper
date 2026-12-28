@@ -263,6 +263,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
             saveConfig({{"list_options", m_listOptions.isEmpty() ? QJsonValue() : QJsonValue(m_listOptions)}});
         for (const QJsonValue &id : config.value("open_links").toArray())
             m_openLinks.insert(id.toInteger());
+        m_mcpEnabled = config.value("mcp").toBool();
     }
     m_undoTimer = new QTimer(this);
     m_undoTimer->setSingleShot(true);
@@ -4032,9 +4033,15 @@ constexpr qint64 PendingBytes = 16 * 1024 * 1024;
 } // namespace
 
 QString Backend::accountFile(const QString &name, const QString &dir) const {
-    if (m_configUser == 0 || !m_client.hasServer())
+    if (!m_client.hasServer())
         return {};
-    const QByteArray account = (m_client.server().toString() + '#' + QString::number(m_configUser)).toUtf8();
+    return accountFile(name, dir, m_client.server(), m_configUser);
+}
+
+QString Backend::accountFile(const QString &name, const QString &dir, const QUrl &server, qint64 user) {
+    if (user == 0 || !server.isValid())
+        return {};
+    const QByteArray account = (server.toString() + '#' + QString::number(user)).toUtf8();
     return dir + '/' + name + '-' + QCryptographicHash::hash(account, QCryptographicHash::Sha256).toHex().left(16) + ".json";
 }
 
@@ -4310,7 +4317,12 @@ bool Backend::showKept(qint64 id) {
     });
     if (kept == m_kept.cend())
         return false;
-    Entry entry = Entry::fromJson(kept->value("entry").toObject());
+    insertShown(Entry::fromJson(kept->value("entry").toObject()));
+    return true;
+}
+
+void Backend::insertShown(Entry entry) {
+    const qint64 id = entry.id;
     entry.feedIcon = m_icons.value(entry.feedId);
     if (auto it = m_writes[Read].constFind(id); it != m_writes[Read].cend())
         entry.unread = it->wanted;
@@ -4325,7 +4337,53 @@ bool Backend::showKept(qint64 id) {
         m_entryIndex = m_entries.find(m_entryId);
     m_insertedRows.insert(id);
     ++m_total;
-    return true;
+}
+
+void Backend::openArticle(qint64 id) {
+    if (id <= 0 || (id == m_entryId && m_entryIndex >= 0))
+        return;
+    if (showKept(id)) {
+        openRecent(id);
+        return;
+    }
+    m_client.entry(id, m_session, [this, id](const Miniflux::Reply &reply) {
+        if (!check(reply, tr("Couldn't open the article")))
+            return;
+        const Entry entry = Entry::fromJson(reply.json.object());
+        if (entry.id != id)
+            return;
+        if (m_entries.find(id) < 0)
+            insertShown(entry);
+        openRecent(id);
+    });
+}
+
+QJsonObject Backend::readingNow() const {
+    if (m_entryIndex < 0 || m_entryIndex >= m_entries.rowCount())
+        return {};
+    const Entry &entry = m_entries.at(m_entryIndex);
+    return {{"id", entry.id},
+            {"title", entry.title},
+            {"feed", entry.feedTitle},
+            {"author", entry.author},
+            {"published", entry.published.toUTC().toString(Qt::ISODate)},
+            {"url", entry.url},
+            {"comments", entry.commentsUrl},
+            {"starred", entry.starred},
+            {"unread", entry.unread},
+            {"fullText", m_fullShown.contains(entry.id)},
+            {"textMissing", entry.textMissing},
+            {"text", ArticleHtml::markdown(entry.content, QUrl(entry.url))},
+            {"at", place(entry.id).value("words").toString()}};
+}
+
+void Backend::setMcpEnabled(bool on) {
+    if (on == m_mcpEnabled)
+        return;
+    m_mcpEnabled = on;
+    emit mcpEnabledChanged();
+    if (const QString error = saveConfig({{"mcp", on ? QJsonValue(true) : QJsonValue()}}); !error.isEmpty())
+        emit notice(error, true);
 }
 
 bool Backend::retrace(int step) {
