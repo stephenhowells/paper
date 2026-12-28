@@ -224,6 +224,8 @@
   "Mark older ones as read": "تعليم الأقدم كمقروء",
   "Mark read or unread": "تعليم كمقروء أو غير مقروء",
   "Marked as unread again.": "عُلّمت كغير مقروءة مرة أخرى.",
+  "MCP disabled.": "تم إيقاف MCP.",
+  "MCP enabled.": "تم تفعيل MCP.",
   "Menu": "القائمة",
   "Miniflux couldn't fetch this feed. Right-click to see why.": "تعذّر على Miniflux جلب هذا الموجز. انقر بالزر الأيمن لمعرفة السبب.",
   "Miniflux couldn't fetch this feed: %1": "تعذّر على Miniflux جلب هذا الموجز: %1",

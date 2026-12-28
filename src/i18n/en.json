@@ -192,6 +192,8 @@
   "Mark older ones as read": "Mark older ones as read",
   "Mark read or unread": "Mark read or unread",
   "Marked as unread again.": "Marked as unread again.",
+  "MCP disabled.": "MCP disabled.",
+  "MCP enabled.": "MCP enabled.",
   "Menu": "Menu",
   "Miniflux couldn't fetch this feed. Right-click to see why.": "Miniflux couldn't fetch this feed. Right-click to see why.",
   "Miniflux couldn't fetch this feed: %1": "Miniflux couldn't fetch this feed: %1",

@@ -4384,6 +4384,8 @@ void Backend::setMcpEnabled(bool on) {
     emit mcpEnabledChanged();
     if (const QString error = saveConfig({{"mcp", on ? QJsonValue(true) : QJsonValue()}}); !error.isEmpty())
         emit notice(error, true);
+    else
+        emit notice(on ? tr("MCP enabled.") : tr("MCP disabled."), false);
 }
 
 bool Backend::retrace(int step) {

@@ -192,6 +192,8 @@
   "Mark older ones as read": "Marker ældre som læst",
   "Mark read or unread": "Markér som læst eller ulæst",
   "Marked as unread again.": "Markeret som ulæst igen.",
+  "MCP disabled.": "MCP slået fra.",
+  "MCP enabled.": "MCP slået til.",
   "Menu": "Menu",
   "Miniflux couldn't fetch this feed. Right-click to see why.": "Miniflux kunne ikke hente dette feed. Højreklik for at se hvorfor.",
   "Miniflux couldn't fetch this feed: %1": "Miniflux kunne ikke hente dette feed: %1",

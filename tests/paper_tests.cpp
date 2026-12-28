@@ -3103,12 +3103,17 @@ private slots:
         QCOMPARE(server.find(106)->value("status").toString(), QString("unread"));
 
         // Off, nothing is answered, and Paper stops listening.
+        // Each change is confirmed, as a copy is.
+        QSignalSpy notices(&backend, &Backend::notice);
         backend.setMcpEnabled(false);
         QVERIFY(!QFile::exists(socket));
         std::tie(text, failed) = tool("find_articles");
         QVERIFY(failed && text.contains("Enable MCP"));
         backend.setMcpEnabled(true);
         QVERIFY(QFile::exists(socket));
+        QCOMPARE(notices.size(), 2);
+        QCOMPARE(notices.at(0), (QVariantList{"MCP disabled.", false}));
+        QCOMPARE(notices.at(1), (QVariantList{"MCP enabled.", false}));
 
         // Paper quits with the article open: it is the one reported.
         listener.reset();
