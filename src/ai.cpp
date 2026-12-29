@@ -135,7 +135,8 @@ QStringList parseModels(const QString &id, const QJsonDocument &json) {
                 // pictures or speech.
                 const QJsonArray out = model.value("architecture").toObject().value("output_modalities").toArray();
                 const QJsonArray endpoints = model.value("endpoints").toArray();
-                if (name.contains(':') || name.startsWith('~') || special(name.section('/', 1))
+                static const QRegularExpression notProse(QStringLiteral("audio|realtime|tts|image|embed|moderation|search|deep-research"));
+                if (name.contains(':') || name.startsWith('~') || notProse.match(name.section('/', 1)).hasMatch()
                     || std::any_of(out.begin(), out.end(), [](const QJsonValue &m) { return m.toString() != "text"; })
                     || (!endpoints.isEmpty() && !endpoints.contains(QJsonValue("/api/v1/chat/completions"))))
                     continue;

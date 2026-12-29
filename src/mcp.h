@@ -67,7 +67,7 @@ private:
     // unreachable when no Paper listens there.
     void askPaper(const QJsonObject &request, const std::function<void(const QJsonObject &)> &answered,
                   const std::function<void()> &unreachable, const Done &timedOut);
-    void readingNow(const Done &done);
+    void readingNow(const Settings &asked, const Done &done);
     void openArticle(qint64 id, const QString &title, const Settings &asked, const Done &done);
     void readingClosed(const Done &done);
     void findArticles(const QJsonObject &arguments, const Settings &settings, const Done &done);

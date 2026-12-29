@@ -473,7 +473,7 @@ void Backend::forgetAccount() {
     m_summarySource.clear();
     m_summaryHidden.clear();
     m_summaryErrors.clear();
-    m_summarizing.clear();
+    dropSummaryRequests([](qint64, const SummaryRequest &) { return true; });
     m_tokens.clear();
     m_unavailable.clear();
     m_saveTarget.clear();
@@ -539,8 +539,15 @@ void Backend::adoptUser(qint64 id) {
     if (!first)
         reload();
     replayPending();
-    if (!error.isEmpty())
+    if (!error.isEmpty()) {
+        // The settings still name the account before, which an assistant
+        // would be answered for: MCP stops in this run.
+        if (!first && m_mcpEnabled) {
+            m_mcpEnabled = false;
+            emit mcpEnabledChanged();
+        }
         emit notice(error, true);
+    }
 }
 
 void Backend::connectToServer(const QString &url, const QString &apiKey) {
@@ -606,6 +613,10 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         const bool staged = stageSecret("api_key", apiKey.trimmed(), apiAccount, keys, changes, &previous);
         if ((hadKey || m_useKeyring) && !m_apiKeyAccount.isEmpty() && m_apiKeyAccount != apiAccount)
             retire.append({m_apiKeyAccount, QStringLiteral("api_key"), hadKey});
+        // The same account's key gone to the file, the keyring locked: the
+        // one in the keyring is the old one.
+        else if (hadKey && !staged && m_apiKeyAccount == apiAccount)
+            retire.append({apiAccount, QStringLiteral("api_key"), true});
         changes.insert("keyring", keyringList(keys));
         if (const QString error = saveConfig(changes); !error.isEmpty()) {
             // The same account's key too: the one before comes back.
@@ -2675,6 +2686,9 @@ int Backend::connectService(const QString &id, const QString &token) {
         QSet<QString> keys = m_keyringKeys;
         QJsonObject changes;
         QString previous;
+        // One in a keyring that wouldn't take the new key stays there:
+        // retired once the file has the new one.
+        const bool wasInKeyring = keys.contains(config);
         const bool staged = stageSecret(config, key, keyringAccount(config), keys, changes, &previous);
         changes.insert("keyring", keyringList(keys));
         // With nothing chosen, the first one connected is where W saves.
@@ -2688,6 +2702,8 @@ int Backend::connectService(const QString &id, const QString &token) {
             return;
         }
         m_keyringKeys = keys;
+        if (wasInKeyring && !staged)
+            retireSecrets({{keyringAccount(config), config, true}});
         m_unavailable.remove(id);
         if (first)
             m_saveTarget = id;
@@ -2796,7 +2812,7 @@ QJsonValue Backend::aiConfig(const QString &provider, const QHash<QString, QStri
     return ai;
 }
 
-void Backend::askAi(const QString &id, const Ai::Request &call, int timeout, std::function<void(const ServiceReply &)> done) {
+QNetworkReply *Backend::askAi(const QString &id, const Ai::Request &call, int timeout, std::function<void(const ServiceReply &)> done) {
     const QUrl server = m_serviceServers.value(id, Ai::server(id));
     QUrl url = server;
     const qsizetype query = call.path.indexOf('?');
@@ -2831,6 +2847,7 @@ void Backend::askAi(const QString &id, const Ai::Request &call, int timeout, std
         }
         done(result);
     });
+    return reply;
 }
 
 // The key is checked before it's kept; for all but OpenRouter the check
@@ -2856,6 +2873,9 @@ int Backend::connectAi(const QString &id, const QString &key) {
         QSet<QString> keys = m_keyringKeys;
         QJsonObject changes;
         QString previous;
+        // One in a keyring that wouldn't take the new key stays there:
+        // retired once the file has the new one.
+        const bool wasInKeyring = keys.contains(config);
         const bool staged = stageSecret(config, key, keyringAccount(config), keys, changes, &previous);
         changes.insert("keyring", keyringList(keys));
         changes.insert("ai", aiConfig(provider, chosen));
@@ -2866,6 +2886,8 @@ int Backend::connectAi(const QString &id, const QString &key) {
             return;
         }
         m_keyringKeys = keys;
+        if (wasInKeyring && !staged)
+            retireSecrets({{keyringAccount(config), config, true}});
         m_aiUnavailable.remove(id);
         m_aiKeys.insert(id, key);
         m_aiProvider = provider;
@@ -2966,33 +2988,49 @@ void Backend::loadAiModels(const QString &id) {
 
 // The text shown for the article, as a fingerprint: the same text, the
 // same one, from one run to the next.
-QString Backend::summarySource(qint64 id) const {
-    const int row = m_entries.find(id);
-    return row < 0 ? QString() : QString::number(qHash(m_entries.at(row).content, 0));
+static QString textDigest(const QString &content) {
+    return QString::fromLatin1(QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
 }
 
+QString Backend::summarySource(qint64 id) const {
+    const int row = m_entries.find(id);
+    return row < 0 ? QString() : textDigest(m_entries.at(row).content);
+}
+
+// A kept article whose text didn't come with it still shows its TL;DR,
+// until the text arrives.
 bool Backend::hasSummary(qint64 id) const {
-    return m_summaries.contains(id) && m_summarySource.value(id) == summarySource(id);
+    if (!m_summaries.contains(id))
+        return false;
+    const int row = m_entries.find(id);
+    if (row >= 0 && m_entries.at(row).textMissing && m_entries.at(row).content.isEmpty())
+        return true;
+    return m_summarySource.value(id) == summarySource(id);
 }
 
 void Backend::dropSummaryRequests(const std::function<bool(qint64, const SummaryRequest &)> &which) {
-    bool changed = false;
+    QList<QPointer<QNetworkReply>> replies;
     for (auto it = m_summarizing.begin(); it != m_summarizing.end();) {
         if (which(it.key(), it.value())) {
+            replies.append(it.value().reply);
             it = m_summarizing.erase(it);
-            changed = true;
         } else {
             ++it;
         }
     }
-    if (changed)
-        emit summaryChanged();
+    if (replies.isEmpty())
+        return;
+    // Let go first, so an answer the abort brings at once is dropped.
+    for (const QPointer<QNetworkReply> &reply : std::as_const(replies))
+        if (reply)
+            reply->abort();
+    emit summaryChanged();
 }
 
 QVariantMap Backend::summary() const {
     if (m_entryIndex < 0 || m_summaryHidden.contains(m_entryId))
         return {};
-    if (m_summarizing.contains(m_entryId))
+    if (m_summarizing.contains(m_entryId) && m_summarizing.value(m_entryId).source == summarySource(m_entryId))
         return {{"loading", true}};
     if (m_summaryErrors.contains(m_entryId))
         return {{"error", m_summaryErrors.value(m_entryId)}};
@@ -3014,10 +3052,12 @@ void Backend::toggleSummary() {
         return;
     }
     m_summaryHidden.remove(id);
-    if (hasSummary(id) || m_summarizing.contains(id)) {
+    if (hasSummary(id) || (m_summarizing.contains(id) && m_summarizing.value(id).source == summarySource(id))) {
         emit summaryChanged();
         return;
     }
+    // One on its way for the text before (F since): let go.
+    dropSummaryRequests([id](qint64 other, const SummaryRequest &) { return other == id; });
     if (!canSummarize()) {
         emit notice(m_aiUnavailable.isEmpty() ? tr("Connect an AI provider under Integrations for a TL;DR.")
                                               : tr("Unlock the keyring for a TL;DR."),
@@ -3047,7 +3087,7 @@ void Backend::summarize(qint64 id) {
     const QString article = Ai::article(entry.title, entry.feedTitle, entry.author, text);
     const QString source = summarySource(id);
     const int number = ++m_summaryRequest;
-    m_summarizing.insert(id, {number, provider});
+    m_summarizing.insert(id, {number, provider, source, {}});
     m_summaryErrors.remove(id);
     emit summaryChanged();
     // Still the request asked for, and the provider still has this key.
@@ -3064,7 +3104,7 @@ void Backend::summarize(qint64 id) {
     const auto ask = [this, id, provider, key, language, article, source, current, failed](const QString &model) {
         if (!current())
             return;
-        askAi(provider, Ai::summarize(provider, key, model, Ai::instructions(language), article), SummaryTimeout,
+        QNetworkReply *sent = askAi(provider, Ai::summarize(provider, key, model, Ai::instructions(language), article), SummaryTimeout,
               [this, id, provider, source, current, failed](const ServiceReply &reply) {
             if (!current())
                 return;
@@ -3079,13 +3119,14 @@ void Backend::summarize(qint64 id) {
             keepArticle(id);
             emit summaryChanged();
         });
+        m_summarizing[id].reply = sent;
     };
     if (const QString model = m_aiModels.value(provider); !model.isEmpty()) {
         ask(model);
         return;
     }
     // No model chosen yet (its list never came): a quick one, first.
-    askAi(provider, Ai::models(provider, key), Miniflux::TransferTimeout,
+    m_summarizing[id].reply = askAi(provider, Ai::models(provider, key), Miniflux::TransferTimeout,
           [this, provider, ask, failed, current](const ServiceReply &reply) {
         if (!current())
             return;
@@ -3393,7 +3434,7 @@ void Backend::retireSecrets(const QList<Retired> &secrets) {
     QJsonArray pending = m_retiring;
     bool kept = false;
     for (const Retired &secret : secrets) {
-        if (Keyring::remove(secret.account, secret.key) || !secret.known)
+        if ((m_useKeyring && Keyring::remove(secret.account, secret.key)) || !secret.known)
             continue;
         const QJsonObject entry{{"account", secret.account}, {"key", secret.key}};
         if (!pending.contains(entry))
@@ -3402,8 +3443,10 @@ void Backend::retireSecrets(const QList<Retired> &secrets) {
     }
     if (!kept)
         return;
-    if (saveConfig({{"keyring_retire", pending}}).isEmpty())
-        m_retiring = pending;
+    // Kept here even if the settings can't be written, to try again this run.
+    m_retiring = pending;
+    if (const QString error = saveConfig({{"keyring_retire", pending}}); !error.isEmpty())
+        emit notice(error, true);
     emit notice(tr("The keyring is locked, so an old key is still in it. Paper removes it once the keyring is open."), true);
 }
 
@@ -3415,15 +3458,14 @@ void Backend::retryRetired() {
         const QString account = value.toObject().value("account").toString();
         const QString key = value.toObject().value("key").toString();
         // The same key is back in the keyring for that account: it stays.
-        const bool live = m_keyringKeys.contains(key)
-                          && account == (key == "api_key" ? m_apiKeyAccount : keyringAccount(key));
-        if (!live && !account.isEmpty() && !Keyring::remove(account, key))
+        const bool live = m_keyringKeys.contains(key) && account == keyringAccount(key);
+        if (!live && !account.isEmpty() && !(m_useKeyring && Keyring::remove(account, key)))
             pending.append(value);
     }
     if (pending == m_retiring)
         return;
-    if (saveConfig({{"keyring_retire", pending.isEmpty() ? QJsonValue() : QJsonValue(pending)}}).isEmpty())
-        m_retiring = pending;
+    m_retiring = pending;
+    saveConfig({{"keyring_retire", pending.isEmpty() ? QJsonValue() : QJsonValue(pending)}});
 }
 
 void Backend::importOpml() {
@@ -4510,7 +4552,13 @@ void Backend::loadKept() {
         m_kept.append(article);
         if (const QString summary = article.value("summary").toString(); !summary.isEmpty()) {
             m_summaries.insert(id, summary);
-            m_summarySource.insert(id, article.value("summaryOf").toString());
+            // Kept by 1.4.0, which noted no text: the text kept with it.
+            QString source = article.value("summaryOf").toString();
+            if (source.isEmpty() && entry.contains("content")) {
+                const QString full = article.value("full").toString();
+                source = textDigest(article.value("fullShown").toBool() && !full.isEmpty() ? full : entry.value("content").toString());
+            }
+            m_summarySource.insert(id, source);
         }
         // The full text fetched with F reads offline too, as it was shown.
         const QString full = article.value("full").toString();

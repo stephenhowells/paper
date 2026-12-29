@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QNetworkReply>
 #include <QPointer>
 #include <QQuickItem>
 #include <QSet>
@@ -283,6 +284,7 @@ public:
     Q_INVOKABLE void openArticle(qint64 id);
     // The server and account signed in, as "server#user".
     QString account() const { return m_client.server().toString() + '#' + QString::number(m_configUser); }
+    int mcpGeneration() const { return m_mcpGeneration; }
     // The open article's feed listed, with the article still open (G F).
     Q_INVOKABLE void showArticleFeed();
     // The article as a Markdown link, after the selection as a quote.
@@ -809,7 +811,8 @@ private:
     int connectAi(const QString &id, const QString &key);
     void disconnectAi(const QString &id);
     QJsonValue aiConfig(const QString &provider, const QHash<QString, QString> &models) const;
-    void askAi(const QString &id, const Ai::Request &request, int timeout, std::function<void(const ServiceReply &)> done);
+    // The request on its way, to abort when its answer is no longer wanted.
+    QNetworkReply *askAi(const QString &id, const Ai::Request &request, int timeout, std::function<void(const ServiceReply &)> done);
     // Each article's TL;DR, kept with the article; those hidden again with
     // T; the article being summarized; and what went wrong for each.
     // Each summary keeps a fingerprint of the text it summed up: after F,
@@ -822,6 +825,11 @@ private:
     struct SummaryRequest {
         int number = 0;
         QString provider;
+        // The text it sums up, as summarySource gives it.
+        QString source;
+        // Aborted when the request is let go, so one still queued never
+        // leaves.
+        QPointer<QNetworkReply> reply;
     };
     QHash<qint64, SummaryRequest> m_summarizing;
     int m_summaryRequest = 0;

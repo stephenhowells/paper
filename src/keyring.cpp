@@ -110,12 +110,25 @@ void closeSession(const QDBusObjectPath &path) {
         call(path.path(), QStringLiteral("org.freedesktop.Secret.Session"), QStringLiteral("Close"));
 }
 
-QList<QDBusObjectPath> items(const QString &account, const QString &key) {
+// The unlocked matches, and whether the search answered at all and found
+// locked ones too, which can't be read or removed.
+struct Found {
+    bool ok = false;
+    QList<QDBusObjectPath> unlocked;
+    QList<QDBusObjectPath> locked;
+};
+
+Found search(const QString &account, const QString &key) {
     const QDBusMessage reply = call(ServicePath, ServiceInterface, QStringLiteral("SearchItems"),
                                     {QVariant::fromValue(attributes(account, key))});
-    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() < 2)
         return {};
-    return qdbus_cast<QList<QDBusObjectPath>>(reply.arguments().first());
+    return {true, qdbus_cast<QList<QDBusObjectPath>>(reply.arguments().at(0)),
+            qdbus_cast<QList<QDBusObjectPath>>(reply.arguments().at(1))};
+}
+
+QList<QDBusObjectPath> items(const QString &account, const QString &key) {
+    return search(account, key).unlocked;
 }
 
 } // namespace
@@ -168,12 +181,16 @@ bool Keyring::remove(const QString &account, const QString &key) {
     registerTypes();
     if (collection().isEmpty())
         return false;
+    const Found found = search(account, key);
+    if (!found.ok || !found.locked.isEmpty())
+        return false;
     bool removed = true;
-    for (const QDBusObjectPath &item : items(account, key)) {
+    for (const QDBusObjectPath &item : found.unlocked) {
         const QDBusMessage reply = call(item.path(), QStringLiteral("org.freedesktop.Secret.Item"), QStringLiteral("Delete"));
         // A prompt means the keyring wants the user first: not removed.
         removed &= reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()
                    && reply.arguments().first().value<QDBusObjectPath>().path() == QLatin1String("/");
     }
-    return removed && items(account, key).isEmpty();
+    const Found after = search(account, key);
+    return removed && after.ok && after.unlocked.isEmpty() && after.locked.isEmpty();
 }

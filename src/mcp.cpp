@@ -542,7 +542,7 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, const Do
             answer(result);
     };
     if (tool == "reading_now") {
-        readingNow(done);
+        readingNow(settings, done);
         return;
     }
     if (tool == "find_articles") {
@@ -595,8 +595,14 @@ void McpServer::askPaper(const QJsonObject &request, const std::function<void(co
     socket->connectToServer(socketPath(m_socketDir));
 }
 
-void McpServer::readingNow(const Done &done) {
-    askPaper({{"op", "reading"}}, [done](const QJsonObject &answer) { done(toolResult(reading(answer))); },
+void McpServer::readingNow(const Settings &asked, const Done &done) {
+    askPaper({{"op", "reading"}, {"account", asked.server.toString() + '#' + QString::number(asked.user)},
+              {"generation", asked.generation}},
+             [done](const QJsonObject &answer) {
+                 done(answer.value("stale").toBool()
+                          ? toolResult("MCP was turned off or Paper changed accounts meanwhile. Ask again.", true)
+                          : toolResult(reading(answer)));
+             },
              [this, done] { readingClosed(done); }, done);
 }
 
@@ -613,10 +619,11 @@ void McpServer::openArticle(qint64 id, const QString &title, const Settings &ask
         return;
     }
     const QString article = "\"" + title + "\" in Paper. Its read or unread mark is unchanged.";
-    askPaper({{"op", "open"}, {"id", id}, {"account", asked.server.toString() + '#' + QString::number(asked.user)}},
+    askPaper({{"op", "open"}, {"id", id}, {"account", asked.server.toString() + '#' + QString::number(asked.user)},
+              {"generation", asked.generation}},
              [done, article](const QJsonObject &answer) {
                  done(answer.value("opened").toBool() ? toolResult("Paper is opening " + article)
-                                                      : toolResult("Paper couldn't open it: it is signed in to another account now.", true));
+                                                      : toolResult("Paper couldn't open it: MCP was turned off or Paper changed accounts meanwhile.", true));
              },
              [this, id, done, article, allowed] {
                  if (paperRunning()) {
@@ -828,12 +835,15 @@ void McpListener::update() {
 
 QJsonObject McpListener::answer(const QJsonObject &request) {
     const QString op = request.value("op").toString();
+    // Asked for the account and the MCP session the call began in: after
+    // another account, or MCP off and on again, it gets nothing.
+    const bool current = request.value("account").toString() == m_backend->account()
+                         && request.value("generation").toInt() == m_backend->mcpGeneration();
     if (op == "reading")
-        return reading();
+        return current ? reading() : QJsonObject{{"stale", true}};
     // As a second launch with --open asks: the window comes forward.
     if (op == "open" && request.value("id").toInteger() > 0 && m_window) {
-        // An id means an article only on the account it was found in.
-        if (request.value("account").toString() != m_backend->account())
+        if (!current)
             return {{"opened", false}};
         const bool opened = QMetaObject::invokeMethod(m_window, "handleRequest",
                                                       QVariant(QVariantMap{{"open", request.value("id").toInteger()}}));

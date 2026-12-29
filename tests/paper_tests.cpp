@@ -2622,6 +2622,21 @@ private slots:
         // Kept with the article: shown again on the next run, not asked for.
         const qint64 kept = backend->entries()->at(0).id;
         backend.reset();
+        // As 1.4.0 kept them, without noting the text summed up: still shown.
+        for (const QFileInfo &file : QDir(dir.filePath("cache")).entryInfoList({"articles-*.json"})) {
+            QFile in(file.filePath());
+            QVERIFY(in.open(QIODevice::ReadOnly));
+            QJsonObject saved = QJsonDocument::fromJson(in.readAll()).object();
+            in.close();
+            QJsonArray articles = saved.value("articles").toArray();
+            for (int i = 0; i < articles.size(); ++i) {
+                QJsonObject article = articles.at(i).toObject();
+                article.remove("summaryOf");
+                articles.replace(i, article);
+            }
+            saved.insert("articles", articles);
+            write(file.filePath(), QJsonDocument(saved).toJson());
+        }
         backend = std::make_unique<Backend>(config);
         QTRY_VERIFY(backend->entries()->rowCount() > 3 && !backend->loading());
         QVERIFY(backend->canSummarize());
@@ -2692,6 +2707,22 @@ private slots:
         write(config, QJsonDocument(back).toJson());
         { Backend reconnected(config); }
         QVERIFY(!saved().contains("keyring_retire"));
+
+        // A new key going to the file, the keyring locked: the old one in
+        // the keyring is retired too.
+        QJsonObject locked = saved();
+        locked.insert("keyring", QJsonArray{"ai_openai_key"});
+        write(config, QJsonDocument(locked).toJson());
+        Backend backend(config);
+        QTRY_VERIFY(backend.entries()->rowCount() > 0 && !backend.loading());
+        backend.setServiceServer("openai", QUrl(server.url() + "/ai/openai"));
+        QSignalSpy answered(&backend, &Backend::serviceConnectFinished);
+        backend.connectService("openai", "ai-key");
+        QTRY_COMPARE(answered.size(), 1);
+        QCOMPARE(saved().value("ai_openai_key").toString(), QString("ai-key"));
+        const QJsonArray retiring = saved().value("keyring_retire").toArray();
+        QCOMPARE(retiring.size(), 1);
+        QCOMPARE(retiring.at(0).toObject().value("key").toString(), QString("ai_openai_key"));
     }
 
     // A token check answers only for the account and the request that
@@ -3299,6 +3330,12 @@ private slots:
         // article unread; nothing is started.
         std::tie(text, failed) = tool("open_article", {{"id", 106}});
         QVERIFY2(!failed && text.startsWith("Paper is opening \"Low Orbit article 2\""), qPrintable(text));
+        // Asked for what's open from an MCP session turned off since, it
+        // says nothing.
+        QVERIFY(listener->answer({{"op", "reading"}, {"account", backend.account()}, {"generation", backend.mcpGeneration() + 1}})
+                    .value("stale").toBool());
+        QVERIFY(listener->answer({{"op", "reading"}, {"account", backend.account()}, {"generation", backend.mcpGeneration()}})
+                    .value("open").toBool());
         // Asked for another account's article by its id, Paper refuses.
         QCOMPARE(listener->answer({{"op", "open"}, {"id", 107}, {"account", "http://elsewhere.example#9"}}).value("opened").toBool(), false);
         QCOMPARE(backend.article().value("id").toLongLong(), qint64(106));
