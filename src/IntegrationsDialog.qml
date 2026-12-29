@@ -35,7 +35,14 @@ Dialog {
     // so a control's focus halo at the edge isn't clipped.
     leftPadding: 0
     rightPadding: 0
-    width: Math.min(Math.round(ui * 30), (parent ? parent.width : 800) - ui * 2)
+    // And below: the last radio's halo has room inside the sheet.
+    readonly property int halo: Math.round(ui * 0.5)
+    bottomPadding: padding - halo
+    // Saving beside the TL;DR when the window has the room, so neither
+    // scrolls; one column in a narrow tile, as wide as it allows.
+    readonly property real room: (parent ? parent.width : 800) - ui * 2
+    readonly property bool twoColumns: room >= ui * 50
+    width: Math.min(Math.round(ui * (twoColumns ? 62 : 42)), room)
     height: Math.min(implicitHeight, (parent ? parent.height : 800) - Math.round(ui * 2))
     Material.roundedScale: theme.corner
     background: Rectangle {
@@ -74,171 +81,273 @@ Dialog {
             done.forceActiveFocus()
     }
 
-    // Whatever the keyboard reaches comes into view.
+    // Whatever the keyboard reaches comes into view, also when the window
+    // resizes under it and the columns move.
     Connections {
         target: dialog.visible ? dialog.contentItem.Window.window : null
-        function onActiveFocusItemChanged() {
-            const item = dialog.contentItem.Window.window.activeFocusItem
-            if (!item || !sheet.contentItem || !rows.contains(rows.mapFromItem(item, 0, 0)))
-                return
-            const top = item.mapToItem(rows, 0, 0).y
-            const margin = Math.round(dialog.ui * 0.6)
-            if (top - margin < sheet.contentY)
-                sheet.contentY = Math.max(0, top - margin)
-            else if (top + item.height + margin > sheet.contentY + sheet.height)
-                sheet.contentY = Math.min(sheet.contentHeight - sheet.height, top + item.height + margin - sheet.height)
-        }
+        function onActiveFocusItemChanged() { dialog.reveal() }
+    }
+    function reveal() {
+        if (!dialog.visible)
+            return
+        sheet.contentY = Math.max(0, Math.min(sheet.contentY, sheet.contentHeight - sheet.height))
+        const item = dialog.contentItem.Window.window.activeFocusItem
+        // Only the sheet's own controls: Done and other popups stay put.
+        let inside = item
+        while (inside && inside !== rows)
+            inside = inside.parent
+        if (!inside)
+            return
+        const top = item.mapToItem(rows, 0, 0).y
+        const margin = Math.round(dialog.ui * 0.6)
+        if (top - margin < sheet.contentY)
+            sheet.contentY = Math.max(0, top - margin)
+        else if (top + item.height + margin > sheet.contentY + sheet.height)
+            sheet.contentY = Math.min(sheet.contentHeight - sheet.height, top + item.height + margin - sheet.height)
     }
 
     contentItem: Flickable {
         id: sheet
-        implicitHeight: rows.implicitHeight
-        contentHeight: rows.implicitHeight
+        implicitHeight: rows.implicitHeight + dialog.halo
+        contentHeight: implicitHeight
         contentWidth: width
         boundsBehavior: Flickable.StopAtBounds
         clip: true
+        onHeightChanged: Qt.callLater(dialog.reveal)
+        onContentHeightChanged: Qt.callLater(dialog.reveal)
 
-        ColumnLayout {
+        GridLayout {
             id: rows
             x: dialog.padding
             width: parent.width - 2 * dialog.padding
-            spacing: Math.round(dialog.ui * 1.1)
+            columns: dialog.twoColumns ? 3 : 1
+            columnSpacing: Math.round(dialog.ui * 1.6)
+            rowSpacing: Math.round(dialog.ui * 1.1)
+            // Each side's width: the two share what the rule between them leaves.
+            readonly property real column: dialog.twoColumns ? (width - 2 * columnSpacing - 1) / 2 : width
             LayoutMirroring.enabled: dialog.rightToLeft
             LayoutMirroring.childrenInherit: true
 
-            Repeater {
-                id: services
-                model: backend.services
-                delegate: RowLayout {
-                    id: service
-                    required property var modelData
-                    required property int index
-                    readonly property bool connected: modelData.connected
-                    Layout.fillWidth: true
-                    spacing: Math.round(dialog.ui * 0.9)
-
-                    LineIcon {
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: 2
-                        Layout.preferredWidth: Math.round(dialog.ui * 1.6)
-                        Layout.preferredHeight: Layout.preferredWidth
-                        name: service.modelData.id === "reader" ? "readwise" : service.modelData.id
-                        color: service.connected ? theme.foreground : theme.quiet(0.5, theme.background, 3)
-                    }
-
-                    ColumnLayout {
+            // Saving: where W saves to, then the keys that save.
+            ColumnLayout {
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: rows.column
+                Layout.maximumWidth: rows.column
+                spacing: Math.round(dialog.ui * 1.1)
+                Repeater {
+                    id: services
+                    model: backend.services
+                    delegate: RowLayout {
+                        id: service
+                        required property var modelData
+                        required property int index
+                        readonly property bool connected: modelData.connected
                         Layout.fillWidth: true
-                        spacing: Math.round(dialog.ui * 0.25)
-                        Label {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignLeft
-                            text: service.modelData.name
-                            font.weight: Font.DemiBold
+                        spacing: Math.round(dialog.ui * 0.9)
+
+                        LineIcon {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 2
+                            Layout.preferredWidth: Math.round(dialog.ui * 1.6)
+                            Layout.preferredHeight: Layout.preferredWidth
+                            name: service.modelData.id === "reader" ? "readwise" : service.modelData.id
+                            color: service.connected ? theme.foreground : theme.quiet(0.5, theme.background, 3)
                         }
-                        Label {
+
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignLeft
-                            wrapMode: Text.Wrap
-                            font.pixelSize: Math.round(dialog.ui * 0.88)
-                            color: theme.quiet(0.62, theme.background, 4.5)
-                            text: service.modelData.id === "reader"
-                                  ? qsTr("Keeps the article to read later in Reader, with your highlights.")
-                                  : qsTr("Bookmarks the article in a Raindrop collection.")
-                        }
-                        // Where Raindrop files what W saves.
-                        ComboBox {
-                            id: collection
-                            objectName: "raindropCollectionBox"
-                            Layout.fillWidth: true
-                            Layout.topMargin: Math.round(dialog.ui * 0.3)
-                            visible: service.connected && service.modelData.id === "raindrop"
-                            // The one chosen is in the list even before it loads.
-                            model: {
-                                const chosen = service.modelData.collectionId ?? -1
-                                const list = backend.raindropCollections.slice()
-                                if (chosen !== -1 && !list.some((c) => c.id === chosen))
-                                    list.unshift({ id: chosen, title: service.modelData.collection })
-                                return [{ id: -1, title: qsTr("Unsorted") }].concat(list)
+                            spacing: Math.round(dialog.ui * 0.25)
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: service.modelData.name
+                                font.weight: Font.DemiBold
                             }
-                            textRole: "title"
-                            valueRole: "id"
-                            currentIndex: Math.max(0, collection.model.findIndex((c) => c.id === (service.modelData.collectionId ?? -1)))
-                            displayText: qsTr("Collection: %1").arg(collection.currentText)
-                            Material.roundedScale: theme.corner
-                            Accessible.name: qsTr("Raindrop collection")
-                            background: Rectangle {
-                                implicitHeight: Math.round(dialog.ui * 2.6)
-                                radius: theme.corner
-                                color: "transparent"
-                                border.width: collection.activeFocus ? 2 : 1
-                                border.color: collection.activeFocus ? theme.accent : theme.quiet(0.35, theme.background, 3)
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                wrapMode: Text.Wrap
+                                font.pixelSize: Math.round(dialog.ui * 0.88)
+                                color: theme.quiet(0.62, theme.background, 4.5)
+                                text: service.modelData.id === "reader"
+                                      ? qsTr("Keeps the article to read later in Reader, with your highlights.")
+                                      : qsTr("Bookmarks the article in a Raindrop collection.")
                             }
-                            delegate: ItemDelegate {
-                                id: option
-                                required property var modelData
-                                required property int index
-                                width: ListView.view.width
-                                highlighted: collection.highlightedIndex === index
-                                leftInset: 5
-                                rightInset: 5
-                                background: RowHighlight { on: option.highlighted }
-                                contentItem: Label {
-                                    text: option.modelData.title
-                                    textFormat: Text.PlainText
-                                    elide: Text.ElideRight
-                                    horizontalAlignment: Text.AlignLeft
-                                    verticalAlignment: Text.AlignVCenter
+                            // The collection and the W choice: side by side when the row has the room.
+                            GridLayout {
+                                id: serviceChoice
+                                visible: service.connected && (service.modelData.id === "raindrop" || dialog.connectedCount > 1)
+                                Layout.fillWidth: true
+                                Layout.topMargin: collection.visible ? Math.round(dialog.ui * 0.3) : 0
+                                columns: collection.visible && width >= dialog.ui * 15 + saveHere.implicitWidth ? 2 : 1
+                                columnSpacing: Math.round(dialog.ui * 0.6)
+                                rowSpacing: Math.round(dialog.ui * 0.2)
+                                // Where Raindrop files what W saves.
+                                ComboBox {
+                                    id: collection
+                                    objectName: "raindropCollectionBox"
+                                    Layout.fillWidth: true
+                                    visible: service.connected && service.modelData.id === "raindrop"
+                                    // The one chosen is in the list even before it loads.
+                                    model: {
+                                        const chosen = service.modelData.collectionId ?? -1
+                                        const list = backend.raindropCollections.slice()
+                                        if (chosen !== -1 && !list.some((c) => c.id === chosen))
+                                            list.unshift({ id: chosen, title: service.modelData.collection })
+                                        return [{ id: -1, title: qsTr("Unsorted") }].concat(list)
+                                    }
+                                    textRole: "title"
+                                    valueRole: "id"
+                                    currentIndex: Math.max(0, collection.model.findIndex((c) => c.id === (service.modelData.collectionId ?? -1)))
+                                    displayText: qsTr("Collection: %1").arg(collection.currentText)
+                                    Material.roundedScale: theme.corner
+                                    Accessible.name: qsTr("Raindrop collection")
+                                    background: Rectangle {
+                                        implicitHeight: Math.round(dialog.ui * 2.6)
+                                        radius: theme.corner
+                                        color: "transparent"
+                                        border.width: collection.activeFocus ? 2 : 1
+                                        border.color: collection.activeFocus ? theme.accent : theme.quiet(0.35, theme.background, 3)
+                                    }
+                                    delegate: ItemDelegate {
+                                        id: option
+                                        required property var modelData
+                                        required property int index
+                                        width: ListView.view.width
+                                        highlighted: collection.highlightedIndex === index
+                                        leftInset: 5
+                                        rightInset: 5
+                                        background: RowHighlight { on: option.highlighted }
+                                        contentItem: Label {
+                                            text: option.modelData.title
+                                            textFormat: Text.PlainText
+                                            elide: Text.ElideRight
+                                            horizontalAlignment: Text.AlignLeft
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
+                                    popup.background: Rectangle {
+                                        color: theme.background
+                                        border.color: theme.colors.selection
+                                        radius: theme.corner
+                                    }
+                                    onActivated: (row) => {
+                                        const chosen = collection.model[row]
+                                        backend.setRaindropCollection(chosen.id, chosen.title)
+                                    }
+                                }
+                                // With two connected, which one W uses: one choice,
+                                // so a radio in each row.
+                                RadioButton {
+                                    id: saveHere
+                                    // Alone on its line, a long shortcut elides rather than pushes the row wider;
+                                    // a short one keeps its label beside the circle, also right to left.
+                                    Layout.fillWidth: serviceChoice.columns === 1
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    objectName: "defaultBox"
+                                    verticalPadding: Math.round(dialog.ui * 0.3)
+                                    Layout.leftMargin: serviceChoice.columns === 2 ? 0 : -Math.round(dialog.ui * 0.5)
+                                    visible: service.connected && dialog.connectedCount > 1
+                                    text: qsTr("%1 saves here").arg(backend.saveShortcut)
+                                    autoExclusive: false
+                                    checked: service.modelData.isDefault
+                                    Material.accent: theme.accent
+                                    Accessible.name: qsTr("%1 saves to %2").arg(backend.saveShortcut, service.modelData.name)
+                                    onClicked: {
+                                        backend.setSaveTarget(service.modelData.id)
+                                        checked = Qt.binding(() => service.modelData.isDefault)
+                                    }
                                 }
                             }
-                            popup.background: Rectangle {
-                                color: theme.background
-                                border.color: theme.colors.selection
-                                radius: theme.corner
-                            }
-                            onActivated: (row) => {
-                                const chosen = collection.model[row]
-                                backend.setRaindropCollection(chosen.id, chosen.title)
-                            }
                         }
-                        // With two connected, which one W uses: one choice,
-                        // so a radio in each row.
-                        RadioButton {
-                            objectName: "defaultBox"
-                            Layout.leftMargin: -Math.round(dialog.ui * 0.5)
-                            visible: service.connected && dialog.connectedCount > 1
-                            text: qsTr("%1 saves here").arg(backend.saveShortcut)
-                            autoExclusive: false
-                            checked: service.modelData.isDefault
-                            Material.accent: theme.accent
-                            Accessible.name: qsTr("%1 saves to %2").arg(backend.saveShortcut, service.modelData.name)
-                            onClicked: {
-                                backend.setSaveTarget(service.modelData.id)
-                                checked = Qt.binding(() => service.modelData.isDefault)
-                            }
-                        }
-                    }
 
-                    Button {
-                        id: connectButton
-                        objectName: "connectButton"
-                        Layout.alignment: Qt.AlignTop
-                        flat: true
-                        Material.roundedScale: theme.corner
-                        text: service.connected ? qsTr("Disconnect") : qsTr("Connect…")
-                        Accessible.name: (service.connected ? qsTr("Disconnect %1") : qsTr("Connect %1")).arg(service.modelData.name)
-                        onClicked: service.connected ? backend.disconnectService(service.modelData.id)
-                                                     : dialog.connectRequested(service.modelData.id)
+                        Button {
+                            id: connectButton
+                            objectName: "connectButton"
+                            Layout.alignment: Qt.AlignTop
+                            flat: true
+                            Material.roundedScale: theme.corner
+                            text: service.connected ? qsTr("Disconnect") : qsTr("Connect…")
+                            Accessible.name: (service.connected ? qsTr("Disconnect %1") : qsTr("Connect %1")).arg(service.modelData.name)
+                            onClicked: service.connected ? backend.disconnectService(service.modelData.id)
+                                                         : dialog.connectRequested(service.modelData.id)
+                        }
                     }
                 }
+
+                // The keys that save, each to change in place: click it (or Space),
+                // press the new one. Esc keeps the old.
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: backend.canSave
+                    spacing: Math.round(dialog.ui * 0.55)
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: Math.round(dialog.ui * 0.45)
+                        implicitHeight: 1
+                        color: theme.colors.selection
+                    }
+                    // One Reset for both, so W and Shift+W can always come back,
+                    // even after trading places.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
+                            text: qsTr("Shortcuts")
+                            font.weight: Font.DemiBold
+                        }
+                        Button {
+                            objectName: "shortcutsReset"
+                            visible: backend.saveShortcut !== "W" || backend.pickShortcut !== "Shift+W"
+                            flat: true
+                            topInset: 0
+                            bottomInset: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            implicitHeight: Math.round(dialog.ui * 1.9)
+                            Material.roundedScale: theme.corner
+                            text: qsTr("Reset")
+                            Accessible.name: qsTr("Reset to %1 and %2").arg("W", "Shift+W")
+                            onClicked: {
+                                dialog.stopCapture()
+                                const error = backend.resetShortcuts()
+                                if (error !== "")
+                                    dialog.refuse(error)
+                                else
+                                    dialog.shortcutMessage = ""
+                            }
+                        }
+                    }
+                    ShortcutRow {
+                        action: "save"
+                        label: backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…")
+                    }
+                    ShortcutRow {
+                        action: "pick"
+                        label: qsTr("Save somewhere else")
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: dialog.twoColumns
+                Layout.fillHeight: true
+                implicitWidth: 1
+                color: theme.colors.selection
             }
 
             // AI providers a TL;DR comes from, by the reader's own key; with
             // more than one, which one T asks. Nothing is sent before T.
             ColumnLayout {
-                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                Layout.preferredWidth: rows.column
+                Layout.maximumWidth: rows.column
                 spacing: Math.round(dialog.ui * 1.1)
 
                 Rectangle {
+                    visible: !dialog.twoColumns
                     Layout.fillWidth: true
                     implicitHeight: 1
                     color: theme.colors.selection
@@ -270,6 +379,9 @@ Dialog {
                             model: [{ id: "points", name: qsTr("Key points") }, { id: "paragraph", name: qsTr("Short paragraph") }]
                             delegate: RadioButton {
                                 required property var modelData
+                                // Material's touch height, trimmed: a sheet that
+                                // fits matters more on a desktop than the target.
+                                verticalPadding: Math.round(dialog.ui * 0.3)
                                 text: modelData.name
                                 autoExclusive: false
                                 checked: backend.summaryStyle === modelData.id
@@ -325,63 +437,78 @@ Dialog {
                                     : qsTr("With an API key from %1.").arg(provider.modelData.id === "claude" ? "Anthropic"
                                                                          : provider.modelData.id === "gemini" ? "Google AI Studio" : "OpenAI")
                             }
-                            // The model that writes it: a quick one to begin
-                            // with, any the key offers.
-                            ComboBox {
-                                id: modelBox
-                                objectName: "aiModelBox"
-                                Layout.fillWidth: true
-                                Layout.topMargin: Math.round(dialog.ui * 0.3)
+                            // The model and the T choice: side by side when the row has the room.
+                            GridLayout {
+                                id: providerChoice
                                 visible: provider.connected
-                                model: provider.modelData.models
-                                currentIndex: Math.max(0, provider.modelData.models.indexOf(provider.modelData.model))
-                                displayText: provider.modelData.model !== "" ? qsTr("Model: %1").arg(provider.modelData.model) : qsTr("Model: loading…")
-                                Material.roundedScale: theme.corner
-                                Accessible.name: qsTr("%1 model").arg(provider.modelData.name)
-                                background: Rectangle {
-                                    implicitHeight: Math.round(dialog.ui * 2.6)
-                                    radius: theme.corner
-                                    color: "transparent"
-                                    border.width: modelBox.activeFocus ? 2 : 1
-                                    border.color: modelBox.activeFocus ? theme.accent : theme.quiet(0.35, theme.background, 3)
-                                }
-                                delegate: ItemDelegate {
-                                    id: modelOption
-                                    required property string modelData
-                                    required property int index
-                                    width: ListView.view.width
-                                    highlighted: modelBox.highlightedIndex === index
-                                    leftInset: 5
-                                    rightInset: 5
-                                    background: RowHighlight { on: modelOption.highlighted }
-                                    contentItem: Label {
-                                        text: modelOption.modelData
-                                        textFormat: Text.PlainText
-                                        elide: Text.ElideRight
-                                        horizontalAlignment: Text.AlignLeft
-                                        verticalAlignment: Text.AlignVCenter
+                                Layout.fillWidth: true
+                                Layout.topMargin: modelBox.visible ? Math.round(dialog.ui * 0.3) : 0
+                                columns: modelBox.visible && width >= dialog.ui * 15 + summarizeHere.implicitWidth ? 2 : 1
+                                columnSpacing: Math.round(dialog.ui * 0.6)
+                                rowSpacing: Math.round(dialog.ui * 0.2)
+                                // The model that writes it: a quick one to begin
+                                // with, any the key offers.
+                                ComboBox {
+                                    id: modelBox
+                                    objectName: "aiModelBox"
+                                    Layout.fillWidth: true
+                                    visible: provider.connected
+                                    model: provider.modelData.models
+                                    currentIndex: Math.max(0, provider.modelData.models.indexOf(provider.modelData.model))
+                                    displayText: provider.modelData.model !== "" ? qsTr("Model: %1").arg(provider.modelData.model) : qsTr("Model: loading…")
+                                    Material.roundedScale: theme.corner
+                                    Accessible.name: qsTr("%1 model").arg(provider.modelData.name)
+                                    background: Rectangle {
+                                        implicitHeight: Math.round(dialog.ui * 2.6)
+                                        radius: theme.corner
+                                        color: "transparent"
+                                        border.width: modelBox.activeFocus ? 2 : 1
+                                        border.color: modelBox.activeFocus ? theme.accent : theme.quiet(0.35, theme.background, 3)
                                     }
+                                    delegate: ItemDelegate {
+                                        id: modelOption
+                                        required property string modelData
+                                        required property int index
+                                        width: ListView.view.width
+                                        highlighted: modelBox.highlightedIndex === index
+                                        leftInset: 5
+                                        rightInset: 5
+                                        background: RowHighlight { on: modelOption.highlighted }
+                                        contentItem: Label {
+                                            text: modelOption.modelData
+                                            textFormat: Text.PlainText
+                                            elide: Text.ElideRight
+                                            horizontalAlignment: Text.AlignLeft
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                    }
+                                    popup.background: Rectangle {
+                                        color: theme.background
+                                        border.color: theme.colors.selection
+                                        radius: theme.corner
+                                    }
+                                    onActivated: (row) => backend.setAiModel(provider.modelData.id, provider.modelData.models[row])
                                 }
-                                popup.background: Rectangle {
-                                    color: theme.background
-                                    border.color: theme.colors.selection
-                                    radius: theme.corner
-                                }
-                                onActivated: (row) => backend.setAiModel(provider.modelData.id, provider.modelData.models[row])
-                            }
-                            RadioButton {
-                                objectName: "aiActiveBox"
-                                Layout.leftMargin: -Math.round(dialog.ui * 0.5)
-                                // Also when the one chosen is locked away: this one can be chosen.
-                                visible: provider.connected && (dialog.aiConnectedCount > 1 || !provider.modelData.active)
-                                text: qsTr("%1 summarizes here").arg("T")
-                                autoExclusive: false
-                                checked: provider.modelData.active
-                                Material.accent: theme.accent
-                                Accessible.name: qsTr("%1 summarizes with %2").arg("T", provider.modelData.name)
-                                onClicked: {
-                                    backend.setAiProvider(provider.modelData.id)
-                                    checked = Qt.binding(() => provider.modelData.active)
+                                RadioButton {
+                                    id: summarizeHere
+                                    // Alone on its line, a long shortcut elides rather than pushes the row wider;
+                                    // a short one keeps its label beside the circle, also right to left.
+                                    Layout.fillWidth: providerChoice.columns === 1
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    objectName: "aiActiveBox"
+                                    verticalPadding: Math.round(dialog.ui * 0.3)
+                                    Layout.leftMargin: providerChoice.columns === 2 ? 0 : -Math.round(dialog.ui * 0.5)
+                                    // Also when the one chosen is locked away: this one can be chosen.
+                                    visible: provider.connected && (dialog.aiConnectedCount > 1 || !provider.modelData.active)
+                                    text: qsTr("%1 summarizes here").arg("T")
+                                    autoExclusive: false
+                                    checked: provider.modelData.active
+                                    Material.accent: theme.accent
+                                    Accessible.name: qsTr("%1 summarizes with %2").arg("T", provider.modelData.name)
+                                    onClicked: {
+                                        backend.setAiProvider(provider.modelData.id)
+                                        checked = Qt.binding(() => provider.modelData.active)
+                                    }
                                 }
                             }
                         }
@@ -397,61 +524,6 @@ Dialog {
                                                           : dialog.connectRequested(provider.modelData.id)
                         }
                     }
-                }
-            }
-
-            // The keys that save, each to change in place: click it (or Space),
-            // press the new one. Esc keeps the old.
-            ColumnLayout {
-                Layout.fillWidth: true
-                visible: backend.canSave
-                spacing: Math.round(dialog.ui * 0.55)
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.bottomMargin: Math.round(dialog.ui * 0.45)
-                    implicitHeight: 1
-                    color: theme.colors.selection
-                }
-                // One Reset for both, so W and Shift+W can always come back,
-                // even after trading places.
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label {
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignLeft
-                        text: qsTr("Shortcuts")
-                        font.weight: Font.DemiBold
-                    }
-                    Button {
-                        objectName: "shortcutsReset"
-                        visible: backend.saveShortcut !== "W" || backend.pickShortcut !== "Shift+W"
-                        flat: true
-                        topInset: 0
-                        bottomInset: 0
-                        topPadding: 0
-                        bottomPadding: 0
-                        implicitHeight: Math.round(dialog.ui * 1.9)
-                        Material.roundedScale: theme.corner
-                        text: qsTr("Reset")
-                        Accessible.name: qsTr("Reset to %1 and %2").arg("W", "Shift+W")
-                        onClicked: {
-                            dialog.stopCapture()
-                            const error = backend.resetShortcuts()
-                            if (error !== "")
-                                dialog.refuse(error)
-                            else
-                                dialog.shortcutMessage = ""
-                        }
-                    }
-                }
-                ShortcutRow {
-                    action: "save"
-                    label: backend.saveTarget !== "" ? qsTr("Save to %1").arg(backend.saveTargetName) : qsTr("Save…")
-                }
-                ShortcutRow {
-                    action: "pick"
-                    label: qsTr("Save somewhere else")
                 }
             }
         }
