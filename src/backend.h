@@ -655,7 +655,20 @@ private:
     bool stageSecret(const QString &key, const QString &value, const QString &account, QSet<QString> &keys,
                      QJsonObject &changes, QString *previous = nullptr) const;
     void unstageSecret(const QString &key, const QString &account, const QString &previous);
-    QJsonObject accountChanges(QSet<QString> &keys, QList<QPair<QString, QString>> &retire) const;
+    // A secret to take out of the keyring; known when the settings said it
+    // was there, so one that can't be removed is tried again later.
+    struct Retired {
+        QString account;
+        QString key;
+        bool known = false;
+    };
+    QJsonObject accountChanges(QSet<QString> &keys, QList<Retired> &retire) const;
+    // Removes them; the known ones the keyring wouldn't let go are kept in
+    // the settings (names only, never the secrets) and tried again at each
+    // start and each removal, until they go or the same key is back.
+    void retireSecrets(const QList<Retired> &secrets);
+    void retryRetired();
+    QJsonArray m_retiring;
     // Where the Miniflux key is kept in the keyring.
     QString m_apiKeyAccount;
     // Services connected, but whose token is in a keyring that isn't open.
@@ -715,6 +728,9 @@ private:
     qint64 m_uncategorized = 0;
     int m_syncMinutes = 15;
     bool m_mcpEnabled = false;
+    // Bumped each time MCP is turned off or another account signs in, so an
+    // answer begun before isn't sent after, even once MCP is on again.
+    int m_mcpGeneration = 0;
     int m_panes = 3;
     // Fires syncMinutes after the lists last loaded.
     QTimer *m_syncTimer = nullptr;

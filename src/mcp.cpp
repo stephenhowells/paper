@@ -311,6 +311,7 @@ McpServer::Settings McpServer::settings() const {
     settings.server = Miniflux::normalizeServer(config.value("server").toString());
     settings.apiKey = config.value("api_key").toString();
     settings.keyring = config.value("keyring").toArray().contains(QJsonValue("api_key"));
+    settings.generation = config.value("mcp_generation").toInt();
     return settings;
 }
 
@@ -396,11 +397,11 @@ void McpServer::receive(QByteArray line) {
         if (--pending->waiting > 0 || pending->answers.isEmpty())
             return;
         const Settings now = settings();
-        if (!now.enabled || now.server != asked.server || now.user != asked.user) {
+        if (!now.enabled || !now.same(asked)) {
             for (int i = 0; i < pending->answers.size(); ++i) {
                 QJsonObject answer = pending->answers.at(i).toObject();
                 if (answer.value("result").toObject().contains("content")) {
-                    answer.insert("result", toolResult(now.enabled ? QStringLiteral("Paper changed accounts meanwhile. Ask again.") : Off, true));
+                    answer.insert("result", toolResult(now.enabled ? QStringLiteral("MCP was turned off or Paper changed accounts meanwhile. Ask again.") : Off, true));
                     pending->answers.replace(i, answer);
                 }
             }
@@ -535,8 +536,8 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, const Do
         const Settings now = this->settings();
         if (!now.enabled)
             answer(toolResult(Off, true));
-        else if (now.server != settings.server || now.user != settings.user)
-            answer(toolResult("Paper changed accounts meanwhile. Ask again.", true));
+        else if (!now.same(settings))
+            answer(toolResult("MCP was turned off or Paper changed accounts meanwhile. Ask again.", true));
         else
             answer(result);
     };
@@ -605,7 +606,7 @@ void McpServer::readingNow(const Done &done) {
 void McpServer::openArticle(qint64 id, const QString &title, const Settings &asked, const Done &done) {
     const auto allowed = [this, asked] {
         const Settings now = settings();
-        return now.enabled && now.server == asked.server && now.user == asked.user;
+        return now.enabled && now.same(asked);
     };
     if (!allowed()) {
         done(toolResult(Off, true));

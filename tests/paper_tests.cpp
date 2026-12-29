@@ -2656,6 +2656,44 @@ private slots:
         QCOMPARE(saved().value("api_key").toString(), server.apiKey);
     }
 
+    // A key the settings say is in the keyring, which won't let it go (here,
+    // there's no keyring at all), is named in the settings and tried again,
+    // until it goes or the same key is back in the keyring for its account.
+    void oldKeysWaitForTheKeyring() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        const auto saved = [&] {
+            QFile file(config);
+            return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+        };
+        write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey}, {"user_id", 1},
+                                                {"keyring", QJsonArray{"ai_claude_key"}}}).toJson());
+        QString account;
+        {
+            Backend backend(config);
+            QSignalSpy notices(&backend, &Backend::notice);
+            backend.disconnectService("claude");
+            const QJsonArray retiring = saved().value("keyring_retire").toArray();
+            QCOMPARE(retiring.size(), 1);
+            QCOMPARE(retiring.at(0).toObject().value("key").toString(), QString("ai_claude_key"));
+            account = retiring.at(0).toObject().value("account").toString();
+            QVERIFY(account.endsWith("#1"));
+            QVERIFY(!saved().contains("ai_claude_key"));
+            QVERIFY(!notices.isEmpty() && notices.last()[1].toBool());
+        }
+        // Still locked at the next start: still named, never the secret.
+        { Backend again(config); }
+        QCOMPARE(saved().value("keyring_retire").toArray().size(), 1);
+        // The same key back in the keyring for that account: it stays there.
+        QJsonObject back = saved();
+        back.insert("keyring", QJsonArray{"ai_claude_key"});
+        write(config, QJsonDocument(back).toJson());
+        { Backend reconnected(config); }
+        QVERIFY(!saved().contains("keyring_retire"));
+    }
+
     // A token check answers only for the account and the request that
     // asked; W never moves to another service on its own; a save counts
     // only when the service says so.
@@ -3295,6 +3333,20 @@ private slots:
         std::tie(text, failed) = tool("find_articles", {{"scope", "all"}});
         write(config, QJsonDocument(settings).toJson());
         QVERIFY2(failed && text.startsWith("Couldn't search") && !text.contains("unreachable.invalid"), qPrintable(text));
+
+        // Turned off and on again while a search waits on the server: what
+        // it finds isn't sent.
+        server.delayMs = 400;
+        QJsonObject late;
+        mcp.handle({{"jsonrpc", "2.0"}, {"id", 900}, {"method", "tools/call"},
+                    {"params", QJsonObject{{"name", "find_articles"}, {"arguments", QJsonObject{{"scope", "all"}}}}}},
+                   [&late](const QJsonObject &message) { late = message; });
+        backend.setMcpEnabled(false);
+        backend.setMcpEnabled(true);
+        QTRY_VERIFY(!late.isEmpty());
+        server.delayMs = 0;
+        QVERIFY(late.value("result").toObject().value("isError").toBool());
+        QVERIFY(late.value("result").toObject().value("content").toArray().at(0).toObject().value("text").toString().contains("turned off"));
 
         // Off, nothing is answered, and Paper stops listening.
         // Each change is confirmed, as a copy is.

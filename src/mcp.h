@@ -48,6 +48,13 @@ private:
         qint64 user = 0;
         // The key is in the keyring, for withKey to read.
         bool keyring = false;
+        // Bumped by Paper each time MCP is turned off or another account
+        // signs in.
+        int generation = 0;
+        // Still the access a call began with.
+        bool same(const Settings &other) const {
+            return server == other.server && user == other.user && generation == other.generation;
+        }
     };
     using Done = std::function<void(const QJsonObject &)>;
 

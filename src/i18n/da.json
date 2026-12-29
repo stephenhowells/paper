@@ -331,6 +331,7 @@
   "The feed still can't be fetched: %1": "Feedet kan stadig ikke hentes: %1",
   "The feed was fetched.": "Feedet blev hentet.",
   "The file is too large.": "Filen er for stor.",
+  "The keyring is locked, so an old key is still in it. Paper removes it once the keyring is open.": "Nøgleringen er låst, så en gammel nøgle ligger stadig i den. Paper fjerner den, når nøgleringen er åben.",
   "The list changed, so nothing was marked.": "Listen ændrede sig, så intet blev markeret.",
   "The part of each page that holds the article, as a CSS selector, for full text that comes out wrong.": "Den del af hver side, der rummer artiklen, som en CSS-vælger, når fuld tekst bliver forkert.",
   "The portal file picker failed: %1": "Portalens filvælger fejlede: %1",

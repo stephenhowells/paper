@@ -164,10 +164,16 @@ bool Keyring::write(const QString &account, const QString &key, const QString &s
     return read(account, key) == secret;
 }
 
-void Keyring::remove(const QString &account, const QString &key) {
+bool Keyring::remove(const QString &account, const QString &key) {
     registerTypes();
     if (collection().isEmpty())
-        return;
-    for (const QDBusObjectPath &item : items(account, key))
-        call(item.path(), QStringLiteral("org.freedesktop.Secret.Item"), QStringLiteral("Delete"));
+        return false;
+    bool removed = true;
+    for (const QDBusObjectPath &item : items(account, key)) {
+        const QDBusMessage reply = call(item.path(), QStringLiteral("org.freedesktop.Secret.Item"), QStringLiteral("Delete"));
+        // A prompt means the keyring wants the user first: not removed.
+        removed &= reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()
+                   && reply.arguments().first().value<QDBusObjectPath>().path() == QLatin1String("/");
+    }
+    return removed && items(account, key).isEmpty();
 }

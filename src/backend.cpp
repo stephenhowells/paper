@@ -283,6 +283,10 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         for (const QJsonValue &id : config.value("open_links").toArray())
             m_openLinks.insert(id.toInteger());
         m_mcpEnabled = config.value("mcp").toBool();
+        m_mcpGeneration = config.value("mcp_generation").toInt();
+        m_retiring = config.value("keyring_retire").toArray();
+        // Old keys the keyring wouldn't let go before: tried again.
+        retryRetired();
     }
     m_undoTimer = new QTimer(this);
     m_undoTimer->setSingleShot(true);
@@ -406,7 +410,7 @@ bool Backend::writePrivate(const QString &path, const QByteArray &data) const {
 // choices made for them, what was kept of them, and its integrations go.
 // The settings to clear, and in keys and retire the integration tokens to
 // take out of the keyring once they are written. Nothing changes yet.
-QJsonObject Backend::accountChanges(QSet<QString> &keys, QList<QPair<QString, QString>> &retire) const {
+QJsonObject Backend::accountChanges(QSet<QString> &keys, QList<Retired> &retire) const {
     QJsonObject changes{{"folded_categories", QJsonValue::Null}, {"list_options", QJsonValue::Null},
                         {"open_links", QJsonValue::Null}, {"save_target", QJsonValue::Null},
                         {"raindrop_collection", QJsonValue::Null}};
@@ -417,10 +421,12 @@ QJsonObject Backend::accountChanges(QSet<QString> &keys, QList<QPair<QString, QS
         secrets << "ai_" + id + "_key";
     for (const QString &key : std::as_const(secrets)) {
         changes.insert(key, QJsonValue::Null);
-        if (keys.remove(key) || m_useKeyring)
-            retire.append({keyringAccount(key), key});
+        const bool known = keys.remove(key);
+        if (known || m_useKeyring)
+            retire.append({keyringAccount(key), key, known});
     }
     changes.insert("ai", QJsonValue::Null);
+    changes.insert("mcp_generation", m_mcpGeneration + 1);
     return changes;
 }
 
@@ -490,7 +496,7 @@ void Backend::adoptUser(qint64 id) {
     // places kept for it count.
     const bool first = m_configUser == 0;
     QSet<QString> keys = m_keyringKeys;
-    QList<QPair<QString, QString>> retire;
+    QList<Retired> retire;
     QJsonObject changes = first ? QJsonObject() : accountChanges(keys, retire);
     changes.insert("user_id", id);
     // A key in the keyring is kept under its account's name, which the
@@ -500,7 +506,7 @@ void Backend::adoptUser(qint64 id) {
     QString previous;
     if (keys.contains("api_key") && m_apiKeyAccount != apiAccount) {
         staged = stageSecret("api_key", m_client.apiKey(), apiAccount, keys, changes, &previous);
-        retire.append({m_apiKeyAccount, QStringLiteral("api_key")});
+        retire.append({m_apiKeyAccount, QStringLiteral("api_key"), true});
     }
     if (!first || keys != m_keyringKeys)
         changes.insert("keyring", keyringList(keys));
@@ -511,8 +517,9 @@ void Backend::adoptUser(qint64 id) {
         m_keyringKeys = keys;
         if (staged)
             m_apiKeyAccount = apiAccount;
-        for (const auto &[account, key] : std::as_const(retire))
-            Keyring::remove(account, key);
+        if (changes.contains("mcp_generation"))
+            m_mcpGeneration = changes.value("mcp_generation").toInt();
+        retireSecrets(retire);
     } else if (staged) {
         unstageSecret("api_key", apiAccount, previous);
     }
@@ -587,7 +594,7 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         // settings point to it, and the old ones go only once they do, so
         // a failure leaves the settings naming keys that are still there.
         QSet<QString> keys = m_keyringKeys;
-        QList<QPair<QString, QString>> retire;
+        QList<Retired> retire;
         if (otherAccount) {
             const QJsonObject forgotten = accountChanges(keys, retire);
             for (auto it = forgotten.begin(); it != forgotten.end(); ++it)
@@ -598,7 +605,7 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         QString previous;
         const bool staged = stageSecret("api_key", apiKey.trimmed(), apiAccount, keys, changes, &previous);
         if ((hadKey || m_useKeyring) && !m_apiKeyAccount.isEmpty() && m_apiKeyAccount != apiAccount)
-            retire.append({m_apiKeyAccount, QStringLiteral("api_key")});
+            retire.append({m_apiKeyAccount, QStringLiteral("api_key"), hadKey});
         changes.insert("keyring", keyringList(keys));
         if (const QString error = saveConfig(changes); !error.isEmpty()) {
             // The same account's key too: the one before comes back.
@@ -609,8 +616,9 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         }
         m_keyringKeys = keys;
         m_apiKeyAccount = apiAccount;
-        for (const auto &[account, key] : std::as_const(retire))
-            Keyring::remove(account, key);
+        if (changes.contains("mcp_generation"))
+            m_mcpGeneration = changes.value("mcp_generation").toInt();
+        retireSecrets(retire);
         if (otherAccount)
             forgetAccount();
         resetSession();
@@ -2720,9 +2728,9 @@ void Backend::disconnectService(const QString &id) {
         emit notice(error, true);
         return;
     }
-    if (inKeyring || m_useKeyring)
-        Keyring::remove(keyringAccount(config), config);
     m_keyringKeys = keys;
+    if (inKeyring || m_useKeyring)
+        retireSecrets({{keyringAccount(config), config, inKeyring}});
     m_saveTarget = target;
     if (id == "raindrop") {
         m_raindropCollection = -1;
@@ -2897,9 +2905,9 @@ void Backend::disconnectAi(const QString &id) {
         emit notice(error, true);
         return;
     }
-    if (inKeyring || m_useKeyring)
-        Keyring::remove(keyringAccount(config), config);
     m_keyringKeys = keys;
+    if (inKeyring || m_useKeyring)
+        retireSecrets({{keyringAccount(config), config, inKeyring}});
     m_aiKeys.remove(id);
     m_aiUnavailable.remove(id);
     m_aiModelLists.remove(id);
@@ -3378,6 +3386,44 @@ void Backend::unstageSecret(const QString &key, const QString &account, const QS
         Keyring::remove(account, key);
     else if (!Keyring::write(account, key, previous))
         emit notice(tr("Couldn't put the earlier key back in the keyring."), true);
+}
+
+void Backend::retireSecrets(const QList<Retired> &secrets) {
+    retryRetired();
+    QJsonArray pending = m_retiring;
+    bool kept = false;
+    for (const Retired &secret : secrets) {
+        if (Keyring::remove(secret.account, secret.key) || !secret.known)
+            continue;
+        const QJsonObject entry{{"account", secret.account}, {"key", secret.key}};
+        if (!pending.contains(entry))
+            pending.append(entry);
+        kept = true;
+    }
+    if (!kept)
+        return;
+    if (saveConfig({{"keyring_retire", pending}}).isEmpty())
+        m_retiring = pending;
+    emit notice(tr("The keyring is locked, so an old key is still in it. Paper removes it once the keyring is open."), true);
+}
+
+void Backend::retryRetired() {
+    if (m_retiring.isEmpty())
+        return;
+    QJsonArray pending;
+    for (const QJsonValue &value : std::as_const(m_retiring)) {
+        const QString account = value.toObject().value("account").toString();
+        const QString key = value.toObject().value("key").toString();
+        // The same key is back in the keyring for that account: it stays.
+        const bool live = m_keyringKeys.contains(key)
+                          && account == (key == "api_key" ? m_apiKeyAccount : keyringAccount(key));
+        if (!live && !account.isEmpty() && !Keyring::remove(account, key))
+            pending.append(value);
+    }
+    if (pending == m_retiring)
+        return;
+    if (saveConfig({{"keyring_retire", pending.isEmpty() ? QJsonValue() : QJsonValue(pending)}}).isEmpty())
+        m_retiring = pending;
 }
 
 void Backend::importOpml() {
@@ -4789,11 +4835,16 @@ QJsonObject Backend::readingNow() const {
 void Backend::setMcpEnabled(bool on) {
     if (on == m_mcpEnabled)
         return;
-    if (const QString error = saveConfig({{"mcp", on ? QJsonValue(true) : QJsonValue()}}); !error.isEmpty()) {
+    QJsonObject changes{{"mcp", on ? QJsonValue(true) : QJsonValue()}};
+    if (!on)
+        changes.insert("mcp_generation", m_mcpGeneration + 1);
+    if (const QString error = saveConfig(changes); !error.isEmpty()) {
         emit mcpEnabledChanged();
         emit notice(error, true);
         return;
     }
+    if (!on)
+        ++m_mcpGeneration;
     m_mcpEnabled = on;
     emit mcpEnabledChanged();
     emit notice(on ? tr("MCP enabled.") : tr("MCP disabled."), false);

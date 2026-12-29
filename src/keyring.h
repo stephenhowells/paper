@@ -15,5 +15,7 @@ public:
     static QString read(const QString &account, const QString &key);
     // False when there's no keyring, or it wouldn't take the secret.
     static bool write(const QString &account, const QString &key, const QString &secret);
-    static void remove(const QString &account, const QString &key);
+    // False when it couldn't be removed: no keyring, a locked one, or one
+    // that refused. A secret that isn't there is removed already.
+    static bool remove(const QString &account, const QString &key);
 };

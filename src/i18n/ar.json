@@ -367,6 +367,7 @@
   "The feed still can't be fetched: %1": "لا يزال تعذّر جلب الموجز: %1",
   "The feed was fetched.": "جُلب الموجز.",
   "The file is too large.": "الملف كبير جدًا.",
+  "The keyring is locked, so an old key is still in it. Paper removes it once the keyring is open.": "سلسلة المفاتيح مقفلة، لذا ما زال فيها مفتاح قديم. سيزيله Paper عند فتح سلسلة المفاتيح.",
   "The list changed, so nothing was marked.": "تغيّرت القائمة، لذا لم يُعلَّم أي شيء.",
   "The part of each page that holds the article, as a CSS selector, for full text that comes out wrong.": "الجزء الذي يحوي المقال في كل صفحة، كمحدد CSS، حين يأتي النص الكامل خاطئًا.",
   "The portal file picker failed: %1": "فشل منتقي الملفات في البوابة: %1",
