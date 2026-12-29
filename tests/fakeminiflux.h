@@ -174,9 +174,11 @@ public:
                    R"({"name":"models/text-embedding-9","supportedGenerationMethods":["embedContent"]}]})";
         if (provider == "openrouter" && path == "/api/v1/key")
             return R"({"data":{"label":"sk-or-…","usage":0}})";
-        if (provider == "openrouter" && path == "/api/v1/models")
+        if (provider == "openrouter" && path == "/api/v1/models/user")
             return R"({"data":[{"id":"openai/gpt-9","created":3},{"id":"google/gemini-9-flash","created":2},)"
-                   R"({"id":"black-forest/flux","created":4,"architecture":{"output_modalities":["image"]}}]})";
+                   R"({"id":"black-forest/flux","created":4,"architecture":{"output_modalities":["image"]}},)"
+                   R"({"id":"google/gemini-9-flash:batch","created":5,"endpoints":["/api/v1/batches"]},)"
+                   R"({"id":"google/gemini-9-flash-image","created":6,"architecture":{"output_modalities":["image","text"]}}]})";
         return {};
     }
 

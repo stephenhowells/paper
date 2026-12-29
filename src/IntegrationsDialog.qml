@@ -345,7 +345,8 @@ Dialog {
                             RadioButton {
                                 objectName: "aiActiveBox"
                                 Layout.leftMargin: -Math.round(dialog.ui * 0.5)
-                                visible: provider.connected && dialog.aiConnectedCount > 1
+                                // Also when the one chosen is locked away: this one can be chosen.
+                                visible: provider.connected && (dialog.aiConnectedCount > 1 || !provider.modelData.active)
                                 text: qsTr("%1 summarizes here").arg("T")
                                 autoExclusive: false
                                 checked: provider.modelData.active

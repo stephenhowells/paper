@@ -281,6 +281,8 @@ public:
     // Any article opened by its id, as one of them is: from the kept
     // ones, or else from the server, and left read or unread as it was.
     Q_INVOKABLE void openArticle(qint64 id);
+    // The server and account signed in, as "server#user".
+    QString account() const { return m_client.server().toString() + '#' + QString::number(m_configUser); }
     // The open article's feed listed, with the article still open (G F).
     Q_INVOKABLE void showArticleFeed();
     // The article as a Markdown link, after the selection as a quote.
@@ -794,11 +796,24 @@ private:
     void askAi(const QString &id, const Ai::Request &request, int timeout, std::function<void(const ServiceReply &)> done);
     // Each article's TL;DR, kept with the article; those hidden again with
     // T; the article being summarized; and what went wrong for each.
+    // Each summary keeps a fingerprint of the text it summed up: after F,
+    // or a feed's new text, it no longer shows, and T asks again.
     QHash<qint64, QString> m_summaries;
+    QHash<qint64, QString> m_summarySource;
     QSet<qint64> m_summaryHidden;
-    QSet<qint64> m_summarizing;
+    // A request on its way: its number, so an answer for one let go (a
+    // provider disconnected, a new session) is dropped, and its provider.
+    struct SummaryRequest {
+        int number = 0;
+        QString provider;
+    };
+    QHash<qint64, SummaryRequest> m_summarizing;
+    int m_summaryRequest = 0;
     QHash<qint64, QString> m_summaryErrors;
     void summarize(qint64 id);
+    QString summarySource(qint64 id) const;
+    bool hasSummary(qint64 id) const;
+    void dropSummaryRequests(const std::function<bool(qint64, const SummaryRequest &)> &which);
     // Omarchy's language, which TL;DRs are written in.
     QString m_language;
     QSet<qint64> m_keptFull;

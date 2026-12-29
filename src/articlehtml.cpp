@@ -524,9 +524,20 @@ QString ArticleHtml::markdown(const QString &html, const QUrl &base) {
     QString text = document.toMarkdown(QTextDocument::MarkdownDialectGitHub).trimmed();
     // Paper's own links within the article mean nothing outside it: a
     // footnote stays its mark in brackets, a link to a section its words.
-    static const QRegularExpression note(QStringLiteral("\\[([^\\]]*)\\]\\(note:\\d+\\)"));
-    static const QRegularExpression section(QStringLiteral("\\[([^\\]]*)\\]\\(section:\\d+\\)"));
-    return text.replace(note, QStringLiteral("[\\1]")).replace(section, QStringLiteral("\\1"));
+    // The words may hold escaped brackets: a footnote "[1]" is \[1\].
+    static const QRegularExpression note(QStringLiteral("\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(note:\\d+\\)"));
+    static const QRegularExpression section(QStringLiteral("\\[((?:\\\\.|[^\\]\\\\])*)\\]\\(section:\\d+\\)"));
+    text.replace(section, QStringLiteral("\\1"));
+    QString out;
+    qsizetype at = 0;
+    for (auto it = note.globalMatch(text); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        const QString mark = match.captured(1);
+        out += QStringView(text).mid(at, match.capturedStart() - at);
+        out += mark.startsWith(QStringLiteral("\\[")) ? mark : '[' + mark + ']';
+        at = match.capturedEnd();
+    }
+    return out + QStringView(text).mid(at);
 }
 
 QString ArticleHtml::render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture) {

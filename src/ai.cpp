@@ -89,7 +89,8 @@ Request check(const QString &id, const QString &key) {
 Request models(const QString &id, const QString &key) {
     const QString path = id == "claude" ? QStringLiteral("/v1/models?limit=1000")
                        : id == "gemini" ? QStringLiteral("/v1beta/models?pageSize=1000")
-                       : id == "openrouter" ? QStringLiteral("/api/v1/models")
+                       // Only those the key may use, under its own guardrails.
+                       : id == "openrouter" ? QStringLiteral("/api/v1/models/user")
                                             : QStringLiteral("/v1/models");
     return {"GET", path, {}, headers(id, key)};
 }
@@ -129,9 +130,14 @@ QStringList parseModels(const QString &id, const QJsonDocument &json) {
                 if (!chat.match(name).hasMatch() || special(name) || name.contains("-pro"))
                     continue;
             } else if (id == "openrouter") {
-                // Models that write text, as OpenRouter describes them.
+                // Chat models that write only text, as OpenRouter describes
+                // them: no batch or other variant, no rolling alias, no
+                // pictures or speech.
                 const QJsonArray out = model.value("architecture").toObject().value("output_modalities").toArray();
-                if (!out.isEmpty() && !out.contains(QJsonValue("text")))
+                const QJsonArray endpoints = model.value("endpoints").toArray();
+                if (name.contains(':') || name.startsWith('~') || special(name.section('/', 1))
+                    || std::any_of(out.begin(), out.end(), [](const QJsonValue &m) { return m.toString() != "text"; })
+                    || (!endpoints.isEmpty() && !endpoints.contains(QJsonValue("/api/v1/chat/completions"))))
                     continue;
             }
             found.append({name, model.value("created").toDouble()});

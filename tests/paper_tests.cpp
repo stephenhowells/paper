@@ -2542,6 +2542,8 @@ private slots:
         QCOMPARE(provider("gemini").value("model").toString(), QString("gemini-9-flash"));
         QCOMPARE(provider("openai").value("models").toStringList(), QStringList({"gpt-9", "gpt-9-mini"}));
         QCOMPARE(provider("gemini").value("models").toStringList(), QStringList({"gemini-9-pro", "gemini-9-flash", "gemini-9-flash-preview"}));
+        // OpenRouter: the key's own list, without batch variants or models
+        // that draw.
         QCOMPARE(provider("openrouter").value("models").toStringList(), QStringList({"openai/gpt-9", "google/gemini-9-flash"}));
         QCOMPARE(saved().value("ai_gemini_key").toString(), QString("ai-key"));
         // The first connected is the one T uses.
@@ -2627,6 +2629,24 @@ private slots:
         QTRY_COMPARE(backend->article().value("id").toLongLong(), kept);
         QCOMPARE(backend->summary().value("text").toString(), tidy);
         QCOMPARE(server.aiCalls.size(), 7);
+
+        // A provider disconnected while it writes: its answer is dropped,
+        // and the article isn't left loading.
+        backend->setAiProvider("openrouter");
+        server.aiDelayMs = 400;
+        for (int row = 0; row < backend->entries()->rowCount(); ++row) {
+            backend->selectEntry(row);
+            if (backend->summary().isEmpty())
+                break;
+        }
+        QVERIFY(backend->summary().isEmpty());
+        backend->toggleSummary();
+        QVERIFY2(backend->summary().value("loading").toBool(), qPrintable(QJsonDocument(QJsonObject::fromVariantMap(backend->summary())).toJson()));
+        backend->disconnectService("openrouter");
+        QVERIFY(backend->summary().isEmpty());
+        QTest::qWait(700);
+        QVERIFY(backend->summary().isEmpty());
+        server.aiDelayMs = 0;
 
         // Disconnected, T goes on to another one connected.
         backend->disconnectService("claude");
@@ -3240,7 +3260,10 @@ private slots:
         // Opened by the running Paper, as it takes any launch, leaving the
         // article unread; nothing is started.
         std::tie(text, failed) = tool("open_article", {{"id", 106}});
-        QVERIFY2(!failed && text.startsWith("Opened \"Low Orbit article 2\""), qPrintable(text));
+        QVERIFY2(!failed && text.startsWith("Paper is opening \"Low Orbit article 2\""), qPrintable(text));
+        // Asked for another account's article by its id, Paper refuses.
+        QCOMPARE(listener->answer({{"op", "open"}, {"id", 107}, {"account", "http://elsewhere.example#9"}}).value("opened").toBool(), false);
+        QCOMPARE(backend.article().value("id").toLongLong(), qint64(106));
         QVERIFY(launched.isEmpty());
         QTRY_COMPARE(backend.article().value("id").toLongLong(), qint64(106));
         QVERIFY(backend.article().value("unread").toBool());
@@ -3255,6 +3278,11 @@ private slots:
         QJsonObject refused;
         mcp.handle({{"jsonrpc", "1.0"}, {"id", 77}, {"method", "ping"}}, [&refused](const QJsonObject &m) { refused = m; });
         QCOMPARE(refused.value("error").toObject().value("code").toInt(), -32600);
+        // Says whether it answers: never a response or a notification, always
+        // a malformed message.
+        QVERIFY(!mcp.handle({{"jsonrpc", "2.0"}, {"id", 5}, {"result", QJsonObject{}}}, [](const QJsonObject &) {}));
+        QVERIFY(!mcp.handle({{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}, [](const QJsonObject &) {}));
+        QVERIFY(mcp.handle(QJsonObject{}, [](const QJsonObject &) {}));
         // A server that can't be reached is said without its address.
         const QString config = dir.filePath("config.json");
         QFile configFile(config);

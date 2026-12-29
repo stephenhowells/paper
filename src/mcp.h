@@ -31,7 +31,8 @@ public:
     void run();
     // One JSON-RPC message; reply gets the answer, and isn't called for a
     // notification.
-    void handle(const QJsonObject &message, const std::function<void(const QJsonObject &)> &reply);
+    // Returns whether reply will be called.
+    bool handle(const QJsonObject &message, const std::function<void(const QJsonObject &)> &reply);
 
     // Starts Paper with these arguments, on its own; tests watch instead.
     std::function<bool(const QStringList &)> launch;
@@ -60,7 +61,7 @@ private:
     void askPaper(const QJsonObject &request, const std::function<void(const QJsonObject &)> &answered,
                   const std::function<void()> &unreachable, const Done &timedOut);
     void readingNow(const Done &done);
-    void openArticle(qint64 id, const QString &title, const Done &done);
+    void openArticle(qint64 id, const QString &title, const Settings &asked, const Done &done);
     void readingClosed(const Done &done);
     void findArticles(const QJsonObject &arguments, const Settings &settings, const Done &done);
     // The article by id: the copy Paper keeps, or the server's.
@@ -81,6 +82,8 @@ private:
     QByteArray m_buffer;
     // The end of a line too long to take is still to come.
     bool m_skipping = false;
+    // Output failed mid-line: nothing more is written.
+    bool m_broken = false;
     int m_busy = 0;
     bool m_closed = false;
 };

@@ -464,6 +464,7 @@ void Backend::forgetAccount() {
         emit aiChanged();
     }
     m_summaries.clear();
+    m_summarySource.clear();
     m_summaryHidden.clear();
     m_summaryErrors.clear();
     m_summarizing.clear();
@@ -714,6 +715,8 @@ void Backend::resetSession() {
         m_fetching.clear();
         emit fetchingContentChanged();
     }
+    // Their answers are dropped with the session: none stays loading.
+    dropSummaryRequests([](qint64, const SummaryRequest &) { return true; });
     setLoading(false);
     setRefreshing(false);
     clearArticle();
@@ -2900,6 +2903,8 @@ void Backend::disconnectAi(const QString &id) {
     m_aiKeys.remove(id);
     m_aiUnavailable.remove(id);
     m_aiModelLists.remove(id);
+    // A summary on its way to it goes no further.
+    dropSummaryRequests([&id](qint64, const SummaryRequest &request) { return request.provider == id; });
     m_aiModels = chosen;
     m_aiProvider = provider;
     emit aiChanged();
@@ -2940,13 +2945,40 @@ void Backend::loadAiModels(const QString &id) {
         if (session != m_sessionNumber || user != m_configUser || m_aiKeys.value(id) != key)
             return;
         const QStringList models = reply.error.isEmpty() ? Ai::parseModels(id, reply.json) : QStringList();
-        if (models.isEmpty())
+        // The same list again changes nothing, so the sheet isn't redrawn
+        // under the reader.
+        if (models.isEmpty() || models == m_aiModelLists.value(id))
             return;
         m_aiModelLists.insert(id, models);
         if (m_aiModels.value(id).isEmpty())
             setAiModel(id, Ai::pickModel(id, models));
         emit aiChanged();
     });
+}
+
+// The text shown for the article, as a fingerprint: the same text, the
+// same one, from one run to the next.
+QString Backend::summarySource(qint64 id) const {
+    const int row = m_entries.find(id);
+    return row < 0 ? QString() : QString::number(qHash(m_entries.at(row).content, 0));
+}
+
+bool Backend::hasSummary(qint64 id) const {
+    return m_summaries.contains(id) && m_summarySource.value(id) == summarySource(id);
+}
+
+void Backend::dropSummaryRequests(const std::function<bool(qint64, const SummaryRequest &)> &which) {
+    bool changed = false;
+    for (auto it = m_summarizing.begin(); it != m_summarizing.end();) {
+        if (which(it.key(), it.value())) {
+            it = m_summarizing.erase(it);
+            changed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (changed)
+        emit summaryChanged();
 }
 
 QVariantMap Backend::summary() const {
@@ -2956,7 +2988,7 @@ QVariantMap Backend::summary() const {
         return {{"loading", true}};
     if (m_summaryErrors.contains(m_entryId))
         return {{"error", m_summaryErrors.value(m_entryId)}};
-    if (m_summaries.contains(m_entryId))
+    if (hasSummary(m_entryId))
         return {{"text", m_summaries.value(m_entryId)}};
     return {};
 }
@@ -2974,7 +3006,7 @@ void Backend::toggleSummary() {
         return;
     }
     m_summaryHidden.remove(id);
-    if (m_summaries.contains(id) || m_summarizing.contains(id)) {
+    if (hasSummary(id) || m_summarizing.contains(id)) {
         emit summaryChanged();
         return;
     }
@@ -2988,7 +3020,8 @@ void Backend::toggleSummary() {
 }
 
 // The article as it shows, the full text when fetched, sent to the chosen
-// provider; the answer is kept with the article, whatever is open by then.
+// provider; the answer is kept with the article, whatever is open by then,
+// unless the request was let go meanwhile.
 void Backend::summarize(qint64 id) {
     const int row = m_entries.find(id);
     if (row < 0)
@@ -3004,19 +3037,28 @@ void Backend::summarize(qint64 id) {
     const QString key = m_aiKeys.value(provider);
     const QString language = QLocale::languageToString(QLocale(m_language.isEmpty() ? QStringLiteral("en") : m_language).language());
     const QString article = Ai::article(entry.title, entry.feedTitle, entry.author, text);
-    m_summarizing.insert(id);
+    const QString source = summarySource(id);
+    const int number = ++m_summaryRequest;
+    m_summarizing.insert(id, {number, provider});
     m_summaryErrors.remove(id);
     emit summaryChanged();
-    const auto failed = [this, id](const QString &error) {
+    // Still the request asked for, and the provider still has this key.
+    const auto current = [this, id, number, provider, key] {
+        return m_summarizing.value(id).number == number && m_aiKeys.value(provider) == key;
+    };
+    const auto failed = [this, id, current](const QString &error) {
+        if (!current())
+            return;
         m_summarizing.remove(id);
         m_summaryErrors.insert(id, error);
         emit summaryChanged();
     };
-    const auto ask = [this, id, provider, key, language, article, failed, session = m_sessionNumber,
-                      user = m_configUser](const QString &model) {
+    const auto ask = [this, id, provider, key, language, article, source, current, failed](const QString &model) {
+        if (!current())
+            return;
         askAi(provider, Ai::summarize(provider, key, model, Ai::instructions(language), article), SummaryTimeout,
-              [this, id, provider, failed, session, user](const ServiceReply &reply) {
-            if (session != m_sessionNumber || user != m_configUser || !m_summarizing.contains(id))
+              [this, id, provider, source, current, failed](const ServiceReply &reply) {
+            if (!current())
                 return;
             const QString summary = reply.error.isEmpty() ? Ai::parseSummary(provider, reply.json) : QString();
             if (!reply.error.isEmpty() || summary.isEmpty()) {
@@ -3025,6 +3067,7 @@ void Backend::summarize(qint64 id) {
             }
             m_summarizing.remove(id);
             m_summaries.insert(id, summary);
+            m_summarySource.insert(id, source);
             keepArticle(id);
             emit summaryChanged();
         });
@@ -3035,8 +3078,8 @@ void Backend::summarize(qint64 id) {
     }
     // No model chosen yet (its list never came): a quick one, first.
     askAi(provider, Ai::models(provider, key), Miniflux::TransferTimeout,
-          [this, id, provider, ask, failed, session = m_sessionNumber, user = m_configUser](const ServiceReply &reply) {
-        if (session != m_sessionNumber || user != m_configUser || !m_summarizing.contains(id))
+          [this, provider, ask, failed, current](const ServiceReply &reply) {
+        if (!current())
             return;
         const QStringList models = reply.error.isEmpty() ? Ai::parseModels(provider, reply.json) : QStringList();
         if (models.isEmpty()) {
@@ -3884,6 +3927,16 @@ void Backend::clearStorage() {
     m_kept.erase(std::remove_if(m_kept.begin(), m_kept.end(), [open](const QJsonObject &article) {
                      return article.value("entry").toObject().value("id").toInteger() != open;
                  }), m_kept.end());
+    // Their TL;DRs go with them, and one on its way isn't kept again.
+    for (auto it = m_summaries.begin(); it != m_summaries.end();) {
+        if (it.key() == open) {
+            ++it;
+            continue;
+        }
+        m_summarySource.remove(it.key());
+        it = m_summaries.erase(it);
+    }
+    dropSummaryRequests([open](qint64 id, const SummaryRequest &) { return id != open; });
     // The first page kept for the start keeps its headlines, without their
     // text: opened, they wait for it as any headline does.
     QJsonArray entries = m_startList.value("entries").toArray();
@@ -4409,8 +4462,10 @@ void Backend::loadKept() {
         if (id == 0)
             continue;
         m_kept.append(article);
-        if (const QString summary = article.value("summary").toString(); !summary.isEmpty())
+        if (const QString summary = article.value("summary").toString(); !summary.isEmpty()) {
             m_summaries.insert(id, summary);
+            m_summarySource.insert(id, article.value("summaryOf").toString());
+        }
         // The full text fetched with F reads offline too, as it was shown.
         const QString full = article.value("full").toString();
         if (full.isEmpty() || m_fullContent.contains(id))
@@ -4459,8 +4514,10 @@ void Backend::keepArticle(qint64 id) {
     } else {
         return;
     }
-    if (m_summaries.contains(id))
+    if (m_summaries.contains(id)) {
         article.insert("summary", m_summaries.value(id));
+        article.insert("summaryOf", m_summarySource.value(id));
+    }
     if (m_fullContent.contains(id)) {
         article.insert("full", m_fullContent.value(id));
         article.insert("fullShown", m_fullShown.contains(id));

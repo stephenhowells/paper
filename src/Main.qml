@@ -680,7 +680,8 @@ ApplicationWindow {
     Shortcut { sequence: "Shift+C"; enabled: !win.typing && reader.hasArticle; onActivated: win.copyMarkdown() }
     Shortcut { sequence: "G, F"; enabled: !win.typing && reader.hasArticle; onActivated: win.showArticleFeed() }
     // The article's TL;DR, shown or hidden; asked for only the first time.
-    Shortcut { sequence: "T"; autoRepeat: false; enabled: !win.typing && reader.hasArticle; onActivated: backend.toggleSummary() }
+    // A page shown over the article goes, as for F: the TL;DR is the article's.
+    Shortcut { sequence: "T"; autoRepeat: false; enabled: !win.typing && reader.hasArticle; onActivated: { reader.page = ""; backend.toggleSummary() } }
     // The reader's own keys for these, set on the Integrations sheet.
     // Held down, a key saves once.
     Shortcut { objectName: "saveShortcut"; sequence: backend.saveShortcut; autoRepeat: false; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
@@ -1356,7 +1357,7 @@ ApplicationWindow {
             height: visible ? implicitHeight : 0
             text: backend.summary.text || backend.summary.loading || backend.summary.error ? qsTr("Hide TL;DR") : qsTr("Show TL;DR")
             hint: "T"
-            onTriggered: backend.toggleSummary()
+            onTriggered: { reader.page = ""; backend.toggleSummary() }
         }
         PaperMenuItem {
             text: qsTr("Copy Link")

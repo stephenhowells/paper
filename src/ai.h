@@ -32,7 +32,7 @@ QUrl server(const QString &id);
 QUrl keysPage(const QString &id);
 
 // Asks whether the key works. For all but OpenRouter it is the model list
-// too; OpenRouter's list needs no key, so its key is checked on its own.
+// too; OpenRouter's key is checked on its own, then lists the models it may use.
 Request check(const QString &id, const QString &key);
 Request models(const QString &id, const QString &key);
 // The models that can write a summary, newest first.
