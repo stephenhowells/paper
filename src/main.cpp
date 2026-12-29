@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#include <csignal>
 
 #include "backend.h"
 #include "cachednetwork.h"
@@ -41,6 +42,8 @@ int main(int argc, char *argv[]) {
         QGuiApplication app(count, arguments);
         app.setApplicationName("paper-reader");
         app.setApplicationVersion(PAPER_VERSION);
+        // An assistant that hangs up mid-answer ends the server quietly.
+        std::signal(SIGPIPE, SIG_IGN);
         McpServer server;
         server.run();
         return app.exec();

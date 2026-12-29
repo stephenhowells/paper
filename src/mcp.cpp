@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <memory>
+#include <poll.h>
 #include <unistd.h>
 
 #include "articlehtml.h"
@@ -28,6 +29,8 @@ constexpr int AnswerTimeout = 3000;
 // About fifteen thousand words: a long essay whole, a book chapter cut off.
 constexpr qsizetype TextLimit = 60000;
 constexpr int MostFound = 20;
+// A request line longer than this is dropped, not buffered without end.
+constexpr qsizetype LineLimit = 4 * 1024 * 1024;
 // The protocol versions this server speaks, the newest first.
 const QStringList Versions{QStringLiteral("2025-11-25"), QStringLiteral("2025-06-18"), QStringLiteral("2025-03-26"),
                            QStringLiteral("2024-11-05")};
@@ -42,6 +45,33 @@ QJsonObject error(const QJsonValue &id, int code, const QString &message) {
 
 const QString Off = QStringLiteral(
     "MCP is turned off in Paper. The user can turn it on with Enable MCP in Paper's menu (O).");
+// What went wrong with Miniflux, said without its address or its own
+// words, which can name the server or a proxy in front of it.
+QString minifluxProblem(const Miniflux::Reply &reply) {
+    if (reply.status == 401 || reply.status == 403)
+        return QStringLiteral("Paper's Miniflux server didn't accept its key. The user can reconnect in Paper.");
+    if (reply.status >= 400)
+        return QStringLiteral("Paper's Miniflux server answered with error %1.").arg(reply.status);
+    return QStringLiteral("Couldn't reach Paper's Miniflux server. It may be offline, or the computer may be.");
+}
+
+// An argument of the wrong type is said, never taken for its default.
+QString wrongArgument(const QJsonObject &arguments) {
+    for (const QString &name : {QStringLiteral("query"), QStringLiteral("scope")})
+        if (arguments.contains(name) && !arguments.value(name).isString())
+            return name + " is text.";
+    for (const QString &name : {QStringLiteral("limit"), QStringLiteral("id")}) {
+        if (!arguments.contains(name))
+            continue;
+        const QJsonValue value = arguments.value(name);
+        if (!value.isDouble() || value.toDouble() != double(value.toInteger()))
+            return name + " is a whole number.";
+    }
+    if (arguments.contains("limit") && (arguments.value("limit").toInt() < 1 || arguments.value("limit").toInt() > MostFound))
+        return QStringLiteral("limit is from 1 to %1.").arg(MostFound);
+    return {};
+}
+
 const QString NoKey = QStringLiteral(
     "Couldn't read Paper's Miniflux key. Paper may not be connected to a server yet, or its key is in the "
     "desktop's keyring and the keyring is locked.");
@@ -123,6 +153,7 @@ QJsonObject described(const Entry &entry, const QString &content, bool full) {
             {"starred", entry.starred},
             {"unread", entry.unread},
             {"fullText", full},
+            {"textMissing", entry.textMissing && content.isEmpty()},
             {"text", ArticleHtml::markdown(content, QUrl(entry.url))}};
 }
 
@@ -158,13 +189,15 @@ QString heading(const QJsonObject &article) {
 
 QString withText(const QString &head, const QJsonObject &article) {
     QString text = article.value("text").toString();
+    if (text.isEmpty() && article.value("textMissing").toBool())
+        return head + "\n\nPaper doesn't have this article's text yet; it is at its link.";
     if (text.isEmpty())
         return head + "\n\nThe feed sent no text for this article; it is at its link.";
     if (text.size() > TextLimit) {
         const qsizetype rest = text.size() - TextLimit;
         text = text.left(TextLimit) + QStringLiteral("\n\n[Cut off here: %1 more characters are at the link.]").arg(rest);
     }
-    return head + "\n\nThe article's text, from its feed:\n\n" + text;
+    return head + (article.value("fullText").toBool() ? "\n\nThe article's text:\n\n" : "\n\nThe article's text, from its feed:\n\n") + text;
 }
 
 QString quoted(const QString &passage) {
@@ -183,8 +216,6 @@ QString reading(const QJsonObject &answer) {
         return "Paper is open, with no article showing." + (pageLine.isEmpty() ? QString() : "\n\n" + pageLine);
     const QJsonObject article = answer.value("article").toObject();
     QString head = heading(article);
-    if (article.value("textMissing").toBool())
-        head += "\nPaper hasn't downloaded this article's text yet.";
     if (const QString selection = answer.value("selection").toString(); !selection.trimmed().isEmpty())
         head += "\n\nThe user has selected this passage:\n" + quoted(selection);
     if (const QString at = article.value("at").toString().simplified(); !at.isEmpty())
@@ -278,7 +309,12 @@ McpServer::Settings McpServer::settings() const {
     settings.user = config.value("user_id").toInteger();
     settings.server = Miniflux::normalizeServer(config.value("server").toString());
     settings.apiKey = config.value("api_key").toString();
-    if (settings.apiKey.isEmpty() && m_useKeyring && config.value("keyring").toArray().contains(QJsonValue("api_key"))) {
+    settings.keyring = config.value("keyring").toArray().contains(QJsonValue("api_key"));
+    return settings;
+}
+
+McpServer::Settings McpServer::withKey(Settings settings) const {
+    if (settings.apiKey.isEmpty() && m_useKeyring && settings.keyring) {
         // Where Paper keeps it: under the account, or the server alone for
         // a key from before accounts were known.
         const QString server = settings.server.toString();
@@ -311,24 +347,81 @@ void McpServer::read() {
     for (qsizetype end; (end = m_buffer.indexOf('\n')) >= 0;) {
         const QByteArray line = m_buffer.left(end).trimmed();
         m_buffer.remove(0, end + 1);
-        if (line.isEmpty())
-            continue;
-        QJsonParseError parse;
-        const QJsonDocument document = QJsonDocument::fromJson(line, &parse);
-        if (parse.error != QJsonParseError::NoError || !document.isObject()) {
-            write(error(QJsonValue::Null, -32700, "Parse error"));
-            continue;
-        }
-        handle(document.object(), [this](const QJsonObject &message) { write(message); });
+        if (!line.isEmpty())
+            receive(line);
+    }
+    // Too long to be a request: dropped, and the rest of it with it.
+    if (m_buffer.size() > LineLimit) {
+        m_buffer.clear();
+        m_skipping = true;
+        write(error(QJsonValue::Null, -32600, "Request too large"));
     }
 }
 
-void McpServer::write(const QJsonObject &message) {
-    const QByteArray data = QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n';
+void McpServer::receive(QByteArray line) {
+    if (m_skipping) {
+        m_skipping = false;
+        return;
+    }
+    QJsonParseError parse;
+    const QJsonDocument document = QJsonDocument::fromJson(line, &parse);
+    if (parse.error != QJsonParseError::NoError) {
+        write(error(QJsonValue::Null, -32700, "Parse error"));
+        return;
+    }
+    if (document.isObject()) {
+        handle(document.object(), [this](const QJsonObject &message) { write(message); });
+        return;
+    }
+    // A batch (protocol 2025-03-26): answered together, once every request
+    // in it has its answer; notifications in it need none.
+    const QJsonArray batch = document.array();
+    if (batch.isEmpty()) {
+        write(error(QJsonValue::Null, -32600, "Invalid Request"));
+        return;
+    }
+    struct Pending {
+        QJsonArray answers;
+        int waiting = 0;
+    };
+    auto pending = std::make_shared<Pending>();
+    pending->waiting = 1; // held until every message is handed out
+    const auto settle = [this, pending] {
+        if (--pending->waiting == 0 && !pending->answers.isEmpty())
+            write(pending->answers);
+    };
+    for (const QJsonValue &message : batch) {
+        if (!message.isObject()) {
+            pending->answers.append(error(QJsonValue::Null, -32600, "Invalid Request"));
+            continue;
+        }
+        if (!message.toObject().contains("id")) {
+            handle(message.toObject(), [](const QJsonObject &) {});
+            continue;
+        }
+        ++pending->waiting;
+        handle(message.toObject(), [pending, settle](const QJsonObject &answer) {
+            pending->answers.append(answer);
+            settle();
+        });
+    }
+    settle();
+}
+
+void McpServer::write(const QJsonValue &message) {
+    const QByteArray data = (message.isArray() ? QJsonDocument(message.toArray()) : QJsonDocument(message.toObject()))
+                                .toJson(QJsonDocument::Compact) + '\n';
     for (qsizetype at = 0; at < data.size();) {
         const ssize_t written = ::write(STDOUT_FILENO, data.constData() + at, data.size() - at);
         if (written < 0 && errno == EINTR)
             continue;
+        // An output that can't take more yet: wait for it, so the line
+        // arrives whole.
+        if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            pollfd out{STDOUT_FILENO, POLLOUT, 0};
+            if (::poll(&out, 1, 30000) > 0)
+                continue;
+        }
         if (written <= 0)
             return;
         at += written;
@@ -336,10 +429,23 @@ void McpServer::write(const QJsonObject &message) {
 }
 
 void McpServer::handle(const QJsonObject &message, const std::function<void(const QJsonObject &)> &reply) {
-    // A notification, such as notifications/initialized, needs no answer.
-    if (!message.contains("id"))
-        return;
     const QJsonValue id = message.value("id");
+    const bool request = message.contains("id");
+    // Answers to requests this server never makes are passed over.
+    if (!message.contains("method") && (message.contains("result") || message.contains("error")))
+        return;
+    // A request names a method, under JSON-RPC 2.0, with a string or
+    // whole-number id.
+    const bool validId = id.isString() || (id.isDouble() && id.toDouble() == double(id.toInteger()));
+    if (message.value("jsonrpc").toString() != "2.0" || !message.value("method").isString() || (request && !validId)
+        || (message.contains("params") && !message.value("params").isObject())) {
+        if (request || !message.contains("method"))
+            reply(error(validId ? id : QJsonValue(QJsonValue::Null), -32600, "Invalid Request"));
+        return;
+    }
+    // A notification, such as notifications/initialized, needs no answer.
+    if (!request)
+        return;
     const QString method = message.value("method").toString();
     const QJsonObject params = message.value("params").toObject();
     const auto result = [id, reply](const QJsonObject &value) {
@@ -368,6 +474,10 @@ void McpServer::handle(const QJsonObject &message, const std::function<void(cons
             reply(error(id, -32602, "Unknown tool: " + name));
             return;
         }
+        if (params.contains("arguments") && !params.value("arguments").isObject()) {
+            reply(error(id, -32602, "arguments is an object."));
+            return;
+        }
         ++m_busy;
         call(name, params.value("arguments").toObject(), [this, result](const QJsonObject &value) {
             result(value);
@@ -379,12 +489,27 @@ void McpServer::handle(const QJsonObject &message, const std::function<void(cons
     }
 }
 
-void McpServer::call(const QString &tool, const QJsonObject &arguments, const Done &done) {
+void McpServer::call(const QString &tool, const QJsonObject &arguments, const Done &answer) {
     const Settings settings = this->settings();
     if (!settings.enabled) {
-        done(toolResult(Off, true));
+        answer(toolResult(Off, true));
         return;
     }
+    if (const QString wrong = wrongArgument(arguments); !wrong.isEmpty()) {
+        answer(toolResult(wrong, true));
+        return;
+    }
+    // Turned off, or another account signed in, while the call ran: what
+    // it found goes nowhere.
+    const Done done = [this, answer, settings](const QJsonObject &result) {
+        const Settings now = this->settings();
+        if (!now.enabled)
+            answer(toolResult(Off, true));
+        else if (now.server != settings.server || now.user != settings.user)
+            answer(toolResult("Paper changed accounts meanwhile. Ask again.", true));
+        else
+            answer(result);
+    };
     if (tool == "reading_now") {
         readingNow(done);
         return;
@@ -406,24 +531,15 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, const Do
     }
     // open_article: found first, so a wrong id is said here, not in Paper.
     article(id, settings, [this, id, done](const QJsonObject &article, const QString &problem) {
-        if (!problem.isEmpty()) {
+        if (!problem.isEmpty())
             done(toolResult(problem, true));
-            return;
-        }
-        if (qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("DISPLAY")) {
-            done(toolResult("This assistant runs outside the desktop session, so it can't show Paper's window.", true));
-            return;
-        }
-        if (!launch({QStringLiteral("--open"), QString::number(id)})) {
-            done(toolResult("Couldn't start Paper.", true));
-            return;
-        }
-        done(toolResult("Opened \"" + article.value("title").toString() +
-                        "\" in Paper. Its read or unread mark is unchanged."));
+        else
+            openArticle(id, article.value("title").toString(), done);
     });
 }
 
-void McpServer::readingNow(const Done &done) {
+void McpServer::askPaper(const QJsonObject &request, const std::function<void(const QJsonObject &)> &answered,
+                         const std::function<void()> &unreachable, const Done &timedOut) {
     auto *socket = new QLocalSocket(this);
     auto finished = std::make_shared<bool>(false);
     const auto finish = [socket, finished](const std::function<void()> &then) {
@@ -433,20 +549,52 @@ void McpServer::readingNow(const Done &done) {
         socket->deleteLater();
         then();
     };
-    connect(socket, &QLocalSocket::connected, socket, [socket] { socket->write("{\"op\":\"reading\"}\n"); });
-    connect(socket, &QLocalSocket::readyRead, socket, [socket, finish, done] {
+    const QByteArray line = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
+    connect(socket, &QLocalSocket::connected, socket, [socket, line] { socket->write(line); });
+    connect(socket, &QLocalSocket::readyRead, socket, [socket, finish, answered] {
         if (!socket->canReadLine())
             return;
         const QJsonObject answer = QJsonDocument::fromJson(socket->readLine()).object();
-        finish([answer, done] { done(toolResult(reading(answer))); });
+        finish([answer, answered] { answered(answer); });
     });
-    connect(socket, &QLocalSocket::errorOccurred, socket, [this, finish, done] {
-        finish([this, done] { readingClosed(done); });
-    });
-    QTimer::singleShot(AnswerTimeout, socket, [finish, done] {
-        finish([done] { done(toolResult("Paper didn't answer in time. Try again in a moment.", true)); });
+    connect(socket, &QLocalSocket::errorOccurred, socket, [finish, unreachable] { finish(unreachable); });
+    QTimer::singleShot(AnswerTimeout, socket, [finish, timedOut] {
+        finish([timedOut] { timedOut(toolResult("Paper didn't answer in time. Try again in a moment.", true)); });
     });
     socket->connectToServer(socketPath(m_socketDir));
+}
+
+void McpServer::readingNow(const Done &done) {
+    askPaper({{"op", "reading"}}, [done](const QJsonObject &answer) { done(toolResult(reading(answer))); },
+             [this, done] { readingClosed(done); }, done);
+}
+
+// The running Paper opens it and comes forward; a closed one starts on it.
+void McpServer::openArticle(qint64 id, const QString &title, const Done &done) {
+    const QString opened = "\"" + title + "\" in Paper. Its read or unread mark is unchanged.";
+    askPaper({{"op", "open"}, {"id", id}},
+             [done, opened](const QJsonObject &answer) {
+                 done(answer.value("opened").toBool() ? toolResult("Opened " + opened)
+                                                      : toolResult("Paper couldn't open it.", true));
+             },
+             [this, id, done, opened] {
+                 if (paperRunning()) {
+                     done(toolResult("Paper is open but didn't answer. If it was updated while open, quit Paper and "
+                                     "start it again.", true));
+                     return;
+                 }
+                 if (qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && qEnvironmentVariableIsEmpty("DISPLAY")) {
+                     done(toolResult("Paper is closed, and this assistant runs outside the desktop session, so it "
+                                     "can't start Paper's window.", true));
+                     return;
+                 }
+                 if (!launch({QStringLiteral("--open"), QString::number(id)})) {
+                     done(toolResult("Couldn't start Paper.", true));
+                     return;
+                 }
+                 done(toolResult("Started Paper, opening " + opened));
+             },
+             done);
 }
 
 // Nobody answered on the MCP socket: Paper is closed, or it is a Paper
@@ -469,7 +617,8 @@ void McpServer::readingClosed(const Done &done) {
     }
     for (const QJsonObject &article : kept(settings)) {
         const Entry entry = Entry::fromJson(article.value("entry").toObject());
-        if (entry.id != open)
+        // Kept without its text, it is the server's to send.
+        if (entry.id != open || (entry.textMissing && keptContent(article).isEmpty()))
             continue;
         const QJsonObject shown = described(entry, keptContent(article), article.value("fullShown").toBool());
         done(toolResult("Paper is closed. This is the article the user had open last, which Paper opens on next time.\n\n" +
@@ -484,6 +633,8 @@ bool McpServer::paperRunning() const {
     // Paper's own socket, which a running Paper always listens on. Nothing
     // is sent, so it takes no request.
     QLocalSocket socket;
+    if (m_socketDir.isEmpty())
+        return false;
     socket.connectToServer(m_socketDir + "/paper-reader.socket");
     const bool running = socket.waitForConnected(500);
     socket.abort();
@@ -527,7 +678,8 @@ void McpServer::findArticles(const QJsonObject &arguments, const Settings &setti
         done(toolResult("scope is starred, recent or all.", true));
         return;
     }
-    if (!settings.server.isValid() || settings.apiKey.isEmpty()) {
+    const Settings keyed = withKey(settings);
+    if (!keyed.server.isValid() || keyed.apiKey.isEmpty()) {
         done(toolResult(NoKey, true));
         return;
     }
@@ -535,10 +687,10 @@ void McpServer::findArticles(const QJsonObject &arguments, const Settings &setti
     filter.starredOnly = scope == "starred";
     filter.search = query;
     filter.limit = limit;
-    m_client.setServer(settings.server.toString(), settings.apiKey);
+    m_client.setServer(keyed.server.toString(), keyed.apiKey);
     m_client.entries(filter, this, [scope, query, done](const Miniflux::Reply &reply) {
         if (!reply.ok()) {
-            done(toolResult("Couldn't search: " + reply.error, true));
+            done(toolResult("Couldn't search: " + minifluxProblem(reply), true));
             return;
         }
         QList<Entry> entries;
@@ -550,26 +702,33 @@ void McpServer::findArticles(const QJsonObject &arguments, const Settings &setti
 
 void McpServer::article(qint64 id, const Settings &settings,
                         const std::function<void(const QJsonObject &, const QString &)> &found) {
-    // Kept, it reads offline, in the version Paper shows.
+    // Kept, it reads offline, in the version Paper shows; kept without its
+    // text, the server sends it, and the copy kept stands in if it can't.
+    QJsonObject keptCopy;
     for (const QJsonObject &article : kept(settings)) {
         const Entry entry = Entry::fromJson(article.value("entry").toObject());
-        if (entry.id == id) {
-            found(described(entry, keptContent(article), article.value("fullShown").toBool()), {});
+        if (entry.id != id)
+            continue;
+        keptCopy = described(entry, keptContent(article), article.value("fullShown").toBool());
+        if (!keptCopy.value("textMissing").toBool()) {
+            found(keptCopy, {});
             return;
         }
+        break;
     }
-    if (!settings.server.isValid() || settings.apiKey.isEmpty()) {
-        found({}, NoKey);
+    const Settings keyed = withKey(settings);
+    if (!keyed.server.isValid() || keyed.apiKey.isEmpty()) {
+        found(keptCopy, keptCopy.isEmpty() ? NoKey : QString());
         return;
     }
-    m_client.setServer(settings.server.toString(), settings.apiKey);
-    m_client.entry(id, this, [id, found](const Miniflux::Reply &reply) {
+    m_client.setServer(keyed.server.toString(), keyed.apiKey);
+    m_client.entry(id, this, [id, found, keptCopy](const Miniflux::Reply &reply) {
         if (reply.status == 404) {
             found({}, QStringLiteral("No article has id %1.").arg(id));
             return;
         }
         if (!reply.ok()) {
-            found({}, "Couldn't fetch the article: " + reply.error);
+            found(keptCopy, keptCopy.isEmpty() ? "Couldn't fetch the article: " + minifluxProblem(reply) : QString());
             return;
         }
         const Entry entry = Entry::fromJson(reply.json.object());
@@ -615,14 +774,24 @@ void McpListener::update() {
                 if (!socket->canReadLine())
                     return;
                 const QJsonObject request = QJsonDocument::fromJson(socket->readLine()).object();
-                const QJsonObject answer = request.value("op").toString() == "reading"
-                                               ? reading()
-                                               : QJsonObject{{"error", "unknown op"}};
-                socket->write(QJsonDocument(answer).toJson(QJsonDocument::Compact) + '\n');
+                socket->write(QJsonDocument(answer(request)).toJson(QJsonDocument::Compact) + '\n');
                 socket->disconnectFromServer();
             });
         }
     });
+}
+
+QJsonObject McpListener::answer(const QJsonObject &request) {
+    const QString op = request.value("op").toString();
+    if (op == "reading")
+        return reading();
+    // As a second launch with --open asks: the window comes forward.
+    if (op == "open" && request.value("id").toInteger() > 0 && m_window) {
+        const bool opened = QMetaObject::invokeMethod(m_window, "handleRequest",
+                                                      QVariant(QVariantMap{{"open", request.value("id").toInteger()}}));
+        return {{"opened", opened}};
+    }
+    return {{"error", "unknown op"}};
 }
 
 QJsonObject McpListener::reading() const {

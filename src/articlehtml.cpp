@@ -521,7 +521,12 @@ ArticleHtml::Sanitized ArticleHtml::sanitize(const QString &html, const QUrl &ba
 QString ArticleHtml::markdown(const QString &html, const QUrl &base) {
     QTextDocument document;
     document.setHtml(render(sanitize(html, base), 0, [](int) { return Picture{{}, {}, true}; }));
-    return document.toMarkdown(QTextDocument::MarkdownDialectGitHub).trimmed();
+    QString text = document.toMarkdown(QTextDocument::MarkdownDialectGitHub).trimmed();
+    // Paper's own links within the article mean nothing outside it: a
+    // footnote stays its mark in brackets, a link to a section its words.
+    static const QRegularExpression note(QStringLiteral("\\[([^\\]]*)\\]\\(note:\\d+\\)"));
+    static const QRegularExpression section(QStringLiteral("\\[([^\\]]*)\\]\\(section:\\d+\\)"));
+    return text.replace(note, QStringLiteral("[\\1]")).replace(section, QStringLiteral("\\1"));
 }
 
 QString ArticleHtml::render(const Sanitized &article, int maxWidth, const std::function<Picture(int)> &picture) {

@@ -3090,18 +3090,36 @@ private slots:
         std::tie(text, failed) = tool("get_article", {{"id", 99999}});
         QVERIFY(failed && text.contains("No article has id 99999."));
 
-        // Opened by starting `paper-reader --open`, which Paper takes as
-        // it takes any launch, leaving the article unread.
-        const QByteArray display = qgetenv("WAYLAND_DISPLAY");
-        qputenv("WAYLAND_DISPLAY", "wayland-test");
+        // Opened by the running Paper, as it takes any launch, leaving the
+        // article unread; nothing is started.
         std::tie(text, failed) = tool("open_article", {{"id", 106}});
-        qputenv("WAYLAND_DISPLAY", display);
-        QVERIFY(!failed);
-        QCOMPARE(launched, (QStringList{"--open", "106"}));
-        QMetaObject::invokeMethod(w->window, "handleRequest", QVariant(QVariantMap{{"open", 106}}));
+        QVERIFY2(!failed && text.startsWith("Opened \"Low Orbit article 2\""), qPrintable(text));
+        QVERIFY(launched.isEmpty());
         QTRY_COMPARE(backend.article().value("id").toLongLong(), qint64(106));
         QVERIFY(backend.article().value("unread").toBool());
         QCOMPARE(server.find(106)->value("status").toString(), QString("unread"));
+
+        // Arguments of the wrong kind are said, not taken for defaults; a
+        // message that isn't a request is refused; a batch is answered whole.
+        std::tie(text, failed) = tool("find_articles", {{"query", 42}});
+        QVERIFY(failed && text == "query is text.");
+        std::tie(text, failed) = tool("find_articles", {{"limit", 0}});
+        QVERIFY(failed && text.startsWith("limit is from 1"));
+        QJsonObject refused;
+        mcp.handle({{"jsonrpc", "1.0"}, {"id", 77}, {"method", "ping"}}, [&refused](const QJsonObject &m) { refused = m; });
+        QCOMPARE(refused.value("error").toObject().value("code").toInt(), -32600);
+        // A server that can't be reached is said without its address.
+        const QString config = dir.filePath("config.json");
+        QFile configFile(config);
+        QVERIFY(configFile.open(QIODevice::ReadOnly));
+        const QJsonObject settings = QJsonDocument::fromJson(configFile.readAll()).object();
+        configFile.close();
+        QJsonObject elsewhere = settings;
+        elsewhere.insert("server", "http://unreachable.invalid");
+        write(config, QJsonDocument(elsewhere).toJson());
+        std::tie(text, failed) = tool("find_articles", {{"scope", "all"}});
+        write(config, QJsonDocument(settings).toJson());
+        QVERIFY2(failed && text.startsWith("Couldn't search") && !text.contains("unreachable.invalid"), qPrintable(text));
 
         // Off, nothing is answered, and Paper stops listening.
         // Each change is confirmed, as a copy is.
@@ -3122,6 +3140,13 @@ private slots:
         std::tie(text, failed) = tool("reading_now");
         QVERIFY(!failed);
         QVERIFY2(text.startsWith("Paper is closed.") && text.contains("# Low Orbit article 2\n"), qPrintable(text));
+        // Closed, it is started on the article, by `paper-reader --open`.
+        const QByteArray display = qgetenv("WAYLAND_DISPLAY");
+        qputenv("WAYLAND_DISPLAY", "wayland-test");
+        std::tie(text, failed) = tool("open_article", {{"id", 106}});
+        qputenv("WAYLAND_DISPLAY", display);
+        QVERIFY2(!failed && text.startsWith("Started Paper"), qPrintable(text));
+        QCOMPARE(launched, (QStringList{"--open", "106"}));
     }
 
     // The real window, against the fake server: the keyboard reads, marks,

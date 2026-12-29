@@ -4377,15 +4377,19 @@ QJsonObject Backend::readingNow() const {
             {"at", place(entry.id).value("words").toString()}};
 }
 
+// Saved first: the settings are what `paper-reader --mcp` asks, so a
+// switch that couldn't be saved stays as it was.
 void Backend::setMcpEnabled(bool on) {
     if (on == m_mcpEnabled)
         return;
+    if (const QString error = saveConfig({{"mcp", on ? QJsonValue(true) : QJsonValue()}}); !error.isEmpty()) {
+        emit mcpEnabledChanged();
+        emit notice(error, true);
+        return;
+    }
     m_mcpEnabled = on;
     emit mcpEnabledChanged();
-    if (const QString error = saveConfig({{"mcp", on ? QJsonValue(true) : QJsonValue()}}); !error.isEmpty())
-        emit notice(error, true);
-    else
-        emit notice(on ? tr("MCP enabled.") : tr("MCP disabled."), false);
+    emit notice(on ? tr("MCP enabled.") : tr("MCP disabled."), false);
 }
 
 bool Backend::retrace(int step) {

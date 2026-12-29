@@ -45,20 +45,32 @@ private:
         QUrl server;
         QString apiKey;
         qint64 user = 0;
+        // The key is in the keyring, for withKey to read.
+        bool keyring = false;
     };
     using Done = std::function<void(const QJsonObject &)>;
 
+    // The settings, without the key: reading it may wait on the keyring,
+    // so withKey reads it only for a call that goes to the server.
     Settings settings() const;
+    Settings withKey(Settings settings) const;
     void call(const QString &tool, const QJsonObject &arguments, const Done &done);
+    // One request to the running Paper on its MCP socket: its answer, or
+    // unreachable when no Paper listens there.
+    void askPaper(const QJsonObject &request, const std::function<void(const QJsonObject &)> &answered,
+                  const std::function<void()> &unreachable, const Done &timedOut);
     void readingNow(const Done &done);
+    void openArticle(qint64 id, const QString &title, const Done &done);
     void readingClosed(const Done &done);
     void findArticles(const QJsonObject &arguments, const Settings &settings, const Done &done);
     // The article by id: the copy Paper keeps, or the server's.
     void article(qint64 id, const Settings &settings, const std::function<void(const QJsonObject &, const QString &)> &found);
     QList<QJsonObject> kept(const Settings &settings) const;
     bool paperRunning() const;
-    void write(const QJsonObject &message);
+    void write(const QJsonValue &message);
     void read();
+    // A line from the assistant: one message, or a batch of them.
+    void receive(QByteArray line);
 
     QString m_configFile;
     QString m_cacheDir;
@@ -67,6 +79,8 @@ private:
     Miniflux m_client;
     QSocketNotifier *m_input = nullptr;
     QByteArray m_buffer;
+    // The end of a line too long to take is still to come.
+    bool m_skipping = false;
     int m_busy = 0;
     bool m_closed = false;
 };
@@ -83,6 +97,8 @@ public:
 
     // What Paper has open, as the MCP server asks for it.
     QJsonObject reading() const;
+    // A request from the MCP server: what is open, or an article to open.
+    QJsonObject answer(const QJsonObject &request);
 
 private:
     void update();
