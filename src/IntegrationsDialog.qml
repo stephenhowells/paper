@@ -455,7 +455,10 @@ Dialog {
                                     visible: provider.connected
                                     model: provider.modelData.models
                                     currentIndex: Math.max(0, provider.modelData.models.indexOf(provider.modelData.model))
-                                    displayText: provider.modelData.model !== "" ? qsTr("Model: %1").arg(provider.modelData.model) : qsTr("Model: loading…")
+                                    // In a narrow column the name alone: the provider is just above.
+                                    displayText: provider.modelData.model === "" ? qsTr("Model: loading…")
+                                               : rows.column < dialog.ui * 25 ? provider.modelData.model
+                                               : qsTr("Model: %1").arg(provider.modelData.model)
                                     Material.roundedScale: theme.corner
                                     Accessible.name: qsTr("%1 model").arg(provider.modelData.name)
                                     background: Rectangle {
@@ -477,11 +480,15 @@ Dialog {
                                         contentItem: Label {
                                             text: modelOption.modelData
                                             textFormat: Text.PlainText
-                                            elide: Text.ElideRight
+                                            // Variants differ at the end, such as a date.
+                                            elide: Text.ElideMiddle
                                             horizontalAlignment: Text.AlignLeft
                                             verticalAlignment: Text.AlignVCenter
                                         }
                                     }
+                                    // Wide enough to tell the models apart, however narrow the box.
+                                    popup.width: Math.max(modelBox.width, Math.round(dialog.ui * 19))
+                                    popup.x: dialog.rightToLeft ? modelBox.width - popup.width : 0
                                     popup.background: Rectangle {
                                         color: theme.background
                                         border.color: theme.colors.selection

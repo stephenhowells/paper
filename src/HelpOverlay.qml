@@ -21,7 +21,8 @@ Popup {
     // even that can't fit.
     readonly property real room: (parent ? parent.width : 1280) - ui * 2
     readonly property real tallest: (parent ? parent.height : 800) - ui * 2
-    readonly property bool narrow: room < ui * 56
+    // Compact too in a short window, so widening it never starts a scroll.
+    readonly property bool narrow: room < ui * 56 || tallest < ui * 58
     padding: Math.round(ui * (narrow ? 1.4 : 2))
     readonly property int gap: Math.round(ui * (narrow ? 1.6 : 2.8))
     readonly property int rowSpacing: Math.round(ui * (narrow ? 0.35 : 0.5))
