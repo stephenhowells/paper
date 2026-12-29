@@ -248,7 +248,7 @@
       <div class="actions">
         <a class="btn solid" href="#install">Install Paper</a>
         <a class="btn" href="https://github.com/stephenhowells/paper">Source on GitHub</a>
-        <span class="note">1.3.1 · MIT</span>
+        <span class="note">1.4.0 · MIT</span>
       </div>
     </div>
   </section>
@@ -289,14 +289,14 @@
     </article>
   </div>
 
-  <aside class="stop-press" aria-labelledby="new13">
-    <h3 id="new13">New in 1.3</h3>
+  <aside class="stop-press" aria-labelledby="new14">
+    <h3 id="new14">New in 1.4</h3>
     <ul>
-      <li>Paper is an MCP server, for Claude Code, Amp, Codex and OpenCode</li>
-      <li>Your assistant sees the article open and the passage you selected</li>
-      <li>It finds what you starred or read lately, and opens it in Paper</li>
-      <li>Off until you choose <em>Enable MCP</em> in the menu</li>
-      <li><code>paper-reader --open</code> opens any article by its id</li>
+      <li><kbd>T</kbd> writes a TL;DR of the article, under its byline</li>
+      <li>From Claude, OpenAI, Gemini or OpenRouter, with your own key</li>
+      <li>Nothing is sent until you press <kbd>T</kbd>, and each TL;DR is kept</li>
+      <li>Written in Paper's language, from the full text when it's fetched</li>
+      <li>Steadier MCP answers, with your server's address kept out of them</li>
     </ul>
   </aside>
 
@@ -417,7 +417,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
 sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><button type="button">Copy</button></div></li>
           <li><h4>Install the release</h4>
             <p>pacman downloads the package with its detached signature, <code>.pkg.tar.zst.sig</code>, and checks one against the other. Updates don't arrive by themselves this way; install each new release the same way, or use the repository.</p>
-            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v1.3.1/paper-reader-1.3.1-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
+            <div class="cmd"><pre>sudo pacman -U https://github.com/stephenhowells/paper/releases/download/v1.4.0/paper-reader-1.4.0-1-x86_64.pkg.tar.zst</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
 
@@ -425,7 +425,7 @@ sudo pacman-key --lsign-key 174AA6DCB5379369E06C7C2E8405ADB7585F8EC9</pre><butto
         <ol class="steps">
           <li><h4>Build the release yourself</h4>
             <p>This builds the tagged release with the same recipe the AUR will use, runs its tests, and installs the package. It needs <code>base-devel</code> and <code>git</code>.</p>
-            <div class="cmd"><pre>git clone --branch v1.3.1 https://github.com/stephenhowells/paper
+            <div class="cmd"><pre>git clone --branch v1.4.0 https://github.com/stephenhowells/paper
 cd paper/packaging/aur &amp;&amp; makepkg -si</pre><button type="button">Copy</button></div></li>
         </ol>
       </div>
