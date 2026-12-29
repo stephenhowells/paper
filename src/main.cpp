@@ -150,6 +150,8 @@ int main(int argc, char *argv[]) {
     engine.setNetworkAccessManagerFactory(&thumbnails);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::retranslate);
+    backend.setLanguage(translator.language());
+    QObject::connect(&translator, &Translator::changed, &backend, [&] { backend.setLanguage(translator.language()); });
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);

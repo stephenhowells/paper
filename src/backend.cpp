@@ -54,6 +54,8 @@ constexpr qsizetype ArticlePictureBytes = 384LL * 1024 * 1024;
 constexpr int PrefetchParallel = 3;
 // Feeds refreshed at once: enough to be quick, few enough to be polite.
 constexpr int RefreshParallel = 4;
+// A TL;DR of a long article can take a model a while to write.
+constexpr int SummaryTimeout = 120000;
 // Ids asked for, and marked, at a time by Mark All in a filtered list.
 constexpr int IdsPage = 10000;
 // How long a Mark as Read can be taken back, in ms.
@@ -165,8 +167,10 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         QFile::setPermissions(m_cacheDir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     // The list's header shows its source's count.
     connect(&m_sources, &SourceModel::dataChanged, this, &Backend::listChanged);
-    // Whether the article open is being fetched in full changes with it.
+    // Whether the article open is being fetched in full changes with it,
+    // and so does its summary.
     connect(this, &Backend::articleChanged, this, &Backend::fetchingContentChanged);
+    connect(this, &Backend::articleChanged, this, &Backend::summaryChanged);
     connect(&m_sources, &SourceModel::modelReset, this, &Backend::listChanged);
     if (m_picker) {
         connect(m_picker, &FilePicker::failed, this, [this](const QString &message) { emit notice(message, true); });
@@ -224,6 +228,21 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
             else if (m_keyringKeys.contains(key))
                 m_unavailable.insert(id); // in a keyring that isn't open
         }
+        // AI providers' keys, kept as the services' tokens are.
+        for (const QString &id : Ai::providers()) {
+            const QString key = "ai_" + id + "_key";
+            const QString secret = loadSecret(config, key, account);
+            if (!secret.isEmpty())
+                m_aiKeys.insert(id, secret);
+            else if (m_keyringKeys.contains(key))
+                m_aiUnavailable.insert(id);
+        }
+        const QJsonObject ai = config.value("ai").toObject();
+        m_aiProvider = ai.value("provider").toString();
+        const QJsonObject models = ai.value("models").toObject();
+        for (auto it = models.begin(); it != models.end(); ++it)
+            if (Ai::isProvider(it.key()) && !it.value().toString().isEmpty())
+                m_aiModels.insert(it.key(), it.value().toString());
         m_saveTarget = config.value("save_target").toString();
         // Paper 0.3 knew only Reader: a token kept then stays where W saves.
         if (m_saveTarget.isEmpty() && !m_tokens.isEmpty())
@@ -393,12 +412,15 @@ QJsonObject Backend::accountChanges(QSet<QString> &keys, QList<QPair<QString, QS
                         {"raindrop_collection", QJsonValue::Null}};
     // Integrations belong to the account that connected them: another one's
     // private feeds never go to its library.
-    for (const QString &id : {QStringLiteral("reader"), QStringLiteral("raindrop")}) {
-        const QString key = tokenKey(id);
+    QStringList secrets{tokenKey("reader"), tokenKey("raindrop")};
+    for (const QString &id : Ai::providers())
+        secrets << "ai_" + id + "_key";
+    for (const QString &key : std::as_const(secrets)) {
         changes.insert(key, QJsonValue::Null);
         if (keys.remove(key) || m_useKeyring)
             retire.append({keyringAccount(key), key});
     }
+    changes.insert("ai", QJsonValue::Null);
     return changes;
 }
 
@@ -433,6 +455,18 @@ void Backend::forgetAccount() {
     // A token check still on its way was for that account.
     ++m_serviceRequest;
     const bool hadServices = !m_tokens.isEmpty() || !m_saveTarget.isEmpty() || !m_unavailable.isEmpty();
+    if (!m_aiKeys.isEmpty() || !m_aiUnavailable.isEmpty() || !m_aiModels.isEmpty()) {
+        m_aiKeys.clear();
+        m_aiUnavailable.clear();
+        m_aiModels.clear();
+        m_aiModelLists.clear();
+        m_aiProvider.clear();
+        emit aiChanged();
+    }
+    m_summaries.clear();
+    m_summaryHidden.clear();
+    m_summaryErrors.clear();
+    m_summarizing.clear();
     m_tokens.clear();
     m_unavailable.clear();
     m_saveTarget.clear();
@@ -2603,6 +2637,8 @@ QString Backend::saveTargetName() const {
 }
 
 int Backend::connectService(const QString &id, const QString &token) {
+    if (Ai::isProvider(id))
+        return connectAi(id, token.trimmed());
     const int request = ++m_serviceRequest;
     const QString key = token.trimmed();
     if (id != "reader" && id != "raindrop")
@@ -2661,6 +2697,10 @@ void Backend::cancelServiceConnect() {
 // Written first, then out of the keyring. Saving goes on to the other
 // one, if it's connected, and stays there.
 void Backend::disconnectService(const QString &id) {
+    if (Ai::isProvider(id)) {
+        disconnectAi(id);
+        return;
+    }
     if (!m_tokens.contains(id) && !m_unavailable.contains(id))
         return;
     ++m_serviceRequest;
@@ -2701,6 +2741,312 @@ void Backend::setSaveTarget(const QString &id) {
     }
     m_saveTarget = id;
     emit servicesChanged();
+}
+
+// AI providers: keys kept like the services' tokens, the one T uses, and
+// each one's model, chosen from what the key offers.
+
+QString Backend::activeAi() const {
+    if (m_aiKeys.contains(m_aiProvider))
+        return m_aiProvider;
+    // One chosen but locked in the keyring isn't swapped for another.
+    return m_aiProvider.isEmpty() && m_aiKeys.size() == 1 ? m_aiKeys.begin().key() : QString();
+}
+
+QVariantList Backend::aiProviders() const {
+    QVariantList list;
+    const QString active = activeAi();
+    for (const QString &id : Ai::providers()) {
+        const QString model = m_aiModels.value(id);
+        QStringList models = m_aiModelLists.value(id);
+        if (!model.isEmpty() && !models.contains(model))
+            models.prepend(model);
+        list.append(QVariantMap{{"id", id},
+                                {"name", Ai::name(id)},
+                                {"connected", m_aiKeys.contains(id)},
+                                {"unavailable", m_aiUnavailable.contains(id)},
+                                {"active", id == active},
+                                {"model", model},
+                                {"models", models},
+                                {"keysPage", Ai::keysPage(id).toString()}});
+    }
+    return list;
+}
+
+QJsonValue Backend::aiConfig(const QString &provider, const QHash<QString, QString> &models) const {
+    QJsonObject chosen;
+    for (auto it = models.begin(); it != models.end(); ++it)
+        chosen.insert(it.key(), it.value());
+    if (provider.isEmpty() && chosen.isEmpty())
+        return QJsonValue();
+    QJsonObject ai{{"models", chosen}};
+    if (!provider.isEmpty())
+        ai.insert("provider", provider);
+    return ai;
+}
+
+void Backend::askAi(const QString &id, const Ai::Request &call, int timeout, std::function<void(const ServiceReply &)> done) {
+    const QUrl server = m_serviceServers.value(id, Ai::server(id));
+    QUrl url = server;
+    const qsizetype query = call.path.indexOf('?');
+    url.setPath(server.path() + call.path.left(query));
+    if (query >= 0)
+        url.setQuery(call.path.mid(query + 1));
+    QNetworkRequest request(url);
+    request.setTransferTimeout(timeout);
+    for (const auto &[name, value] : call.headers)
+        request.setRawHeader(name, value);
+    // The key is the provider's alone: never carried to another host.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    QNetworkReply *reply = m_serviceNetwork.sendCustomRequest(request, call.verb, call.body);
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    connect(reply, &QNetworkReply::finished, this, [reply, id, done = std::move(done)] {
+        ServiceReply result;
+        result.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        result.json = QJsonDocument::fromJson(reply->readAll());
+        const QString name = Ai::name(id);
+        result.timedOut = reply->error() == QNetworkReply::OperationCanceledError;
+        if (result.status == 401 || result.status == 403)
+            result.error = tr("%1 didn't accept the key.").arg(name);
+        else if (result.status == 429)
+            result.error = tr("%1 asked for a moment's rest. Try again shortly.").arg(name);
+        else if (result.timedOut)
+            result.error = tr("%1 took too long to answer.").arg(name);
+        else if (result.status == 0 || reply->error() != QNetworkReply::NoError) {
+            const QString message = Ai::errorMessage(result.json);
+            result.error = !message.isEmpty() ? tr("%1: %2").arg(name, message)
+                           : result.status ? tr("%1 answered %2.").arg(name).arg(result.status)
+                                           : tr("Couldn't reach %1.").arg(name);
+        }
+        done(result);
+    });
+}
+
+// The key is checked before it's kept; for all but OpenRouter the check
+// brings the models too, and a quick one is chosen from them.
+int Backend::connectAi(const QString &id, const QString &key) {
+    const int request = ++m_serviceRequest;
+    askAi(id, Ai::check(id, key), Miniflux::TransferTimeout,
+          [this, id, request, key, session = m_sessionNumber, user = m_configUser](const ServiceReply &reply) {
+        if (request != m_serviceRequest || session != m_sessionNumber || user != m_configUser)
+            return;
+        if (!reply.error.isEmpty() || reply.status != 200) {
+            emit serviceConnectFinished(request, !reply.error.isEmpty() ? reply.error
+                                                 : tr("%1 answered %2.").arg(Ai::name(id)).arg(reply.status));
+            return;
+        }
+        const QStringList models = id == "openrouter" ? QStringList() : Ai::parseModels(id, reply.json);
+        QHash<QString, QString> chosen = m_aiModels;
+        if (!models.isEmpty() && !models.contains(chosen.value(id)))
+            chosen.insert(id, Ai::pickModel(id, models));
+        // With none chosen, the first one connected is the one T uses.
+        const QString provider = m_aiKeys.contains(m_aiProvider) || m_aiUnavailable.contains(m_aiProvider) ? m_aiProvider : id;
+        const QString config = "ai_" + id + "_key";
+        QSet<QString> keys = m_keyringKeys;
+        QJsonObject changes;
+        QString previous;
+        const bool staged = stageSecret(config, key, keyringAccount(config), keys, changes, &previous);
+        changes.insert("keyring", keyringList(keys));
+        changes.insert("ai", aiConfig(provider, chosen));
+        if (const QString saved = saveConfig(changes); !saved.isEmpty()) {
+            if (staged)
+                unstageSecret(config, keyringAccount(config), previous);
+            emit serviceConnectFinished(request, saved);
+            return;
+        }
+        m_keyringKeys = keys;
+        m_aiUnavailable.remove(id);
+        m_aiKeys.insert(id, key);
+        m_aiProvider = provider;
+        m_aiModels = chosen;
+        if (!models.isEmpty())
+            m_aiModelLists.insert(id, models);
+        emit aiChanged();
+        emit serviceConnectFinished(request, {});
+        emit notice(tr("%1 is connected.").arg(Ai::name(id)), false);
+        if (id == "openrouter")
+            loadAiModels(id);
+    });
+    return request;
+}
+
+// T goes on to another one connected, if there is one.
+void Backend::disconnectAi(const QString &id) {
+    if (!m_aiKeys.contains(id) && !m_aiUnavailable.contains(id))
+        return;
+    ++m_serviceRequest;
+    const QString config = "ai_" + id + "_key";
+    QSet<QString> keys = m_keyringKeys;
+    const bool inKeyring = keys.remove(config);
+    QHash<QString, QString> chosen = m_aiModels;
+    chosen.remove(id);
+    QString provider = m_aiProvider;
+    if (provider == id || provider.isEmpty()) {
+        provider.clear();
+        for (const QString &other : Ai::providers())
+            if (other != id && m_aiKeys.contains(other)) {
+                provider = other;
+                break;
+            }
+    }
+    QJsonObject changes{{config, QJsonValue::Null}, {"keyring", keyringList(keys)}, {"ai", aiConfig(provider, chosen)}};
+    if (const QString error = saveConfig(changes); !error.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    if (inKeyring || m_useKeyring)
+        Keyring::remove(keyringAccount(config), config);
+    m_keyringKeys = keys;
+    m_aiKeys.remove(id);
+    m_aiUnavailable.remove(id);
+    m_aiModelLists.remove(id);
+    m_aiModels = chosen;
+    m_aiProvider = provider;
+    emit aiChanged();
+}
+
+void Backend::setAiProvider(const QString &id) {
+    if (!m_aiKeys.contains(id) || id == activeAi())
+        return;
+    if (const QString error = saveConfig({{"ai", aiConfig(id, m_aiModels)}}); !error.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    m_aiProvider = id;
+    emit aiChanged();
+}
+
+void Backend::setAiModel(const QString &id, const QString &model) {
+    if (!m_aiKeys.contains(id) || model.isEmpty() || m_aiModels.value(id) == model)
+        return;
+    QHash<QString, QString> chosen = m_aiModels;
+    chosen.insert(id, model);
+    if (const QString error = saveConfig({{"ai", aiConfig(m_aiProvider, chosen)}}); !error.isEmpty()) {
+        emit notice(error, true);
+        return;
+    }
+    m_aiModels = chosen;
+    emit aiChanged();
+}
+
+// A list that fails keeps the last one; with no model chosen yet, a
+// quick one from the new list is.
+void Backend::loadAiModels(const QString &id) {
+    const QString key = m_aiKeys.value(id);
+    if (key.isEmpty())
+        return;
+    askAi(id, Ai::models(id, key), Miniflux::TransferTimeout,
+          [this, id, key, session = m_sessionNumber, user = m_configUser](const ServiceReply &reply) {
+        if (session != m_sessionNumber || user != m_configUser || m_aiKeys.value(id) != key)
+            return;
+        const QStringList models = reply.error.isEmpty() ? Ai::parseModels(id, reply.json) : QStringList();
+        if (models.isEmpty())
+            return;
+        m_aiModelLists.insert(id, models);
+        if (m_aiModels.value(id).isEmpty())
+            setAiModel(id, Ai::pickModel(id, models));
+        emit aiChanged();
+    });
+}
+
+QVariantMap Backend::summary() const {
+    if (m_entryIndex < 0 || m_summaryHidden.contains(m_entryId))
+        return {};
+    if (m_summarizing.contains(m_entryId))
+        return {{"loading", true}};
+    if (m_summaryErrors.contains(m_entryId))
+        return {{"error", m_summaryErrors.value(m_entryId)}};
+    if (m_summaries.contains(m_entryId))
+        return {{"text", m_summaries.value(m_entryId)}};
+    return {};
+}
+
+// Hides the TL;DR showing; shows one kept, or one on its way, again;
+// and only otherwise asks for one.
+void Backend::toggleSummary() {
+    if (m_entryIndex < 0)
+        return;
+    const qint64 id = m_entryId;
+    if (!summary().isEmpty()) {
+        m_summaryHidden.insert(id);
+        m_summaryErrors.remove(id);
+        emit summaryChanged();
+        return;
+    }
+    m_summaryHidden.remove(id);
+    if (m_summaries.contains(id) || m_summarizing.contains(id)) {
+        emit summaryChanged();
+        return;
+    }
+    if (!canSummarize()) {
+        emit notice(m_aiUnavailable.isEmpty() ? tr("Connect an AI provider under Integrations for a TL;DR.")
+                                              : tr("Unlock the keyring for a TL;DR."),
+                    true);
+        return;
+    }
+    summarize(id);
+}
+
+// The article as it shows, the full text when fetched, sent to the chosen
+// provider; the answer is kept with the article, whatever is open by then.
+void Backend::summarize(qint64 id) {
+    const int row = m_entries.find(id);
+    if (row < 0)
+        return;
+    const Entry &entry = m_entries.at(row);
+    const QString text = ArticleHtml::markdown(entry.content, QUrl(entry.url)).trimmed();
+    if (text.isEmpty()) {
+        m_summaryErrors.insert(id, tr("This article has no text to summarize."));
+        emit summaryChanged();
+        return;
+    }
+    const QString provider = activeAi();
+    const QString key = m_aiKeys.value(provider);
+    const QString language = QLocale::languageToString(QLocale(m_language.isEmpty() ? QStringLiteral("en") : m_language).language());
+    const QString article = Ai::article(entry.title, entry.feedTitle, entry.author, text);
+    m_summarizing.insert(id);
+    m_summaryErrors.remove(id);
+    emit summaryChanged();
+    const auto failed = [this, id](const QString &error) {
+        m_summarizing.remove(id);
+        m_summaryErrors.insert(id, error);
+        emit summaryChanged();
+    };
+    const auto ask = [this, id, provider, key, language, article, failed, session = m_sessionNumber,
+                      user = m_configUser](const QString &model) {
+        askAi(provider, Ai::summarize(provider, key, model, Ai::instructions(language), article), SummaryTimeout,
+              [this, id, provider, failed, session, user](const ServiceReply &reply) {
+            if (session != m_sessionNumber || user != m_configUser || !m_summarizing.contains(id))
+                return;
+            const QString summary = reply.error.isEmpty() ? Ai::parseSummary(provider, reply.json) : QString();
+            if (!reply.error.isEmpty() || summary.isEmpty()) {
+                failed(!reply.error.isEmpty() ? reply.error : tr("%1 sent back no summary.").arg(Ai::name(provider)));
+                return;
+            }
+            m_summarizing.remove(id);
+            m_summaries.insert(id, summary);
+            keepArticle(id);
+            emit summaryChanged();
+        });
+    };
+    if (const QString model = m_aiModels.value(provider); !model.isEmpty()) {
+        ask(model);
+        return;
+    }
+    // No model chosen yet (its list never came): a quick one, first.
+    askAi(provider, Ai::models(provider, key), Miniflux::TransferTimeout,
+          [this, id, provider, ask, failed, session = m_sessionNumber, user = m_configUser](const ServiceReply &reply) {
+        if (session != m_sessionNumber || user != m_configUser || !m_summarizing.contains(id))
+            return;
+        const QStringList models = reply.error.isEmpty() ? Ai::parseModels(provider, reply.json) : QStringList();
+        if (models.isEmpty()) {
+            failed(!reply.error.isEmpty() ? reply.error : tr("%1 offered no model to write with.").arg(Ai::name(provider)));
+            return;
+        }
+        m_aiModelLists.insert(provider, models);
+        setAiModel(provider, Ai::pickModel(provider, models));
+        ask(m_aiModels.value(provider, Ai::pickModel(provider, models)));
+    });
 }
 
 // Shift with a symbol is the symbol itself (Shift+/ types ?), so either
@@ -4063,6 +4409,8 @@ void Backend::loadKept() {
         if (id == 0)
             continue;
         m_kept.append(article);
+        if (const QString summary = article.value("summary").toString(); !summary.isEmpty())
+            m_summaries.insert(id, summary);
         // The full text fetched with F reads offline too, as it was shown.
         const QString full = article.value("full").toString();
         if (full.isEmpty() || m_fullContent.contains(id))
@@ -4111,6 +4459,8 @@ void Backend::keepArticle(qint64 id) {
     } else {
         return;
     }
+    if (m_summaries.contains(id))
+        article.insert("summary", m_summaries.value(id));
     if (m_fullContent.contains(id)) {
         article.insert("full", m_fullContent.value(id));
         article.insert("fullShown", m_fullShown.contains(id));

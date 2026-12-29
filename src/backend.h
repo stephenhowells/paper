@@ -14,6 +14,7 @@
 #include <QVariantMap>
 
 #include "articlehtml.h"
+#include "ai.h"
 #include "articleimages.h"
 #include "filepicker.h"
 #include "miniflux.h"
@@ -51,6 +52,13 @@ class Backend : public QObject {
     Q_PROPERTY(QString pickShortcut READ pickShortcut NOTIFY shortcutsChanged)
     // Raindrop's collections, as last fetched: {id, title}.
     Q_PROPERTY(QVariantList raindropCollections READ raindropCollections NOTIFY raindropCollectionsChanged)
+    // The AI providers a TL;DR can come from, each {id, name, connected,
+    // active, model, models, unavailable}; and whether T can summarize.
+    Q_PROPERTY(QVariantList aiProviders READ aiProviders NOTIFY aiChanged)
+    Q_PROPERTY(bool canSummarize READ canSummarize NOTIFY aiChanged)
+    // The open article's TL;DR: {text, loading, error}, empty when there is
+    // none to show.
+    Q_PROPERTY(QVariantMap summary READ summary NOTIFY summaryChanged)
 
     Q_PROPERTY(SourceModel *sources READ sources CONSTANT)
     Q_PROPERTY(int sourceIndex READ sourceIndex NOTIFY listChanged)
@@ -345,6 +353,19 @@ public:
     Q_INVOKABLE void cancelServiceConnect();
     // Which service W saves to.
     Q_INVOKABLE void setSaveTarget(const QString &id);
+    // AI providers, connected with connectService and an API key like a
+    // service; the one T uses, and each one's model.
+    QVariantList aiProviders() const;
+    bool canSummarize() const { return !activeAi().isEmpty(); }
+    Q_INVOKABLE void setAiProvider(const QString &id);
+    Q_INVOKABLE void setAiModel(const QString &id, const QString &model);
+    // Asks a connected provider for its models again, for the choice.
+    Q_INVOKABLE void loadAiModels(const QString &id);
+    // T: the open article's TL;DR shown, hidden again, or asked for.
+    QVariantMap summary() const;
+    Q_INVOKABLE void toggleSummary();
+    // The language code TL;DRs are written in ("da"), as Omarchy has it.
+    void setLanguage(const QString &code) { m_language = code; }
     QString saveShortcut() const { return m_saveShortcut; }
     QString pickShortcut() const { return m_pickShortcut; }
     // A key press as a shortcut, or empty when it can't be one: a letter,
@@ -393,6 +414,8 @@ signals:
     void categoryCreated(int request, qint64 id, const QString &error);
     void categoryRenamed(int request, const QString &error);
     void servicesChanged();
+    void aiChanged();
+    void summaryChanged();
     void shortcutsChanged();
     void raindropCollectionsChanged();
     void serviceConnectFinished(int request, const QString &error);
@@ -757,6 +780,27 @@ private:
     // Articles opened, newest first, with their full text when fetched:
     // what stays readable offline and what Recently opened lists.
     QList<QJsonObject> m_kept;
+    // AI: each connected provider's key, the one chosen, each one's model
+    // and the models it offers; providers whose key is in a locked keyring.
+    QHash<QString, QString> m_aiKeys;
+    QSet<QString> m_aiUnavailable;
+    QString m_aiProvider;
+    QHash<QString, QString> m_aiModels;
+    QHash<QString, QStringList> m_aiModelLists;
+    QString activeAi() const;
+    int connectAi(const QString &id, const QString &key);
+    void disconnectAi(const QString &id);
+    QJsonValue aiConfig(const QString &provider, const QHash<QString, QString> &models) const;
+    void askAi(const QString &id, const Ai::Request &request, int timeout, std::function<void(const ServiceReply &)> done);
+    // Each article's TL;DR, kept with the article; those hidden again with
+    // T; the article being summarized; and what went wrong for each.
+    QHash<qint64, QString> m_summaries;
+    QSet<qint64> m_summaryHidden;
+    QSet<qint64> m_summarizing;
+    QHash<qint64, QString> m_summaryErrors;
+    void summarize(qint64 id);
+    // Omarchy's language, which TL;DRs are written in.
+    QString m_language;
     QSet<qint64> m_keptFull;
     QTimer *m_keptTimer = nullptr;
     void loadKept();

@@ -345,6 +345,20 @@ ApplicationWindow {
             integrations.returnTo = id
             integrations.close()
         }
+        // An AI provider, by an API key from its own site.
+        const ai = backend.aiProviders.find((p) => p.id === id)
+        if (ai) {
+            nameDialog.ask(qsTr("Connect %1").arg(ai.name), "", qsTr("Connect"), (key) => {
+                nameDialog.busy = true
+                nameDialog.kind = "service"
+                nameDialog.request = backend.connectService(id, key)
+            }, {
+                label: qsTr("API key"),
+                secret: true,
+                note: qsTr("Create a key at %1.").arg("<a href=\"" + ai.keysPage + "\">" + ai.keysPage.replace(/^https:\/\//, "") + "</a>")
+            })
+            return
+        }
         nameDialog.ask(reader ? qsTr("Connect Readwise Reader") : qsTr("Connect Raindrop"), "", qsTr("Connect"), (token) => {
             nameDialog.busy = true
             nameDialog.kind = "service"
@@ -665,6 +679,8 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Shift+C"; enabled: !win.typing && reader.hasArticle; onActivated: win.copyMarkdown() }
     Shortcut { sequence: "G, F"; enabled: !win.typing && reader.hasArticle; onActivated: win.showArticleFeed() }
+    // The article's TL;DR, shown or hidden; asked for only the first time.
+    Shortcut { sequence: "T"; autoRepeat: false; enabled: !win.typing && reader.hasArticle; onActivated: backend.toggleSummary() }
     // The reader's own keys for these, set on the Integrations sheet.
     // Held down, a key saves once.
     Shortcut { objectName: "saveShortcut"; sequence: backend.saveShortcut; autoRepeat: false; enabled: !win.typing && backend.canSave && reader.hasArticle; onActivated: win.save() }
@@ -1333,6 +1349,15 @@ ApplicationWindow {
             onTriggered: backend.markOlderRead(articleMenu.row)
         }
         PaperMenuSeparator {}
+        // Only for the article open, which T summarizes.
+        PaperMenuItem {
+            objectName: "rowSummaryItem"
+            visible: articleMenu.open && backend.canSummarize
+            height: visible ? implicitHeight : 0
+            text: backend.summary.text || backend.summary.loading || backend.summary.error ? qsTr("Hide TL;DR") : qsTr("Show TL;DR")
+            hint: "T"
+            onTriggered: backend.toggleSummary()
+        }
         PaperMenuItem {
             text: qsTr("Copy Link")
             hint: articleMenu.open ? "C" : ""

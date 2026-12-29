@@ -94,7 +94,17 @@ Open the menu (`O`) and choose **Integrations…** to save articles elsewhere:
 - **Readwise Reader**: paste the token from [readwise.io/access_token](https://readwise.io/access_token).
 - **Raindrop.io**: in [Raindrop's integrations settings](https://app.raindrop.io/settings/integrations), create an app and copy its test token. Articles go to **Unsorted**, or a collection you choose in the same sheet.
 
+The same sheet connects an AI provider for **TL;DR**, below.
+
 Paper checks each token before keeping it. `W` saves the article you're reading to the one chosen as **W saves here**, and `Shift+W` saves just this one somewhere else, any Raindrop collection included. The answer names the article: **Saved**, **Already in Reader**, or, after a timeout, **Couldn't confirm**, which never saves twice on its own. A token the service no longer accepts offers **Reconnect**. The save button in the article's margin and the `W` keys appear only once a service is connected. Both keys are yours to change under **Shortcuts** on the same panel: click one and press the new key. Paper refuses a key it already uses, and says so.
+
+### TL;DR
+
+`T` writes a short TL;DR of the article you're reading, under its byline: one sentence with the main point, then a few details. `T` again puts it away, and it comes back without asking again: Paper keeps it with the article, offline too. It uses the full text when you've fetched it with `F`, and it's written in Paper's language.
+
+It comes from an AI provider, with your own API key. In **Integrations…**, connect **Claude**, **OpenAI**, **Gemini** or **OpenRouter** with a key from [Anthropic](https://console.anthropic.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys), [Google AI Studio](https://aistudio.google.com/apikey) or [OpenRouter](https://openrouter.ai/keys). Paper checks the key, keeps it like the other tokens (in the keyring when there is one), and picks a quick, inexpensive model from those the key offers; the same sheet changes the model, and with more than one connected, which one `T` uses.
+
+Nothing is sent until you press `T`, and then only that article's title, feed, author and text go to the provider you chose, under its terms. The provider bills your key for each TL;DR.
 
 ### From the command line and links
 
@@ -146,6 +156,7 @@ Every action has a key. Single-key shortcuts are off while a text field has the 
 | `I` | Show a picture full size: `+` and `-` zoom, the arrows pan, `J` and `K` step through the pictures, `Esc` puts it back. A click on a picture does the same |
 | `Ctrl+F` | Find words in the article, or in the page shown: `Enter` and `Shift+Enter` step through the matches, `Esc` goes back to where you were, `Ctrl+Enter` stays at the match, `Ctrl+Shift+Enter` stays with its paragraph selected for `Shift+C` |
 | `Ctrl` `+`, `-`, `0` | Larger, smaller or the usual reading size, kept between sessions. **Text Size** in the menu does the same |
+| `T` | Show or hide a TL;DR of the article, written by the AI provider you connected |
 | `W` | Save to Readwise Reader or Raindrop (once connected) |
 | `Shift+W` | Save this article somewhere else, or to another Raindrop collection, or copy it as Markdown; after following a link, save or copy the page shown instead |
 | `F` | Fetch the full article through Miniflux |

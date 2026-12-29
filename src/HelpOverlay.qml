@@ -109,6 +109,7 @@ Popup {
                             { keys: "C", action: qsTr("Copy the link, or the page's") },
                             { keys: "Shift  C", action: qsTr("Copy as Markdown, with the selection") },
                             { keys: "G  L", action: qsTr("Go to a section or open a link") },
+                            { keys: "T", action: qsTr("Show or hide a TL;DR") },
                             { keys: "I", action: qsTr("Show a picture full size") },
                             { keys: "Ctrl  F", action: qsTr("Find in the article or page") }
                         ].concat(backend.canSave ? [

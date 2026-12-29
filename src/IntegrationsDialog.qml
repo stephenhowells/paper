@@ -4,7 +4,7 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // The services an article can be saved to, one row each: what it does, and
-// Connect or Disconnect. With more than one connected, the reader chooses
+// Connect or Disconnect; then the AI providers T can ask for a TL;DR. With more than one connected, the reader chooses
 // which W uses; Shift+W saves a single article elsewhere. Both keys are the
 // reader's to change, to any key Paper doesn't already use.
 Dialog {
@@ -13,6 +13,7 @@ Dialog {
     readonly property int ui: Math.round(theme.textSize * 1.17)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property int connectedCount: backend.services.filter((s) => s.connected).length
+    readonly property int aiConnectedCount: backend.aiProviders.filter((p) => p.connected).length
     // Whether one of Paper's other shortcuts has the key; the window knows.
     property var isTaken: (text) => false
     // The shortcut waiting for its new key, "save" or "pick", or none.
@@ -54,9 +55,15 @@ Dialog {
     onOpened: {
         if (backend.services.some((s) => s.id === "raindrop" && s.connected))
             backend.loadRaindropCollections()
+        // Each connected provider's models, fresh for the choice.
+        for (const provider of backend.aiProviders)
+            if (provider.connected)
+                backend.loadAiModels(provider.id)
         const row = backend.services.findIndex((s) => s.id === dialog.returnTo)
+        const aiRow = backend.aiProviders.findIndex((p) => p.id === dialog.returnTo)
         dialog.returnTo = ""
-        const button = row >= 0 ? services.itemAt(row)?.children.find((child) => child.objectName === "connectButton") : null
+        const rowItem = row >= 0 ? services.itemAt(row) : aiRow >= 0 ? providers.itemAt(aiRow) : null
+        const button = rowItem ? rowItem.children.find((child) => child.objectName === "connectButton") : null
         if (button)
             button.forceActiveFocus(Qt.TabFocusReason)
         else
@@ -216,6 +223,151 @@ Dialog {
                         Accessible.name: (service.connected ? qsTr("Disconnect %1") : qsTr("Connect %1")).arg(service.modelData.name)
                         onClicked: service.connected ? backend.disconnectService(service.modelData.id)
                                                      : dialog.connectRequested(service.modelData.id)
+                    }
+                }
+            }
+
+            // AI providers a TL;DR comes from, by the reader's own key; with
+            // more than one, which one T asks. Nothing is sent before T.
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Math.round(dialog.ui * 1.1)
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 1
+                    color: theme.colors.selection
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Math.round(dialog.ui * 0.25)
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
+                        text: qsTr("TL;DR")
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignLeft
+                        wrapMode: Text.Wrap
+                        font.pixelSize: Math.round(dialog.ui * 0.88)
+                        color: theme.quiet(0.62, theme.background, 4.5)
+                        text: qsTr("%1 sums up the article open, with your own API key. The article goes to the provider only when you press %1.").arg("T")
+                    }
+                }
+
+                Repeater {
+                    id: providers
+                    model: backend.aiProviders
+                    delegate: RowLayout {
+                        id: provider
+                        required property var modelData
+                        readonly property bool connected: modelData.connected
+                        Layout.fillWidth: true
+                        spacing: Math.round(dialog.ui * 0.9)
+
+                        LineIcon {
+                            Layout.alignment: Qt.AlignTop
+                            Layout.topMargin: 2
+                            Layout.preferredWidth: Math.round(dialog.ui * 1.6)
+                            Layout.preferredHeight: Layout.preferredWidth
+                            name: "sparkle"
+                            filled: provider.modelData.active
+                            color: provider.connected ? theme.foreground : theme.quiet(0.5, theme.background, 3)
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Math.round(dialog.ui * 0.25)
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: provider.modelData.name
+                                font.weight: Font.DemiBold
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                wrapMode: Text.Wrap
+                                visible: !provider.connected
+                                font.pixelSize: Math.round(dialog.ui * 0.88)
+                                color: theme.quiet(0.62, theme.background, 4.5)
+                                text: provider.modelData.unavailable ? qsTr("Its key is in the keyring, which is locked.")
+                                    : provider.modelData.id === "openrouter" ? qsTr("Models from many providers, with one key.")
+                                    : qsTr("With an API key from %1.").arg(provider.modelData.id === "claude" ? "Anthropic"
+                                                                         : provider.modelData.id === "gemini" ? "Google AI Studio" : "OpenAI")
+                            }
+                            // The model that writes it: a quick one to begin
+                            // with, any the key offers.
+                            ComboBox {
+                                id: modelBox
+                                objectName: "aiModelBox"
+                                Layout.fillWidth: true
+                                Layout.topMargin: Math.round(dialog.ui * 0.3)
+                                visible: provider.connected
+                                model: provider.modelData.models
+                                currentIndex: Math.max(0, provider.modelData.models.indexOf(provider.modelData.model))
+                                displayText: provider.modelData.model !== "" ? qsTr("Model: %1").arg(provider.modelData.model) : qsTr("Model: loading…")
+                                Material.roundedScale: theme.corner
+                                Accessible.name: qsTr("%1 model").arg(provider.modelData.name)
+                                background: Rectangle {
+                                    implicitHeight: Math.round(dialog.ui * 2.6)
+                                    radius: theme.corner
+                                    color: "transparent"
+                                    border.width: modelBox.activeFocus ? 2 : 1
+                                    border.color: modelBox.activeFocus ? theme.accent : theme.quiet(0.35, theme.background, 3)
+                                }
+                                delegate: ItemDelegate {
+                                    id: modelOption
+                                    required property string modelData
+                                    required property int index
+                                    width: ListView.view.width
+                                    highlighted: modelBox.highlightedIndex === index
+                                    leftInset: 5
+                                    rightInset: 5
+                                    background: RowHighlight { on: modelOption.highlighted }
+                                    contentItem: Label {
+                                        text: modelOption.modelData
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        horizontalAlignment: Text.AlignLeft
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                }
+                                popup.background: Rectangle {
+                                    color: theme.background
+                                    border.color: theme.colors.selection
+                                    radius: theme.corner
+                                }
+                                onActivated: (row) => backend.setAiModel(provider.modelData.id, provider.modelData.models[row])
+                            }
+                            RadioButton {
+                                objectName: "aiActiveBox"
+                                Layout.leftMargin: -Math.round(dialog.ui * 0.5)
+                                visible: provider.connected && dialog.aiConnectedCount > 1
+                                text: qsTr("%1 summarizes here").arg("T")
+                                autoExclusive: false
+                                checked: provider.modelData.active
+                                Material.accent: theme.accent
+                                Accessible.name: qsTr("%1 summarizes with %2").arg("T", provider.modelData.name)
+                                onClicked: {
+                                    backend.setAiProvider(provider.modelData.id)
+                                    checked = Qt.binding(() => provider.modelData.active)
+                                }
+                            }
+                        }
+
+                        Button {
+                            objectName: "connectButton"
+                            Layout.alignment: Qt.AlignTop
+                            flat: true
+                            Material.roundedScale: theme.corner
+                            text: provider.connected ? qsTr("Disconnect") : qsTr("Connect…")
+                            Accessible.name: (provider.connected ? qsTr("Disconnect %1") : qsTr("Connect %1")).arg(provider.modelData.name)
+                            onClicked: provider.connected ? backend.disconnectService(provider.modelData.id)
+                                                          : dialog.connectRequested(provider.modelData.id)
+                        }
                     }
                 }
             }

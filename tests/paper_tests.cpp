@@ -2489,6 +2489,153 @@ private slots:
         QCOMPARE(saved().value("api_key").toString(), server.apiKey);
     }
 
+    // T: a TL;DR from each provider in its own request and answer format,
+    // with a quick model chosen from the key's list. Nothing goes to a
+    // provider before T, and a summary is asked for once and kept.
+    void summariesComeFromEachProvider() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey}}).toJson());
+        const auto saved = [&] {
+            QFile file(config);
+            return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+        };
+        auto backend = std::make_unique<Backend>(config);
+        QTRY_VERIFY(backend->entries()->rowCount() > 3 && !backend->loading());
+        const QStringList ids{"claude", "openai", "gemini", "openrouter"};
+        for (const QString &id : ids)
+            backend->setServiceServer(id, QUrl(server.url() + "/ai/" + id));
+        QSignalSpy answered(backend.get(), &Backend::serviceConnectFinished);
+        QSignalSpy notices(backend.get(), &Backend::notice);
+        const auto provider = [&](const QString &id) {
+            for (const QVariant &row : backend->aiProviders())
+                if (row.toMap().value("id") == id)
+                    return row.toMap();
+            return QVariantMap();
+        };
+
+        // With no provider, T only says where to connect one.
+        backend->selectEntry(0);
+        backend->toggleSummary();
+        QVERIFY(!backend->canSummarize());
+        QVERIFY(backend->summary().isEmpty());
+        QVERIFY(notices.last()[1].toBool());
+
+        // A key the provider refuses is said so, and never kept.
+        backend->connectService("claude", "wrong");
+        QTRY_COMPARE(answered.size(), 1);
+        QCOMPARE(answered[0][1].toString(), QString("Claude didn't accept the key."));
+        QVERIFY(!saved().contains("ai_claude_key"));
+
+        // Each key is kept, and a quick, settled model chosen from its list:
+        // never a pro, a preview, or one that can't write.
+        for (int i = 0; i < ids.size(); ++i) {
+            backend->connectService(ids[i], " ai-key ");
+            QTRY_COMPARE(answered.size(), i + 2);
+            QCOMPARE(answered.last()[1].toString(), QString());
+        }
+        QTRY_COMPARE(provider("openrouter").value("model").toString(), QString("google/gemini-9-flash"));
+        QCOMPARE(provider("claude").value("model").toString(), QString("claude-haiku-9"));
+        QCOMPARE(provider("openai").value("model").toString(), QString("gpt-9-mini"));
+        QCOMPARE(provider("gemini").value("model").toString(), QString("gemini-9-flash"));
+        QCOMPARE(provider("openai").value("models").toStringList(), QStringList({"gpt-9", "gpt-9-mini"}));
+        QCOMPARE(provider("gemini").value("models").toStringList(), QStringList({"gemini-9-pro", "gemini-9-flash", "gemini-9-flash-preview"}));
+        QCOMPARE(provider("openrouter").value("models").toStringList(), QStringList({"openai/gpt-9", "google/gemini-9-flash"}));
+        QCOMPARE(saved().value("ai_gemini_key").toString(), QString("ai-key"));
+        // The first connected is the one T uses.
+        QVERIFY(provider("claude").value("active").toBool());
+        QCOMPARE(saved().value("ai").toObject().value("provider").toString(), QString("claude"));
+        QVERIFY(server.aiCalls.isEmpty());
+
+        // Each provider's own request and answer, for its own article.
+        const QString tidy = "The main point.\n• First detail\n• Second detail";
+        for (int i = 0; i < ids.size(); ++i) {
+            const QString id = ids[i];
+            backend->setAiProvider(id);
+            backend->selectEntry(i);
+            const Entry entry = backend->entries()->at(i);
+            backend->toggleSummary();
+            QCOMPARE(backend->summary().value("loading").toBool(), true);
+            QTRY_COMPARE(backend->summary().value("text").toString(), tidy);
+            QCOMPARE(server.aiCalls.size(), i + 1);
+            const FakeMiniflux::AiCall call = server.aiCalls.last();
+            const QJsonObject body = call.body;
+            QString system, article;
+            if (id == "claude") {
+                QCOMPARE(call.path, QString("/v1/messages"));
+                QCOMPARE(call.headers.value("anthropic-version"), QByteArray("2023-06-01"));
+                QCOMPARE(body.value("model").toString(), QString("claude-haiku-9"));
+                QVERIFY(body.value("max_tokens").toInt() > 0);
+                system = body.value("system").toString();
+                article = body.value("messages").toArray().at(0).toObject().value("content").toString();
+            } else if (id == "gemini") {
+                QCOMPARE(call.path, QString("/v1beta/models/gemini-9-flash:generateContent"));
+                system = body.value("systemInstruction").toObject().value("parts").toArray().at(0).toObject().value("text").toString();
+                article = body.value("contents").toArray().at(0).toObject().value("parts").toArray().at(0).toObject().value("text").toString();
+            } else {
+                QCOMPARE(call.path, id == "openai" ? QString("/v1/chat/completions") : QString("/api/v1/chat/completions"));
+                QCOMPARE(body.value("model").toString(), id == "openai" ? QString("gpt-9-mini") : QString("google/gemini-9-flash"));
+                const QJsonArray messages = body.value("messages").toArray();
+                QCOMPARE(messages.at(0).toObject().value("role").toString(), QString("system"));
+                system = messages.at(0).toObject().value("content").toString();
+                article = messages.at(1).toObject().value("content").toString();
+                if (id == "openrouter")
+                    QCOMPARE(call.headers.value("x-title"), QByteArray("Paper"));
+            }
+            QVERIFY2(system.contains("English") && system.contains("TL;DR"), qPrintable(system));
+            QVERIFY2(article.contains("Title: " + entry.title) && article.contains("First paragraph of"), qPrintable(article));
+            // The article's text as Markdown, without what sanitizing removes.
+            QVERIFY(!article.contains("alert(1)"));
+        }
+
+        // T hides it and shows it again, without asking twice.
+        backend->toggleSummary();
+        QVERIFY(backend->summary().isEmpty());
+        backend->toggleSummary();
+        QCOMPARE(backend->summary().value("text").toString(), tidy);
+        QCOMPARE(server.aiCalls.size(), 4);
+
+        // Written in the desktop's language.
+        backend->setLanguage("da");
+        backend->setAiProvider("claude");
+        backend->selectEntry(4);
+        backend->toggleSummary();
+        QTRY_VERIFY(!backend->summary().value("text").toString().isEmpty());
+        QVERIFY(server.aiCalls.last().body.value("system").toString().contains("Danish"));
+
+        // A failure is said where the summary would be; T puts it away,
+        // and T again tries once more.
+        server.aiStatus = 529;
+        backend->selectEntry(5);
+        backend->toggleSummary();
+        QTRY_COMPARE(backend->summary().value("error").toString(), QString("Claude: The model is busy."));
+        backend->toggleSummary();
+        QVERIFY(backend->summary().isEmpty());
+        server.aiStatus = 0;
+        backend->toggleSummary();
+        QTRY_COMPARE(backend->summary().value("text").toString(), tidy);
+
+        // Kept with the article: shown again on the next run, not asked for.
+        const qint64 kept = backend->entries()->at(0).id;
+        backend.reset();
+        backend = std::make_unique<Backend>(config);
+        QTRY_VERIFY(backend->entries()->rowCount() > 3 && !backend->loading());
+        QVERIFY(backend->canSummarize());
+        backend->openRecent(kept);
+        QTRY_COMPARE(backend->article().value("id").toLongLong(), kept);
+        QCOMPARE(backend->summary().value("text").toString(), tidy);
+        QCOMPARE(server.aiCalls.size(), 7);
+
+        // Disconnected, T goes on to another one connected.
+        backend->disconnectService("claude");
+        QVERIFY(!saved().contains("ai_claude_key"));
+        QCOMPARE(saved().value("ai").toObject().value("provider").toString(), QString("openai"));
+        QVERIFY(provider("openai").value("active").toBool());
+        QCOMPARE(saved().value("api_key").toString(), server.apiKey);
+    }
+
     // A token check answers only for the account and the request that
     // asked; W never moves to another service on its own; a save counts
     // only when the service says so.

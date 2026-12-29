@@ -104,6 +104,11 @@ Copy the article as a Markdown link, after the selection as a quote.
 .B F
 The full article, or the feed's version.
 .TP
+.B T
+Show or hide a TL;DR of the article, from the AI provider connected on the
+Integrations panel (Claude, OpenAI, Gemini or OpenRouter, with your own API
+key). Nothing is sent before T; the TL;DR is kept with the article.
+.TP
 .B W
 Save to Readwise Reader or Raindrop; \fBShift+W\fR saves somewhere else,
 or the page the reader has followed a link to.
@@ -138,13 +143,14 @@ Quit.
 .SH FILES
 .TP
 .I ~/.config/paper-reader/config.json
-The server's address and settings, readable only by you. The API key and
-integration tokens are kept in the desktop's keyring instead when one is
+The server's address and settings, readable only by you. The API key,
+integration tokens and AI providers' keys are kept in the desktop's keyring instead when one is
 running and unlocked.
 .TP
 .I ~/.cache/paper-reader/
 Pictures, thumbnails, feed icons, the last list shown, your place in
-each article and the articles opened lately, each account's in its own files.
+each article and the articles opened lately with their TL;DRs, each account's
+in its own files.
 .TP
 .I ~/.local/state/paper-reader/
 Marks and stars made offline that are waiting to be sent, each account's in

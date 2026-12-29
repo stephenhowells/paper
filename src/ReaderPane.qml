@@ -522,6 +522,84 @@ Item {
 
             Item { width: 1; height: Math.round(pane.ui * 2) }
 
+            // The TL;DR asked for with T: quiet, in the article's face, set
+            // off by a rule along its side; T again puts it away.
+            RowLayout {
+                id: summary
+                objectName: "articleSummary"
+                readonly property var shown: backend.summary
+                width: parent.width
+                visible: !!(shown.text || shown.loading || shown.error)
+                spacing: Math.round(pane.ui * 0.9)
+                Rectangle {
+                    Layout.fillHeight: true
+                    implicitWidth: 2
+                    radius: 1
+                    color: pane.shade(0.8)
+                }
+                Column {
+                    Layout.fillWidth: true
+                    spacing: Math.round(pane.ui * 0.35)
+                    Label {
+                        text: qsTr("TL;DR")
+                        font.pixelSize: Math.round(pane.ui * 0.78)
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.4
+                        color: pane.muted
+                    }
+                    Label {
+                        width: parent.width
+                        visible: summary.shown.loading === true
+                        text: qsTr("Writing a TL;DR…")
+                        font.family: pane.readingFamily
+                        font.pixelSize: Math.round(pane.body * 0.9)
+                        font.italic: true
+                        color: pane.muted
+                    }
+                    Label {
+                        objectName: "summaryError"
+                        width: parent.width
+                        visible: !!summary.shown.error
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: summary.shown.error ?? ""
+                        font.pixelSize: Math.round(pane.ui * 0.9)
+                        color: theme.legible(theme.colors.red, theme.background)
+                    }
+                    // Each line, bullets hanging, so wrapped lines start
+                    // under the text and not the bullet.
+                    Repeater {
+                        model: summary.shown.text ? summary.shown.text.split("\n") : []
+                        delegate: RowLayout {
+                            id: summaryLine
+                            required property string modelData
+                            readonly property bool bullet: modelData.startsWith("• ")
+                            width: parent.width
+                            spacing: Math.round(pane.body * 0.45)
+                            Label {
+                                Layout.alignment: Qt.AlignTop
+                                visible: summaryLine.bullet
+                                text: "•"
+                                font.family: pane.readingFamily
+                                font.pixelSize: Math.round(pane.body * 0.9)
+                                color: pane.muted
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                text: summaryLine.bullet ? summaryLine.modelData.slice(2) : summaryLine.modelData
+                                font.family: pane.readingFamily
+                                font.pixelSize: Math.round(pane.body * 0.9)
+                                lineHeight: 1.12
+                                color: theme.quiet(0.8, theme.background)
+                            }
+                        }
+                    }
+                }
+            }
+            Item { width: 1; height: Math.round(pane.ui * 1.8); visible: summary.visible }
+
             // Kept without its text, and the server not there to send it:
             // said once, quietly, and the article stays unread.
             Label {

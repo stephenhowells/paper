@@ -89,6 +89,20 @@ public:
     int saveRequests = 0;
     // Holds Raindrop's answer to a token check this long.
     int checkDelayMs = 0;
+    // AI providers, each under /ai/<id> on the same port: the key they
+    // take, what each summary request carried, the summary they write,
+    // and a status to answer with instead.
+    QString aiKey = "ai-key";
+    struct AiCall {
+        QString path;
+        QHash<QByteArray, QByteArray> headers;
+        QJsonObject body;
+    };
+    QList<AiCall> aiCalls;
+    QString aiSummary = "**TL;DR:** The main point.\n\n- First detail\n* Second detail";
+    int aiStatus = 0;
+    // Holds every summary this long, as a slow model.
+    int aiDelayMs = 0;
 
     explicit FakeMiniflux(QObject *parent = nullptr) : QObject(parent) {
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
@@ -143,6 +157,41 @@ public:
         };
     }
 
+    // Each provider's model list, in its own shape, with models no summary
+    // should use among them.
+    static QByteArray aiModels(const QString &provider, const QString &path) {
+        if (provider == "claude" && path == "/v1/models")
+            return R"({"data":[{"id":"claude-opus-9","created_at":"2026-10-01T00:00:00Z"},)"
+                   R"({"id":"claude-haiku-9","created_at":"2026-09-01T00:00:00Z"},)"
+                   R"({"id":"claude-haiku-8","created_at":"2025-09-01T00:00:00Z"}]})";
+        if (provider == "openai" && path == "/v1/models")
+            return R"({"data":[{"id":"gpt-9","created":300},{"id":"gpt-9-mini","created":200},)"
+                   R"({"id":"gpt-9-pro","created":400},{"id":"whisper-2","created":500},{"id":"gpt-9-realtime","created":450}]})";
+        if (provider == "gemini" && path == "/v1beta/models")
+            return R"({"models":[{"name":"models/gemini-9-pro","supportedGenerationMethods":["generateContent"]},)"
+                   R"({"name":"models/gemini-9-flash","supportedGenerationMethods":["generateContent","countTokens"]},)"
+                   R"({"name":"models/gemini-9-flash-preview","supportedGenerationMethods":["generateContent"]},)"
+                   R"({"name":"models/text-embedding-9","supportedGenerationMethods":["embedContent"]}]})";
+        if (provider == "openrouter" && path == "/api/v1/key")
+            return R"({"data":{"label":"sk-or-…","usage":0}})";
+        if (provider == "openrouter" && path == "/api/v1/models")
+            return R"({"data":[{"id":"openai/gpt-9","created":3},{"id":"google/gemini-9-flash","created":2},)"
+                   R"({"id":"black-forest/flux","created":4,"architecture":{"output_modalities":["image"]}}]})";
+        return {};
+    }
+
+    QByteArray aiAnswer(const QString &provider) const {
+        QJsonObject answer;
+        if (provider == "claude")
+            answer = {{"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", aiSummary}}}}};
+        else if (provider == "gemini")
+            answer = {{"candidates", QJsonArray{QJsonObject{{"content", QJsonObject{{"parts", QJsonArray{
+                          QJsonObject{{"text", "Thinking it over."}, {"thought", true}}, QJsonObject{{"text", aiSummary}}}}}}}}}};
+        else
+            answer = {{"choices", QJsonArray{QJsonObject{{"message", QJsonObject{{"role", "assistant"}, {"content", aiSummary}}}}}}};
+        return QJsonDocument(answer).toJson(QJsonDocument::Compact);
+    }
+
     QJsonObject *find(qint64 id) {
         for (QJsonObject &entry : entries)
             if (entry.value("id").toInteger() == id)
@@ -160,10 +209,12 @@ private:
         const QList<QByteArray> lines = buffer.left(headerEnd).split('\n');
         qsizetype length = 0;
         QByteArray token, authorization;
+        QHash<QByteArray, QByteArray> headers;
         for (const QByteArray &line : lines.mid(1)) {
             const qsizetype colon = line.indexOf(':');
             const QByteArray name = line.left(colon).trimmed().toLower();
             const QByteArray value = line.mid(colon + 1).trimmed();
+            headers.insert(name, value);
             if (name == "content-length")
                 length = value.toLongLong();
             else if (name == "x-auth-token")
@@ -217,6 +268,36 @@ private:
             response = files.value(url.path());
             type = url.path().startsWith("/site/") ? "text/html" : "image/png";
             status = response.isEmpty() ? 404 : 200;
+        } else if (url.path().startsWith("/ai/")) {
+            const QString provider = url.path().section('/', 2, 2);
+            const QString path = "/" + url.path().section('/', 3);
+            const QByteArray key = provider == "claude" ? headers.value("x-api-key")
+                                 : provider == "gemini" ? headers.value("x-goog-api-key")
+                                                        : headers.value("authorization").mid(7);
+            if (key != aiKey.toUtf8()) {
+                status = 401;
+                response = R"({"error":{"message":"Invalid API key."}})";
+            } else if (method == "GET") {
+                response = aiModels(provider, path);
+                status = response.isEmpty() ? 404 : 200;
+            } else {
+                aiCalls << AiCall{path, headers, QJsonDocument::fromJson(body).object()};
+                if (aiStatus) {
+                    status = aiStatus;
+                    response = R"({"error":{"message":"The model is busy."}})";
+                } else {
+                    response = aiAnswer(provider);
+                }
+                if (aiDelayMs > 0) {
+                    const QByteArray answer = "HTTP/1.1 " + QByteArray::number(status) + " OK\r\nContent-Type: application/json\r\n"
+                                              "Content-Length: " + QByteArray::number(response.size()) + "\r\nConnection: close\r\n\r\n" + response;
+                    QTimer::singleShot(aiDelayMs, socket, [socket, answer] {
+                        socket->write(answer);
+                        socket->disconnectFromHost();
+                    });
+                    return;
+                }
+            }
         } else if (url.path().startsWith("/rest/v1/")) {
             if (authorization != "Bearer " + raindropToken.toUtf8()) {
                 status = 401;
