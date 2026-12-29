@@ -31,6 +31,10 @@ Dialog {
     modal: true
     focus: true
     padding: Math.round(ui * 1.6)
+    // The sheet runs to the dialog's sides and its rows keep the padding,
+    // so a control's focus halo at the edge isn't clipped.
+    leftPadding: 0
+    rightPadding: 0
     width: Math.min(Math.round(ui * 30), (parent ? parent.width : 800) - ui * 2)
     height: Math.min(implicitHeight, (parent ? parent.height : 800) - Math.round(ui * 2))
     Material.roundedScale: theme.corner
@@ -96,7 +100,8 @@ Dialog {
 
         ColumnLayout {
             id: rows
-            width: parent.width
+            x: dialog.padding
+            width: parent.width - 2 * dialog.padding
             spacing: Math.round(dialog.ui * 1.1)
             LayoutMirroring.enabled: dialog.rightToLeft
             LayoutMirroring.childrenInherit: true
