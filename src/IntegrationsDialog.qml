@@ -255,6 +255,28 @@ Dialog {
                         color: theme.quiet(0.62, theme.background, 4.5)
                         text: qsTr("%1 sums up the article open, with your own API key. The article goes to the provider only when you press %1.").arg("T")
                     }
+                    // How it reads; also with no provider, so TL;DRs kept in
+                    // either style can be read offline.
+                    RowLayout {
+                        objectName: "summaryStyle"
+                        Layout.leftMargin: -Math.round(dialog.ui * 0.5)
+                        spacing: 0
+                        Repeater {
+                            model: [{ id: "points", name: qsTr("Key points") }, { id: "paragraph", name: qsTr("Short paragraph") }]
+                            delegate: RadioButton {
+                                required property var modelData
+                                text: modelData.name
+                                autoExclusive: false
+                                checked: backend.summaryStyle === modelData.id
+                                Material.accent: theme.accent
+                                Accessible.name: qsTr("TL;DR as %1").arg(modelData.name)
+                                onClicked: {
+                                    backend.setSummaryStyle(modelData.id)
+                                    checked = Qt.binding(() => backend.summaryStyle === modelData.id)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Repeater {

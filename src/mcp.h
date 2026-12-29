@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QUrl>
@@ -74,6 +75,10 @@ private:
     // The article by id: the copy Paper keeps, or the server's.
     void article(qint64 id, const Settings &settings, const std::function<void(const QJsonObject &, const QString &)> &found);
     QList<QJsonObject> kept(const Settings &settings) const;
+    // Goes on once Miniflux says the key is the account the settings name,
+    // and MCP is still on for it: a key Paper couldn't yet save as another
+    // account's never answers for this one. Otherwise refused says why.
+    void verified(const Settings &keyed, const std::function<void()> &go, const std::function<void(const QString &)> &refused);
     bool paperRunning() const;
     void write(const QJsonValue &message);
     void read();
@@ -85,6 +90,10 @@ private:
     QString m_socketDir;
     bool m_useKeyring = true;
     Miniflux m_client;
+    // Whose each key is, by server and key, as Miniflux said: a key is one
+    // account's for good. Checks on their way, each with those waiting.
+    QHash<QString, qint64> m_keyUsers;
+    QHash<QString, QList<std::function<void(qint64, const QString &)>>> m_checking;
     QSocketNotifier *m_input = nullptr;
     QByteArray m_buffer;
     // The end of a line too long to take is still to come.

@@ -591,7 +591,8 @@ Item {
                                 text: summaryLine.bullet ? summaryLine.modelData.slice(2) : summaryLine.modelData
                                 font.family: pane.readingFamily
                                 font.pixelSize: Math.round(pane.body * 0.9)
-                                lineHeight: 1.12
+                                // A paragraph of prose reads looser than points.
+                                lineHeight: backend.summaryStyle === "paragraph" ? 1.3 : 1.12
                                 color: theme.quiet(0.8, theme.background)
                             }
                         }

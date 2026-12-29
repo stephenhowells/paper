@@ -100,7 +100,7 @@ Paper checks each token before keeping it. `W` saves the article you're reading 
 
 ### TL;DR
 
-`T` writes a short TL;DR of the article you're reading, under its byline: one sentence with the main point, then a few details. `T` again puts it away, and it comes back without asking again: Paper keeps it with the article, offline too. It uses the full text when you've fetched it with `F`, and it's written in Paper's language.
+`T` writes a short TL;DR of the article you're reading, under its byline: one sentence with the main point and a few key points, or, if you choose **Short paragraph** under TL;DR in **Integrations…**, a few sentences of plain prose. `T` again puts it away, and it comes back without asking again: Paper keeps it with the article, offline too. It uses the full text when you've fetched it with `F`, and it's written in Paper's language.
 
 It comes from an AI provider, with your own API key. In **Integrations…**, connect **Claude**, **OpenAI**, **Gemini** or **OpenRouter** with a key from [Anthropic](https://console.anthropic.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys), [Google AI Studio](https://aistudio.google.com/apikey) or [OpenRouter](https://openrouter.ai/keys). Paper checks the key, keeps it like the other tokens (in the keyring when there is one), and picks a quick, inexpensive model from those the key offers; the same sheet changes the model, and with more than one connected, which one `T` uses.
 

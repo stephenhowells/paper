@@ -737,21 +737,23 @@ void McpServer::findArticles(const QJsonObject &arguments, const Settings &setti
         done(toolResult(NoKey, true));
         return;
     }
-    Miniflux::EntryFilter filter;
-    filter.starredOnly = scope == "starred";
-    filter.search = query;
-    filter.limit = limit;
-    m_client.setServer(keyed.server.toString(), keyed.apiKey);
-    m_client.entries(filter, this, [scope, query, done](const Miniflux::Reply &reply) {
-        if (!reply.ok()) {
-            done(toolResult("Couldn't search: " + minifluxProblem(reply), true));
-            return;
-        }
-        QList<Entry> entries;
-        for (const QJsonValue &value : reply.json.object().value("entries").toArray())
-            entries.append(Entry::fromJson(value.toObject()));
-        done(toolResult(found(entries, scope, query)));
-    });
+    verified(keyed, [this, keyed, scope, query, limit, done] {
+        Miniflux::EntryFilter filter;
+        filter.starredOnly = scope == "starred";
+        filter.search = query;
+        filter.limit = limit;
+        m_client.setServer(keyed.server.toString(), keyed.apiKey);
+        m_client.entries(filter, this, [scope, query, done](const Miniflux::Reply &reply) {
+            if (!reply.ok()) {
+                done(toolResult("Couldn't search: " + minifluxProblem(reply), true));
+                return;
+            }
+            QList<Entry> entries;
+            for (const QJsonValue &value : reply.json.object().value("entries").toArray())
+                entries.append(Entry::fromJson(value.toObject()));
+            done(toolResult(found(entries, scope, query)));
+        });
+    }, [done](const QString &problem) { done(toolResult(problem, true)); });
 }
 
 void McpServer::article(qint64 id, const Settings &settings,
@@ -775,18 +777,75 @@ void McpServer::article(qint64 id, const Settings &settings,
         found(keptCopy, keptCopy.isEmpty() ? NoKey : QString());
         return;
     }
-    m_client.setServer(keyed.server.toString(), keyed.apiKey);
-    m_client.entry(id, this, [id, found, keptCopy](const Miniflux::Reply &reply) {
-        if (reply.status == 404) {
-            found({}, QStringLiteral("No article has id %1.").arg(id));
+    verified(keyed, [this, keyed, id, found, keptCopy] {
+        m_client.setServer(keyed.server.toString(), keyed.apiKey);
+        m_client.entry(id, this, [id, found, keptCopy](const Miniflux::Reply &reply) {
+            if (reply.status == 404) {
+                found({}, QStringLiteral("No article has id %1.").arg(id));
+                return;
+            }
+            if (!reply.ok()) {
+                found(keptCopy, keptCopy.isEmpty() ? "Couldn't fetch the article: " + minifluxProblem(reply) : QString());
+                return;
+            }
+            const Entry entry = Entry::fromJson(reply.json.object());
+            found(described(entry, entry.content, false), {});
+        });
+    }, [found, keptCopy](const QString &problem) { found(keptCopy, keptCopy.isEmpty() ? problem : QString()); });
+}
+
+void McpServer::verified(const Settings &keyed, const std::function<void()> &go,
+                         const std::function<void(const QString &)> &refused) {
+    const auto decide = [this, keyed, go, refused](qint64 user, const QString &problem) {
+        if (!problem.isEmpty()) {
+            refused(problem);
             return;
         }
-        if (!reply.ok()) {
-            found(keptCopy, keptCopy.isEmpty() ? "Couldn't fetch the article: " + minifluxProblem(reply) : QString());
+        if (keyed.user != 0 && user != keyed.user) {
+            refused(QStringLiteral("Paper's Miniflux key belongs to another account than the one its settings name, "
+                                   "so nothing was fetched. Open Paper, or restart it if it's open, so it can finish "
+                                   "switching accounts."));
             return;
         }
-        const Entry entry = Entry::fromJson(reply.json.object());
-        found(described(entry, entry.content, false), {});
+        const Settings now = settings();
+        if (!now.enabled)
+            refused(Off);
+        else if (!now.same(keyed))
+            refused(QStringLiteral("MCP was turned off or Paper changed accounts meanwhile. Ask again."));
+        else
+            go();
+    };
+    // A setup from before accounts were kept names none to check against.
+    if (keyed.user == 0) {
+        decide(0, {});
+        return;
+    }
+    const QString key = keyed.server.toString() + '\n' + keyed.apiKey;
+    if (const auto known = m_keyUsers.constFind(key); known != m_keyUsers.constEnd()) {
+        decide(*known, {});
+        return;
+    }
+    // One question for calls that come together; a failure is never kept.
+    auto &waiting = m_checking[key];
+    waiting.append(decide);
+    if (waiting.size() > 1)
+        return;
+    auto *probe = new Miniflux(this);
+    probe->setServer(keyed.server.toString(), keyed.apiKey);
+    probe->me(probe, [this, probe, key](const Miniflux::Reply &reply) {
+        probe->deleteLater();
+        const qint64 user = reply.ok() ? reply.json.object().value("id").toInteger() : 0;
+        QString problem;
+        if (!reply.ok())
+            problem = "Paper couldn't check which Miniflux account its key belongs to, so nothing was fetched. "
+                      + minifluxProblem(reply);
+        else if (user <= 0)
+            problem = QStringLiteral("Miniflux didn't say which account the key belongs to.");
+        else
+            m_keyUsers.insert(key, user);
+        const auto waiting = m_checking.take(key);
+        for (const auto &decide : waiting)
+            decide(user, problem);
     });
 }
 

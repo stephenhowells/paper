@@ -2652,6 +2652,8 @@ private slots:
             write(file.filePath(), QJsonDocument(saved).toJson());
         }
         backend = std::make_unique<Backend>(config);
+        for (const QString &id : ids)
+            backend->setServiceServer(id, QUrl(server.url() + "/ai/" + id));
         QTRY_VERIFY(backend->entries()->rowCount() > 3 && !backend->loading());
         QVERIFY(backend->canSummarize());
         backend->openRecent(kept);
@@ -2707,6 +2709,30 @@ private slots:
         QCOMPARE(saved().value("ai").toObject().value("provider").toString(), QString("openai"));
         QVERIFY(provider("openai").value("active").toBool());
         QCOMPARE(saved().value("api_key").toString(), server.apiKey);
+
+        // A short paragraph instead: the TL;DR in key points (1.4.0's, noted
+        // again) no longer shows, T asks for a paragraph and gets one line of
+        // prose, the paragraph never passes for key points, and the next run
+        // keeps the choice.
+        backend->setSummaryStyle("paragraph");
+        QCOMPARE(saved().value("summary_style").toString(), QString("paragraph"));
+        backend->selectEntry(backend->entries()->find(kept));
+        QVERIFY(backend->summary().isEmpty());
+        const qsizetype calls = server.aiCalls.size();
+        server.aiSummary = "Summary: The main point, told plainly.\n\n- It goes on in a second line.";
+        backend->toggleSummary();
+        QTRY_COMPARE(backend->summary().value("text").toString(), QString("The main point, told plainly. It goes on in a second line."));
+        QCOMPARE(server.aiCalls.size(), calls + 1);
+        const QString system = server.aiCalls.last().body.value("messages").toArray().at(0).toObject().value("content").toString();
+        QVERIFY2(system.contains("one concise paragraph") && !system.contains("starting with"), qPrintable(system));
+        backend->setSummaryStyle("points");
+        QCOMPARE(saved().value("summary_style").toString(), QString("points"));
+        QVERIFY(backend->summary().isEmpty());
+        backend->setSummaryStyle("paragraph");
+        QCOMPARE(backend->summary().value("text").toString(), QString("The main point, told plainly. It goes on in a second line."));
+        backend.reset();
+        backend = std::make_unique<Backend>(config);
+        QCOMPARE(backend->summaryStyle(), QString("paragraph"));
     }
 
     // A key the settings say is in the keyring, which won't let it go (here,
@@ -3420,7 +3446,8 @@ private slots:
         write(config, QJsonDocument(elsewhere).toJson());
         std::tie(text, failed) = tool("find_articles", {{"scope", "all"}});
         write(config, QJsonDocument(settings).toJson());
-        QVERIFY2(failed && text.startsWith("Couldn't search") && !text.contains("unreachable.invalid"), qPrintable(text));
+        QVERIFY2(failed && text.contains("Couldn't reach Paper's Miniflux server") && !text.contains("unreachable.invalid"),
+                 qPrintable(text));
 
         // Turned off and on again while a search waits on the server: what
         // it finds isn't sent.
@@ -3463,6 +3490,69 @@ private slots:
         QVERIFY2(!failed && text.startsWith("Started Paper"), qPrintable(text));
         QCOMPARE(launched.mid(0, 3), (QStringList{"--open", "106", "--mcp-account"}));
         QCOMPARE(launched.value(4), QString("--mcp-generation"));
+    }
+
+    // The MCP server fetches only once Miniflux says the key is the
+    // account Paper's settings name: a key Paper couldn't yet save as
+    // another account's, or one whose account can't be checked, fetches
+    // nothing. Calls that come together ask once, and the answer is kept.
+    void mcpChecksWhoseKeyItIs() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config.json");
+        QVERIFY(write(config, QJsonDocument(QJsonObject{{"server", server.url()}, {"api_key", server.apiKey},
+                                                        {"user_id", 7}, {"mcp", true}}).toJson()));
+        int id = 0;
+        const auto send = [&id](McpServer &mcp, const QString &name, const QJsonObject &arguments, QJsonObject *answer) {
+            mcp.handle({{"jsonrpc", "2.0"}, {"id", ++id}, {"method", "tools/call"},
+                        {"params", QJsonObject{{"name", name}, {"arguments", arguments}}}},
+                       [answer](const QJsonObject &message) { *answer = message; });
+        };
+        const auto text = [](const QJsonObject &answer) {
+            return answer.value("result").toObject().value("content").toArray().at(0).toObject().value("text").toString();
+        };
+        const auto failed = [](const QJsonObject &answer) { return answer.value("result").toObject().value("isError").toBool(); };
+
+        // Another account's key.
+        server.userId = 8;
+        {
+            McpServer mcp(config, dir.path());
+            QJsonObject found, article;
+            send(mcp, "find_articles", {{"scope", "all"}}, &found);
+            send(mcp, "get_article", {{"id", 107}}, &article);
+            QTRY_VERIFY(!found.isEmpty() && !article.isEmpty());
+            QVERIFY2(failed(found) && text(found).contains("belongs to another account"), qPrintable(text(found)));
+            QVERIFY2(failed(article) && text(article).contains("belongs to another account"), qPrintable(text(article)));
+            QVERIFY(server.requests.filter("/v1/entries").isEmpty());
+        }
+        // Whose it is unknown: a proxy fails the question while articles
+        // would come.
+        server.userId = 7;
+        server.meStatus = 502;
+        {
+            McpServer mcp(config, dir.path());
+            QJsonObject found;
+            send(mcp, "find_articles", {{"scope", "all"}}, &found);
+            QTRY_VERIFY(!found.isEmpty());
+            QVERIFY2(failed(found) && text(found).contains("couldn't check which Miniflux account"), qPrintable(text(found)));
+            QVERIFY(server.requests.filter("/v1/entries").isEmpty());
+        }
+        // The account the settings name: asked once, for both calls.
+        server.meStatus = 0;
+        server.requests.clear();
+        McpServer mcp(config, dir.path());
+        QJsonObject found, article;
+        send(mcp, "find_articles", {{"scope", "all"}}, &found);
+        send(mcp, "get_article", {{"id", 107}}, &article);
+        QTRY_VERIFY(!found.isEmpty() && !article.isEmpty());
+        QVERIFY2(!failed(found) && text(found).contains("id 107"), qPrintable(text(found)));
+        QVERIFY2(!failed(article) && text(article).startsWith("# Low Orbit article 3"), qPrintable(text(article)));
+        found = {};
+        send(mcp, "find_articles", {{"scope", "starred"}}, &found);
+        QTRY_VERIFY(!found.isEmpty());
+        QVERIFY(!failed(found));
+        QCOMPARE(server.requests.filter("/v1/me").size(), 1);
     }
 
     // The real window, against the fake server: the keyboard reads, marks,

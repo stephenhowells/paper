@@ -40,13 +40,14 @@ QStringList parseModels(const QString &id, const QJsonDocument &json);
 // A quick, inexpensive one from the list, which the reader can change.
 QString pickModel(const QString &id, const QStringList &models);
 
-// The instructions, in the language named, and the article to summarize.
-QString instructions(const QString &language);
+// The instructions, in the language named, and the article to summarize:
+// a sentence and key points, or a short paragraph.
+QString instructions(const QString &language, bool paragraph);
 QString article(const QString &title, const QString &feed, const QString &author, const QString &markdown);
 Request summarize(const QString &id, const QString &key, const QString &model, const QString &instructions,
                   const QString &article);
-// The summary in the answer, tidied, or empty.
-QString parseSummary(const QString &id, const QJsonDocument &json);
+// The summary in the answer, tidied, or empty; a paragraph as one line.
+QString parseSummary(const QString &id, const QJsonDocument &json, bool paragraph);
 // What the provider said went wrong, when it said.
 QString errorMessage(const QJsonDocument &json);
 

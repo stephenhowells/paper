@@ -261,6 +261,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         const QJsonObject collection = config.value("raindrop_collection").toObject();
         m_raindropCollection = collection.value("id").toInteger(-1);
         m_raindropCollectionTitle = collection.value("title").toString();
+        m_summaryParagraph = config.value("summary_style").toString() == "paragraph";
         m_readingScale = std::clamp(config.value("reading_scale").toDouble(1.0), 0.8, 1.6);
         m_panes = std::clamp(config.value("panes").toInt(3), 1, 3);
         if (const int minutes = config.value("sync_minutes").toInt(15); syncChoice(minutes))
@@ -2952,6 +2953,20 @@ void Backend::setAiProvider(const QString &id) {
     emit aiChanged();
 }
 
+void Backend::setSummaryStyle(const QString &style) {
+    const bool paragraph = style == "paragraph";
+    if ((style != "points" && !paragraph) || paragraph == m_summaryParagraph)
+        return;
+    if (const QString error = saveConfig({{"summary_style", style}}); !error.isEmpty()) {
+        emit notice(error, true);
+        emit aiChanged();
+        return;
+    }
+    m_summaryParagraph = paragraph;
+    emit aiChanged();
+    emit summaryChanged();
+}
+
 void Backend::setAiModel(const QString &id, const QString &model) {
     if (!m_aiKeys.contains(id) || model.isEmpty() || m_aiModels.value(id) == model)
         return;
@@ -2994,9 +3009,13 @@ static QString textDigest(const QString &content) {
     return "sha256:" + QString::fromLatin1(QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
 }
 
+static const QString ParagraphMark = QStringLiteral(":paragraph");
+
+// With the style it is written in: a paragraph's is marked, so key points,
+// 1.4's only style, keep the fingerprint they had.
 QString Backend::summarySource(qint64 id) const {
     const int row = m_entries.find(id);
-    return row < 0 ? QString() : textDigest(m_entries.at(row).content);
+    return row < 0 ? QString() : textDigest(m_entries.at(row).content) + (m_summaryParagraph ? ParagraphMark : QString());
 }
 
 // A kept article whose text didn't come with it still shows its TL;DR,
@@ -3004,10 +3023,12 @@ QString Backend::summarySource(qint64 id) const {
 bool Backend::hasSummary(qint64 id) const {
     if (!m_summaries.contains(id))
         return false;
+    const QString source = m_summarySource.value(id);
+    if (source.endsWith(ParagraphMark) != m_summaryParagraph)
+        return false;
     const int row = m_entries.find(id);
     if (row >= 0 && m_entries.at(row).textMissing && m_entries.at(row).content.isEmpty())
         return true;
-    const QString source = m_summarySource.value(id);
     // Still 1.4.0's number, for a text too long to keep: matched now.
     if (row >= 0 && !source.isEmpty() && !source.startsWith(QStringLiteral("sha256:")))
         return source == QString::number(qHash(m_entries.at(row).content, 0));
@@ -3109,14 +3130,16 @@ void Backend::summarize(qint64 id) {
         m_summaryErrorSource.insert(id, source);
         emit summaryChanged();
     };
-    const auto ask = [this, id, provider, key, language, article, source, current, failed](const QString &model) {
+    // The style as T was pressed, which the source names too.
+    const bool paragraph = m_summaryParagraph;
+    const auto ask = [this, id, provider, key, language, paragraph, article, source, current, failed](const QString &model) {
         if (!current())
             return;
-        QNetworkReply *sent = askAi(provider, Ai::summarize(provider, key, model, Ai::instructions(language), article), SummaryTimeout,
-              [this, id, provider, source, current, failed](const ServiceReply &reply) {
+        QNetworkReply *sent = askAi(provider, Ai::summarize(provider, key, model, Ai::instructions(language, paragraph), article),
+              SummaryTimeout, [this, id, provider, paragraph, source, current, failed](const ServiceReply &reply) {
             if (!current())
                 return;
-            const QString summary = reply.error.isEmpty() ? Ai::parseSummary(provider, reply.json) : QString();
+            const QString summary = reply.error.isEmpty() ? Ai::parseSummary(provider, reply.json, paragraph) : QString();
             if (!reply.error.isEmpty() || summary.isEmpty()) {
                 failed(!reply.error.isEmpty() ? reply.error : tr("%1 sent back no summary.").arg(Ai::name(provider)));
                 return;
@@ -4641,7 +4664,7 @@ void Backend::keepArticle(qint64 id) {
         const QString source = m_summarySource.value(id);
         if (row >= 0 && !source.isEmpty() && !source.startsWith(QStringLiteral("sha256:"))
             && source == QString::number(qHash(m_entries.at(row).content, 0)))
-            m_summarySource.insert(id, summarySource(id));
+            m_summarySource.insert(id, textDigest(m_entries.at(row).content));
         article.insert("summary", m_summaries.value(id));
         article.insert("summaryOf", m_summarySource.value(id));
     }

@@ -57,6 +57,8 @@ class Backend : public QObject {
     // active, model, models, unavailable}; and whether T can summarize.
     Q_PROPERTY(QVariantList aiProviders READ aiProviders NOTIFY aiChanged)
     Q_PROPERTY(bool canSummarize READ canSummarize NOTIFY aiChanged)
+    // How a TL;DR reads: "points" (a sentence and key points) or "paragraph".
+    Q_PROPERTY(QString summaryStyle READ summaryStyle NOTIFY aiChanged)
     // The open article's TL;DR: {text, loading, error}, empty when there is
     // none to show.
     Q_PROPERTY(QVariantMap summary READ summary NOTIFY summaryChanged)
@@ -367,6 +369,10 @@ public:
     bool canSummarize() const { return !activeAi().isEmpty(); }
     Q_INVOKABLE void setAiProvider(const QString &id);
     Q_INVOKABLE void setAiModel(const QString &id, const QString &model);
+    // The reader's, whichever account; a TL;DR in the other style no
+    // longer shows, and T asks for one in this.
+    QString summaryStyle() const { return m_summaryParagraph ? QStringLiteral("paragraph") : QStringLiteral("points"); }
+    Q_INVOKABLE void setSummaryStyle(const QString &style);
     // Asks a connected provider for its models again, for the choice.
     Q_INVOKABLE void loadAiModels(const QString &id);
     // T: the open article's TL;DR shown, hidden again, or asked for.
@@ -811,6 +817,7 @@ private:
     QString m_aiProvider;
     QHash<QString, QString> m_aiModels;
     QHash<QString, QStringList> m_aiModelLists;
+    bool m_summaryParagraph = false;
     QString activeAi() const;
     int connectAi(const QString &id, const QString &key);
     void disconnectAi(const QString &id);
