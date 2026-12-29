@@ -83,15 +83,26 @@ int main(int argc, char *argv[]) {
                                   QObject::tr("id"));
     // Handled before this, and listed here for --help.
     const QCommandLineOption mcp("mcp", QObject::tr("Answer an AI assistant as an MCP server, on standard input and output."));
-    parser.addOptions({subscribe, starred, open, mcp});
+    // From `paper-reader --mcp`, with --open: the account and MCP session
+    // it was asked in, for Paper to check before opening.
+    QCommandLineOption mcpAccount("mcp-account", {}, "account");
+    QCommandLineOption mcpGeneration("mcp-generation", {}, "number");
+    mcpAccount.setFlags(QCommandLineOption::HiddenFromHelp);
+    mcpGeneration.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOptions({subscribe, starred, open, mcp, mcpAccount, mcpGeneration});
     parser.addPositionalArgument("link", QObject::tr("A feed: link or a site's address to subscribe to."),
                                  "[link]");
     parser.process(app);
     QVariantMap request;
     if (parser.isSet(starred))
         request.insert("starred", true);
-    if (const qint64 id = parser.value(open).toLongLong(); id > 0)
+    if (const qint64 id = parser.value(open).toLongLong(); id > 0) {
         request.insert("open", id);
+        if (parser.isSet(mcpAccount)) {
+            request.insert("mcpAccount", parser.value(mcpAccount));
+            request.insert("mcpGeneration", parser.value(mcpGeneration).toInt());
+        }
+    }
     if (const QString link = parser.isSet(subscribe) ? parser.value(subscribe) : parser.positionalArguments().value(0); !link.isEmpty())
         request.insert("subscribe", Instance::feedAddress(link));
 

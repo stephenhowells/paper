@@ -389,7 +389,13 @@ ApplicationWindow {
         win.raise()
         win.requestActivate()
         // Kept through setup, and until the sources have arrived.
-        win.pendingRequest = Object.assign({}, win.pendingRequest ?? {}, request)
+        const merged = Object.assign({}, win.pendingRequest ?? {}, request)
+        // An open of the user's own isn't held to an earlier assistant's check.
+        if (request.open && request.mcpAccount === undefined) {
+            delete merged.mcpAccount
+            delete merged.mcpGeneration
+        }
+        win.pendingRequest = merged
         win.takeRequest()
     }
     property var pendingRequest: null
@@ -408,7 +414,10 @@ ApplicationWindow {
             subscribeDialog.openWith(request.subscribe)
         // An article by id, from `--open` or an assistant: in view however
         // many panes show, as one from the picker.
-        if (request.open) {
+        // One an assistant asked for, with Paper closed, opens only if MCP is
+        // still on for the account and session it was asked in.
+        if (request.open && (request.mcpAccount === undefined
+                             || backend.mcpAllows(request.mcpAccount, request.mcpGeneration ?? -1))) {
             backend.openArticle(request.open)
             if (!win.paneShown(2))
                 win.focusPane = 2

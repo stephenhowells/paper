@@ -625,7 +625,7 @@ void McpServer::openArticle(qint64 id, const QString &title, const Settings &ask
                  done(answer.value("opened").toBool() ? toolResult("Paper is opening " + article)
                                                       : toolResult("Paper couldn't open it: MCP was turned off or Paper changed accounts meanwhile.", true));
              },
-             [this, id, done, article, allowed] {
+             [this, id, asked, done, article, allowed] {
                  if (paperRunning()) {
                      done(toolResult("Paper is open but didn't answer. If it was updated while open, quit Paper and "
                                      "start it again.", true));
@@ -640,7 +640,9 @@ void McpServer::openArticle(qint64 id, const QString &title, const Settings &ask
                                      "can't start Paper's window.", true));
                      return;
                  }
-                 if (!launch({QStringLiteral("--open"), QString::number(id)})) {
+                 if (!launch({QStringLiteral("--open"), QString::number(id), QStringLiteral("--mcp-account"),
+                              asked.server.toString() + '#' + QString::number(asked.user), QStringLiteral("--mcp-generation"),
+                              QString::number(asked.generation)})) {
                      done(toolResult("Couldn't start Paper.", true));
                      return;
                  }
@@ -846,7 +848,11 @@ QJsonObject McpListener::answer(const QJsonObject &request) {
         if (!current)
             return {{"opened", false}};
         const bool opened = QMetaObject::invokeMethod(m_window, "handleRequest",
-                                                      QVariant(QVariantMap{{"open", request.value("id").toInteger()}}));
+                                                      QVariant(QVariantMap{{"open", request.value("id").toInteger()},
+                                                                  // Checked again if the window holds
+                                                                  // it through setup.
+                                                                  {"mcpAccount", m_backend->account()},
+                                                                  {"mcpGeneration", m_backend->mcpGeneration()}}));
         return {{"opened", opened}};
     }
     return {{"error", "unknown op"}};

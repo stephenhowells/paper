@@ -3007,7 +3007,11 @@ bool Backend::hasSummary(qint64 id) const {
     const int row = m_entries.find(id);
     if (row >= 0 && m_entries.at(row).textMissing && m_entries.at(row).content.isEmpty())
         return true;
-    return m_summarySource.value(id) == summarySource(id);
+    const QString source = m_summarySource.value(id);
+    // Still 1.4.0's number, for a text too long to keep: matched now.
+    if (row >= 0 && !source.isEmpty() && !source.startsWith(QStringLiteral("sha256:")))
+        return source == QString::number(qHash(m_entries.at(row).content, 0));
+    return source == summarySource(id);
 }
 
 void Backend::dropSummaryRequests(const std::function<bool(qint64, const SummaryRequest &)> &which) {
@@ -4563,18 +4567,22 @@ void Backend::loadKept() {
             // and noted again as a digest.
             QString source = article.value("summaryOf").toString();
             static const QRegularExpression legacy(QStringLiteral("^\\d+$"));
+            QStringList versions{article.value("full").toString()};
+            if (entry.contains("content"))
+                versions << entry.value("content").toString();
+            versions.removeAll(QString());
+            // One that matches no version kept stays 1.4.0's number, for the
+            // text when it comes (hasSummary, keepArticle).
             if (legacy.match(source).hasMatch()) {
-                QStringList versions{article.value("full").toString()};
-                if (entry.contains("content"))
-                    versions << entry.value("content").toString();
-                const QString old = source;
-                source.clear();
-                for (const QString &text : std::as_const(versions))
-                    if (!text.isEmpty() && QString::number(qHash(text, 0)) == old)
-                        source = textDigest(text);
-                // Written back now, before another Qt can change the hash.
-                m_kept.last().insert("summaryOf", source);
-                migrated = true;
+                for (const QString &text : std::as_const(versions)) {
+                    if (QString::number(qHash(text, 0)) != source)
+                        continue;
+                    source = textDigest(text);
+                    // Written back now, before another Qt can change the hash.
+                    m_kept.last().insert("summaryOf", source);
+                    migrated = true;
+                    break;
+                }
             }
             m_summarySource.insert(id, source);
         }
@@ -4629,6 +4637,11 @@ void Backend::keepArticle(qint64 id) {
         return;
     }
     if (m_summaries.contains(id)) {
+        // 1.4.0's number, now the text is here: noted as a digest.
+        const QString source = m_summarySource.value(id);
+        if (row >= 0 && !source.isEmpty() && !source.startsWith(QStringLiteral("sha256:"))
+            && source == QString::number(qHash(m_entries.at(row).content, 0)))
+            m_summarySource.insert(id, summarySource(id));
         article.insert("summary", m_summaries.value(id));
         article.insert("summaryOf", m_summarySource.value(id));
     }

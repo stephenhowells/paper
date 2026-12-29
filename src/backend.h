@@ -285,6 +285,10 @@ public:
     // The server and account signed in, as "server#user".
     QString account() const { return m_client.server().toString() + '#' + QString::number(m_configUser); }
     int mcpGeneration() const { return m_mcpGeneration; }
+    // MCP is on for this account and the session an assistant asked in.
+    Q_INVOKABLE bool mcpAllows(const QString &account, int generation) const {
+        return m_mcpEnabled && account == this->account() && generation == m_mcpGeneration;
+    }
     // The open article's feed listed, with the article still open (G F).
     Q_INVOKABLE void showArticleFeed();
     // The article as a Markdown link, after the selection as a quote.

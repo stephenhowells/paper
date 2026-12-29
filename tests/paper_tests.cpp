@@ -2639,6 +2639,13 @@ private slots:
                 article.insert("summaryOf", entry.value("id").toInteger() == changed
                                                 ? QStringLiteral("123")
                                                 : QString::number(qHash(entry.value("content").toString(), 0)));
+                // Too long to keep, as Paper keeps those: only the headline.
+                if (entry.value("id").toInteger() == kept) {
+                    QJsonObject headline = entry;
+                    headline.remove("content");
+                    article.insert("entry", headline);
+                    article.remove("full");
+                }
                 articles.replace(i, article);
             }
             saved.insert("articles", articles);
@@ -2651,13 +2658,24 @@ private slots:
         QTRY_COMPARE(backend->article().value("id").toLongLong(), kept);
         QCOMPARE(backend->summary().value("text").toString(), tidy);
         QCOMPARE(server.aiCalls.size(), 7);
+        // Its text, too long to keep, comes from the server: 1.4.0's note
+        // still matches it, and is noted as a digest once the article is kept.
+        backend->setShowAll(true);
+        QTRY_VERIFY(!backend->loading() && backend->entries()->find(kept) >= 0);
+        backend->selectEntry(backend->entries()->find(kept));
+        QVERIFY(!backend->article().value("textMissing").toBool());
+        QCOMPARE(backend->summary().value("text").toString(), tidy);
+        backend->selectEntry(backend->entries()->find(kept) == 0 ? 1 : 0);
+        backend->selectEntry(backend->entries()->find(kept));
         // Noted again as a digest, on disk at once.
         QTRY_VERIFY([&] {
             for (const QFileInfo &file : QDir(dir.filePath("cache")).entryInfoList({"articles-*.json"})) {
                 QFile in(file.filePath());
-                const QString saved = in.open(QIODevice::ReadOnly) ? QString::fromUtf8(in.readAll()) : QString();
-                if (saved.contains("sha256:") && !saved.contains(QRegularExpression("\"summaryOf\":\\s*\"\\d+\"")))
-                    return true;
+                if (!in.open(QIODevice::ReadOnly))
+                    continue;
+                for (const QJsonValue &article : QJsonDocument::fromJson(in.readAll()).object().value("articles").toArray())
+                    if (article.toObject().value("entry").toObject().value("id").toInteger() == kept)
+                        return article.toObject().value("summaryOf").toString().startsWith("sha256:");
             }
             return false;
         }());
@@ -3356,6 +3374,19 @@ private slots:
                     .value("stale").toBool());
         QVERIFY(listener->answer({{"op", "reading"}, {"account", backend.account()}, {"generation", backend.mcpGeneration()}})
                     .value("open").toBool());
+        // Paper started by an assistant opens the article only for the
+        // account and MCP session it was asked in; the user's own open always.
+        QMetaObject::invokeMethod(w->window, "handleRequest",
+                                  QVariant(QVariantMap{{"open", 107}, {"mcpAccount", backend.account()},
+                                                       {"mcpGeneration", backend.mcpGeneration() + 1}}));
+        QTest::qWait(300);
+        QCOMPARE(backend.article().value("id").toLongLong(), qint64(106));
+        QMetaObject::invokeMethod(w->window, "handleRequest",
+                                  QVariant(QVariantMap{{"open", 107}, {"mcpAccount", backend.account()},
+                                                       {"mcpGeneration", backend.mcpGeneration()}}));
+        QTRY_COMPARE(backend.article().value("id").toLongLong(), qint64(107));
+        QMetaObject::invokeMethod(w->window, "handleRequest", QVariant(QVariantMap{{"open", 106}}));
+        QTRY_COMPARE(backend.article().value("id").toLongLong(), qint64(106));
         // Asked for another account's article by its id, Paper refuses.
         QCOMPARE(listener->answer({{"op", "open"}, {"id", 107}, {"account", "http://elsewhere.example#9"}}).value("opened").toBool(), false);
         QCOMPARE(backend.article().value("id").toLongLong(), qint64(106));
@@ -3430,7 +3461,8 @@ private slots:
         std::tie(text, failed) = tool("open_article", {{"id", 106}});
         qputenv("WAYLAND_DISPLAY", display);
         QVERIFY2(!failed && text.startsWith("Started Paper"), qPrintable(text));
-        QCOMPARE(launched, (QStringList{"--open", "106"}));
+        QCOMPARE(launched.mid(0, 3), (QStringList{"--open", "106", "--mcp-account"}));
+        QCOMPARE(launched.value(4), QString("--mcp-generation"));
     }
 
     // The real window, against the fake server: the keyboard reads, marks,
