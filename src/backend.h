@@ -834,6 +834,8 @@ private:
     QHash<qint64, SummaryRequest> m_summarizing;
     int m_summaryRequest = 0;
     QHash<qint64, QString> m_summaryErrors;
+    // The text each error was for: shown only over that text.
+    QHash<qint64, QString> m_summaryErrorSource;
     void summarize(qint64 id);
     QString summarySource(qint64 id) const;
     bool hasSummary(qint64 id) const;

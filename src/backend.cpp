@@ -209,7 +209,7 @@ Backend::Backend(const QString &configFile, FilePicker *picker, QObject *parent)
         // were known, under the server alone.
         m_apiKeyAccount = m_configUser ? server + '#' + QString::number(m_configUser) : server;
         QString apiKey = loadSecret(config, "api_key", m_apiKeyAccount);
-        if (apiKey.isEmpty() && m_keyringKeys.contains("api_key") && m_apiKeyAccount != server) {
+        if (apiKey.isEmpty() && m_useKeyring && m_keyringKeys.contains("api_key") && m_apiKeyAccount != server) {
             apiKey = Keyring::read(server, "api_key");
             if (!apiKey.isEmpty())
                 m_apiKeyAccount = server;
@@ -473,6 +473,7 @@ void Backend::forgetAccount() {
     m_summarySource.clear();
     m_summaryHidden.clear();
     m_summaryErrors.clear();
+    m_summaryErrorSource.clear();
     dropSummaryRequests([](qint64, const SummaryRequest &) { return true; });
     m_tokens.clear();
     m_unavailable.clear();
@@ -519,7 +520,6 @@ void Backend::adoptUser(qint64 id) {
             m_apiKeyAccount = apiAccount;
         if (changes.contains("mcp_generation"))
             m_mcpGeneration = changes.value("mcp_generation").toInt();
-        retireSecrets(retire);
     } else if (staged) {
         unstageSecret("api_key", apiAccount, previous);
     }
@@ -531,6 +531,9 @@ void Backend::adoptUser(qint64 id) {
         m_userId = id;
     }
     m_configUser = id;
+    // Once the other account's requests are let go: the keyring may be slow.
+    if (error.isEmpty())
+        retireSecrets(retire);
     if (first && m_places.isEmpty())
         loadPlaces();
     // This account's articles and changes, kept from when it was last here.
@@ -539,15 +542,10 @@ void Backend::adoptUser(qint64 id) {
     if (!first)
         reload();
     replayPending();
-    if (!error.isEmpty()) {
-        // The settings still name the account before, which an assistant
-        // would be answered for: MCP stops in this run.
-        if (!first && m_mcpEnabled) {
-            m_mcpEnabled = false;
-            emit mcpEnabledChanged();
-        }
+    // The settings still name the account before: the window answers the
+    // MCP server only for the account it has (McpListener checks).
+    if (!error.isEmpty())
         emit notice(error, true);
-    }
 }
 
 void Backend::connectToServer(const QString &url, const QString &apiKey) {
@@ -629,10 +627,11 @@ void Backend::connectToServer(const QString &url, const QString &apiKey) {
         m_apiKeyAccount = apiAccount;
         if (changes.contains("mcp_generation"))
             m_mcpGeneration = changes.value("mcp_generation").toInt();
-        retireSecrets(retire);
         if (otherAccount)
             forgetAccount();
         resetSession();
+        // Once the other account's requests are let go: the keyring may be slow.
+        retireSecrets(retire);
         m_configUser = user;
         m_client.setServer(server.toString(), apiKey);
         m_userId = user;
@@ -2702,8 +2701,6 @@ int Backend::connectService(const QString &id, const QString &token) {
             return;
         }
         m_keyringKeys = keys;
-        if (wasInKeyring && !staged)
-            retireSecrets({{keyringAccount(config), config, true}});
         m_unavailable.remove(id);
         if (first)
             m_saveTarget = id;
@@ -2711,6 +2708,9 @@ int Backend::connectService(const QString &id, const QString &token) {
         emit servicesChanged();
         emit serviceConnectFinished(request, {});
         emit notice(tr("%1 is connected.").arg(serviceName(id)), false);
+        // The old key a locked keyring keeps: said after, so it's seen.
+        if (wasInKeyring && !staged)
+            retireSecrets({{keyringAccount(config), config, true}});
         if (id == "raindrop")
             loadRaindropCollections();
     });
@@ -2886,8 +2886,6 @@ int Backend::connectAi(const QString &id, const QString &key) {
             return;
         }
         m_keyringKeys = keys;
-        if (wasInKeyring && !staged)
-            retireSecrets({{keyringAccount(config), config, true}});
         m_aiUnavailable.remove(id);
         m_aiKeys.insert(id, key);
         m_aiProvider = provider;
@@ -2897,6 +2895,8 @@ int Backend::connectAi(const QString &id, const QString &key) {
         emit aiChanged();
         emit serviceConnectFinished(request, {});
         emit notice(tr("%1 is connected.").arg(Ai::name(id)), false);
+        if (wasInKeyring && !staged)
+            retireSecrets({{keyringAccount(config), config, true}});
         if (id == "openrouter")
             loadAiModels(id);
     });
@@ -2928,13 +2928,14 @@ void Backend::disconnectAi(const QString &id) {
         return;
     }
     m_keyringKeys = keys;
+    // A summary on its way to it goes no further, before the keyring,
+    // which may be slow to answer.
+    dropSummaryRequests([&id](qint64, const SummaryRequest &request) { return request.provider == id; });
     if (inKeyring || m_useKeyring)
         retireSecrets({{keyringAccount(config), config, inKeyring}});
     m_aiKeys.remove(id);
     m_aiUnavailable.remove(id);
     m_aiModelLists.remove(id);
-    // A summary on its way to it goes no further.
-    dropSummaryRequests([&id](qint64, const SummaryRequest &request) { return request.provider == id; });
     m_aiModels = chosen;
     m_aiProvider = provider;
     emit aiChanged();
@@ -2989,7 +2990,8 @@ void Backend::loadAiModels(const QString &id) {
 // The text shown for the article, as a fingerprint: the same text, the
 // same one, from one run to the next.
 static QString textDigest(const QString &content) {
-    return QString::fromLatin1(QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
+    // Named, so it is never taken for 1.4.0's number.
+    return "sha256:" + QString::fromLatin1(QCryptographicHash::hash(content.toUtf8(), QCryptographicHash::Sha256).toHex().left(16));
 }
 
 QString Backend::summarySource(qint64 id) const {
@@ -3032,7 +3034,7 @@ QVariantMap Backend::summary() const {
         return {};
     if (m_summarizing.contains(m_entryId) && m_summarizing.value(m_entryId).source == summarySource(m_entryId))
         return {{"loading", true}};
-    if (m_summaryErrors.contains(m_entryId))
+    if (m_summaryErrors.contains(m_entryId) && m_summaryErrorSource.value(m_entryId) == summarySource(m_entryId))
         return {{"error", m_summaryErrors.value(m_entryId)}};
     if (hasSummary(m_entryId))
         return {{"text", m_summaries.value(m_entryId)}};
@@ -3078,6 +3080,7 @@ void Backend::summarize(qint64 id) {
     const QString text = ArticleHtml::markdown(entry.content, QUrl(entry.url)).trimmed();
     if (text.isEmpty()) {
         m_summaryErrors.insert(id, tr("This article has no text to summarize."));
+        m_summaryErrorSource.insert(id, summarySource(id));
         emit summaryChanged();
         return;
     }
@@ -3094,11 +3097,12 @@ void Backend::summarize(qint64 id) {
     const auto current = [this, id, number, provider, key] {
         return m_summarizing.value(id).number == number && m_aiKeys.value(provider) == key;
     };
-    const auto failed = [this, id, current](const QString &error) {
+    const auto failed = [this, id, source, current](const QString &error) {
         if (!current())
             return;
         m_summarizing.remove(id);
         m_summaryErrors.insert(id, error);
+        m_summaryErrorSource.insert(id, source);
         emit summaryChanged();
     };
     const auto ask = [this, id, provider, key, language, article, source, current, failed](const QString &model) {
@@ -3400,7 +3404,7 @@ QString Backend::loadSecret(const QJsonObject &config, const QString &key, const
         }
         return plain;
     }
-    return m_keyringKeys.contains(key) ? Keyring::read(account, key) : QString();
+    return m_useKeyring && m_keyringKeys.contains(key) ? Keyring::read(account, key) : QString();
 }
 
 // Puts a secret in the keyring when there is one, adding it to keys, or
@@ -3447,7 +3451,8 @@ void Backend::retireSecrets(const QList<Retired> &secrets) {
     m_retiring = pending;
     if (const QString error = saveConfig({{"keyring_retire", pending}}); !error.isEmpty())
         emit notice(error, true);
-    emit notice(tr("The keyring is locked, so an old key is still in it. Paper removes it once the keyring is open."), true);
+    else
+        emit notice(tr("The keyring is locked, so an old key is still in it. Paper removes it once the keyring is open."), true);
 }
 
 void Backend::retryRetired() {
@@ -4543,6 +4548,7 @@ void Backend::loadKept() {
     if (saved.value("version").toInt() != KeptVersion || saved.value("server").toString() != m_client.server().toString()
         || saved.value("user").toInteger() != m_configUser)
         return;
+    bool migrated = false;
     for (const QJsonValue &value : saved.value("articles").toArray()) {
         const QJsonObject article = value.toObject();
         const QJsonObject entry = article.value("entry").toObject();
@@ -4552,11 +4558,23 @@ void Backend::loadKept() {
         m_kept.append(article);
         if (const QString summary = article.value("summary").toString(); !summary.isEmpty()) {
             m_summaries.insert(id, summary);
-            // Kept by 1.4.0, which noted no text: the text kept with it.
+            // 1.4.0 noted the text as Qt's hash of it, which another Qt may
+            // compute differently: matched against the versions kept, now,
+            // and noted again as a digest.
             QString source = article.value("summaryOf").toString();
-            if (source.isEmpty() && entry.contains("content")) {
-                const QString full = article.value("full").toString();
-                source = textDigest(article.value("fullShown").toBool() && !full.isEmpty() ? full : entry.value("content").toString());
+            static const QRegularExpression legacy(QStringLiteral("^\\d+$"));
+            if (legacy.match(source).hasMatch()) {
+                QStringList versions{article.value("full").toString()};
+                if (entry.contains("content"))
+                    versions << entry.value("content").toString();
+                const QString old = source;
+                source.clear();
+                for (const QString &text : std::as_const(versions))
+                    if (!text.isEmpty() && QString::number(qHash(text, 0)) == old)
+                        source = textDigest(text);
+                // Written back now, before another Qt can change the hash.
+                m_kept.last().insert("summaryOf", source);
+                migrated = true;
             }
             m_summarySource.insert(id, source);
         }
@@ -4570,6 +4588,8 @@ void Backend::loadKept() {
         if (article.value("fullShown").toBool())
             m_fullShown.insert(id);
     }
+    if (migrated && m_keptTimer)
+        m_keptTimer->start();
 }
 
 bool Backend::saveKept() {

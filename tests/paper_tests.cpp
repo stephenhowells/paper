@@ -2621,8 +2621,10 @@ private slots:
 
         // Kept with the article: shown again on the next run, not asked for.
         const qint64 kept = backend->entries()->at(0).id;
+        const qint64 changed = backend->entries()->at(1).id;
         backend.reset();
-        // As 1.4.0 kept them, without noting the text summed up: still shown.
+        // As 1.4.0 kept them, with Qt's hash of the text: still shown, but
+        // not over text that changed since.
         for (const QFileInfo &file : QDir(dir.filePath("cache")).entryInfoList({"articles-*.json"})) {
             QFile in(file.filePath());
             QVERIFY(in.open(QIODevice::ReadOnly));
@@ -2631,7 +2633,12 @@ private slots:
             QJsonArray articles = saved.value("articles").toArray();
             for (int i = 0; i < articles.size(); ++i) {
                 QJsonObject article = articles.at(i).toObject();
-                article.remove("summaryOf");
+                if (!article.contains("summaryOf"))
+                    continue;
+                const QJsonObject entry = article.value("entry").toObject();
+                article.insert("summaryOf", entry.value("id").toInteger() == changed
+                                                ? QStringLiteral("123")
+                                                : QString::number(qHash(entry.value("content").toString(), 0)));
                 articles.replace(i, article);
             }
             saved.insert("articles", articles);
@@ -2644,6 +2651,19 @@ private slots:
         QTRY_COMPARE(backend->article().value("id").toLongLong(), kept);
         QCOMPARE(backend->summary().value("text").toString(), tidy);
         QCOMPARE(server.aiCalls.size(), 7);
+        // Noted again as a digest, on disk at once.
+        QTRY_VERIFY([&] {
+            for (const QFileInfo &file : QDir(dir.filePath("cache")).entryInfoList({"articles-*.json"})) {
+                QFile in(file.filePath());
+                const QString saved = in.open(QIODevice::ReadOnly) ? QString::fromUtf8(in.readAll()) : QString();
+                if (saved.contains("sha256:") && !saved.contains(QRegularExpression("\"summaryOf\":\\s*\"\\d+\"")))
+                    return true;
+            }
+            return false;
+        }());
+        backend->openRecent(changed);
+        QTRY_COMPARE(backend->article().value("id").toLongLong(), changed);
+        QVERIFY(backend->summary().isEmpty());
 
         // A provider disconnected while it writes: its answer is dropped,
         // and the article isn't left loading.
