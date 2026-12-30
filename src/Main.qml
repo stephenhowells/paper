@@ -118,7 +118,7 @@ ApplicationWindow {
             win.moveFocus(1)
             return
         }
-        if (backend.entries.count === 0)
+        if (backend.entries.count === 0 || (backend.listSwitching && backend.entryIndex < 0))
             return
         if (backend.entryIndex < 0)
             backend.selectEntry(0)
@@ -154,7 +154,8 @@ ApplicationWindow {
             return
         }
         const count = backend.entries.count
-        if (count === 0)
+        // The rows of the list being left are out of sight: none to step to.
+        if (count === 0 || backend.listSwitching)
             return
         if (backend.entryIndex < 0)
             backend.selectEntry(delta > 0 ? 0 : count - 1)

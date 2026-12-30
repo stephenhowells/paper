@@ -24,6 +24,8 @@ Item {
     signal rowMenuRequested(int row, bool unread, bool starred, var at)
 
     function openMenu() {
+        if (backend.listSwitching)
+            return
         const at = list.currentItem
         const flags = backend.entryFlags(list.currentIndex)
         if (at && flags.unread !== undefined)
@@ -245,6 +247,9 @@ Item {
         transform: Translate { y: scroll.pull }
         opacity: pane.hideRows ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: theme.ms(140); easing.type: Easing.OutQuad } }
+        // Another source or search chosen, the last list's rows go at
+        // once, not after a fade, and come back if the new one can't load.
+        visible: !backend.listSwitching
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: listHeader.bottom
@@ -453,6 +458,10 @@ Item {
             TapHandler {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onTapped: (point, button) => {
+                    // Pressed before another list was chosen, let go after:
+                    // the row is the hidden list's.
+                    if (backend.listSwitching)
+                        return
                     // A menu opened on a row leaves the article open as it is.
                     if (button === Qt.RightButton) {
                         pane.rowMenuRequested(row.index, row.unread, row.starred, null)
@@ -490,12 +499,22 @@ Item {
         }
     }
 
+    // The last list's rows gone, its footer with them: said here instead,
+    // also while the account is asked for before the list can be.
+    Label {
+        objectName: "switchingLoading"
+        anchors.centerIn: list
+        visible: backend.listSwitching
+        text: qsTr("Loading…")
+        color: pane.muted
+    }
+
     // A new account has no feeds: the two ways to get some, right here.
     readonly property bool noFeeds: backend.sources.feeds === 0 && !backend.offline && backend.searchText === ""
     Column {
         anchors.centerIn: list
         width: Math.min(list.width - 48, pane.ui * 20)
-        visible: list.count === 0 && !backend.loading
+        visible: list.count === 0 && !backend.loading && !backend.listSwitching
         spacing: Math.round(pane.ui * 1.2)
         Label {
             objectName: "emptyEntries"

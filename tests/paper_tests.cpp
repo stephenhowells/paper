@@ -808,11 +808,13 @@ private slots:
         const qint64 first = backend->entries()->at(0).id;
         server.delayMs = 200;
         backend->selectSource(backend->sources()->find(Source::Feed, 20));
-        // The source shows as chosen; the list is still Unread's.
+        // The source shows as chosen and named; the rows are still Unread's.
         QCOMPARE(backend->sourceIndex(), backend->sources()->find(Source::Feed, 20));
-        QCOMPARE(backend->listTitle(), QString("Inbox"));
+        QCOMPARE(backend->listTitle(), QString("Low Orbit"));
+        QCOMPARE(backend->listUnread(), 3);
         QCOMPARE(backend->entries()->at(0).id, first);
-        QTRY_COMPARE(backend->listTitle(), QString("Low Orbit"));
+        QTRY_VERIFY(!backend->listPending());
+        QCOMPARE(backend->listTitle(), QString("Low Orbit"));
         QVERIFY(backend->entries()->rowCount() > 0);
         for (const Entry &entry : backend->entries()->entries())
             QCOMPARE(entry.feedId, qint64(20));
@@ -1189,9 +1191,9 @@ private slots:
         backend->selectSource(backend->sources()->find(Source::Feed, 20));
         QTRY_VERIFY(!backend->loading());
         backend->search("  margin   article ");
-        // The field shows the search at once; the list's name, with its rows.
+        // The field and the list's name show the search at once.
         QCOMPARE(backend->searchText(), QString("margin article"));
-        QCOMPARE(backend->listTitle(), QString("Low Orbit"));
+        QCOMPARE(backend->listTitle(), QString("“margin article”"));
         QTRY_VERIFY(!backend->loading());
         QCOMPARE(backend->listTitle(), QString("“margin article”"));
         QCOMPARE(backend->entries()->rowCount(), 4);
@@ -4102,6 +4104,75 @@ private slots:
         QTRY_VERIFY(!backend->listPending() && !filter->isVisible());
         QTest::keyClick(w.window, Qt::Key_U);
         QVERIFY(!backend->showAll());
+        QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
+    }
+
+    // Another list chosen, the rows of the one left go at once, before the
+    // new one's arrive; the same list asked for again keeps its rows.
+    void windowClearsTheListForAnother() {
+        FakeMiniflux server;
+        server.seed();
+        QTemporaryDir dir;
+        Window w(dir, &server);
+        QVERIFY(w.window);
+        Backend *backend = w.backend.get();
+        QTRY_VERIFY(backend->entries()->rowCount() == 9 && !backend->loading());
+        auto *rows = item(w.window->contentItem(), "entryList");
+        backend->selectSource(backend->sources()->find(Source::Starred, 0));
+        QTRY_VERIFY(!backend->listPending() && !backend->loading() && backend->entries()->rowCount() > 0);
+        QVERIFY(rows->isVisible());
+
+        // Starred to Inbox: gone at once, back with Inbox's own.
+        server.delayMs = 500;
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::keyClick(w.window, Qt::Key_I);
+        QVERIFY(backend->listPending());
+        QVERIFY(!rows->isVisible());
+        QCOMPARE(item(w.window->contentItem(), "listTitle")->property("text").toString(), QString("Inbox"));
+        QVERIFY(item(w.window->contentItem(), "switchingLoading")->isVisible());
+        // Nothing of Starred's to step to, open or read on to meanwhile.
+        w.window->setProperty("focusPane", 1);
+        QTest::keyClick(w.window, Qt::Key_Down);
+        QTest::keyClick(w.window, Qt::Key_Return);
+        QTest::keyClick(w.window, Qt::Key_Space);
+        QCOMPARE(backend->entryIndex(), -1);
+        QVERIFY(backend->listPending());
+        QTRY_VERIFY(!backend->listPending());
+        QVERIFY(rows->isVisible());
+        QCOMPARE(backend->entries()->rowCount(), 9);
+
+        // A row pressed before Starred is chosen and let go after opens
+        // nothing: it is Inbox's, out of sight.
+        const QPoint row = rows->mapToScene(QPointF(rows->width() / 2, 40)).toPoint();
+        QTest::mousePress(w.window, Qt::LeftButton, {}, row);
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::keyClick(w.window, Qt::Key_S);
+        QVERIFY(backend->listPending() && !rows->isVisible());
+        QTest::mouseRelease(w.window, Qt::LeftButton, {}, row);
+        QCOMPARE(backend->entryIndex(), -1);
+        QTRY_VERIFY(!backend->listPending());
+        QTest::keyClick(w.window, Qt::Key_G);
+        QTest::keyClick(w.window, Qt::Key_I);
+        QTRY_VERIFY(!backend->listPending() && backend->entries()->rowCount() == 9);
+
+        // Unread or All is the same list: its rows stay until the others come.
+        backend->setShowAll(true);
+        QVERIFY(backend->listPending());
+        QTest::qWait(100);
+        QVERIFY(rows->isVisible() && backend->entries()->rowCount() == 9);
+        QTRY_VERIFY(!backend->listPending() && !backend->loading());
+        QVERIFY(rows->isVisible());
+        server.delayMs = 0;
+
+        // A list that can't come in leaves the last one's rows, shown again.
+        const int shown = backend->entries()->rowCount();
+        server.signIn = true;
+        backend->selectSource(backend->sources()->find(Source::Feed, 10));
+        QVERIFY(!rows->isVisible());
+        QTRY_VERIFY(!backend->listPending());
+        QVERIFY(rows->isVisible());
+        QCOMPARE(backend->entries()->rowCount(), shown);
+        QCOMPARE(backend->listTitle(), QString("Inbox"));
         QVERIFY2(w.warnings.isEmpty(), qPrintable(w.warnings.join('\n')));
     }
 

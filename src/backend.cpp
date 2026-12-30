@@ -1088,12 +1088,14 @@ const Source *Backend::currentSource() const {
     return index >= 0 ? &m_sources.at(index) : nullptr;
 }
 
+// The list asked for, named at once, as the sidebar shows it chosen.
 QString Backend::listTitle() const {
-    if (!m_search.isEmpty())
-        return tr("“%1”").arg(m_search);
-    if (const Source *source = currentSource())
-        return source->title;
-    switch (m_kind) {
+    const View view = m_viewPending ? m_pending : shownView();
+    if (!view.search.isEmpty())
+        return tr("“%1”").arg(view.search);
+    if (const int index = m_sources.find(view.kind, view.id); index >= 0)
+        return m_sources.at(index).title;
+    switch (view.kind) {
     case Source::Starred: return tr("Starred");
     case Source::Today: return tr("Today");
     default: return tr("Inbox");
@@ -1101,8 +1103,9 @@ QString Backend::listTitle() const {
 }
 
 int Backend::listUnread() const {
-    const Source *source = m_search.isEmpty() ? currentSource() : nullptr;
-    return source ? source->unread : 0;
+    const View view = m_viewPending ? m_pending : shownView();
+    const int index = view.search.isEmpty() ? m_sources.find(view.kind, view.id) : -1;
+    return index >= 0 ? m_sources.at(index).unread : 0;
 }
 
 QString Backend::listKey() const {
@@ -1313,8 +1316,9 @@ void Backend::loadEntries(bool reset) {
             // Asked for by Space at the end: on to what came.
             if (std::exchange(m_nextAfterReload, false))
                 QMetaObject::invokeMethod(this, [this, session = m_sessionNumber, generation = m_shownGeneration] {
-                    // Only for the list it reloaded, as it came.
-                    if (session != m_sessionNumber || generation != m_shownGeneration) {
+                    // Only for the list it reloaded, as it came, and still
+                    // shown: not one being left.
+                    if (session != m_sessionNumber || generation != m_shownGeneration || listSwitching()) {
                         m_beforeReload.clear();
                         return;
                     }
@@ -1469,6 +1473,10 @@ void Backend::openRow(int row, bool markRead) {
 }
 
 bool Backend::nextUnread() {
+    // The rows are the list being left: nothing there to go on to, and no
+    // end of it to report.
+    if (listSwitching())
+        return true;
     for (int row = m_entryIndex + 1; row < m_entries.rowCount(); ++row) {
         if (m_entries.at(row).unread) {
             selectEntry(row);

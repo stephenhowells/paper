@@ -74,6 +74,7 @@ class Backend : public QObject {
     // Another source is chosen but its articles haven't arrived: what is
     // listed is still the old one's, so actions on "this list" wait.
     Q_PROPERTY(bool listPending READ listPending NOTIFY listChanged)
+    Q_PROPERTY(bool listSwitching READ listSwitching NOTIFY listChanged)
     Q_PROPERTY(bool listIsFeed READ listIsFeed NOTIFY listChanged)
     // Every list but Starred and a search shows only unread articles,
     // unless All is chosen: one choice for them all, kept across restarts.
@@ -144,6 +145,11 @@ public:
     qint64 uncategorizedId() const { return m_uncategorized; }
     QString listKey() const;
     bool listPending() const { return m_viewPending; }
+    // On its way to another source or search: the rows shown are another
+    // list's. The same list asked for again, another way, is not.
+    bool listSwitching() const {
+        return m_viewPending && (m_pending.kind != m_kind || m_pending.id != m_kindId || m_pending.search != m_search);
+    }
     qint64 listFeedId() const { return listIsFeed() ? m_kindId : 0; }
     int listUnread() const;
     QVariantList categories() const;
